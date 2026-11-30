@@ -11,6 +11,7 @@ Subcommands:
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   costs --baseline  record model family shares of the last 14 days before agent steering
+  mcp               read-only MCP server on stdio (tools budget_status, rhythm)
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from tokentempo import app  # noqa: E402
+from tokentempo import app, mcp  # noqa: E402
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -49,6 +50,7 @@ def main(argv: "list[str] | None" = None) -> int:
     costs_cmd.add_argument("--baseline", action="store_true",
                            help="record model family shares (main session, subagents) of the last 14 days")
     costs_cmd.add_argument("--force", action="store_true", help="overwrite an existing baseline")
+    command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
     args = parser.parse_args(argv)
 
     if args.command == "statusline":
@@ -67,6 +69,8 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.set_config(args.key, args.value))
     elif args.command == "budget":
         print(app.budget_json())
+    elif args.command == "mcp":
+        mcp.serve()
     elif args.command == "costs":
         if not args.baseline:
             parser.error("costs: only --baseline is available for now")

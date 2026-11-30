@@ -14,6 +14,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
+| `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 
 ## `budget --json`: Vertrag für Agenten
 
@@ -94,3 +95,19 @@ ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
 | `roles.main`, `roles.subagent` | `weighted`, `share` (Anteil an allen gewichteten Tokens, 0 bis 1) und `families` |
 | `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
 | `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
+
+## `mcp`: Server für Agenten
+
+Nur lesender MCP-Server auf stdio, JSON-RPC 2.0 je Zeile, handgeschrieben mit der Standardbibliothek (ein MCP-SDK
+bräuchte Python 3.10, der Installer sichert nur 3.9 zu). Jedes Werkzeug liefert dasselbe JSON wie das passende
+Kommando:
+
+| Werkzeug | Inhalt | wie |
+|---|---|---|
+| `budget_status` | Budgetlage für Agenten | `budget --json` |
+| `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
+
+Weitere Werkzeuge (`costs`, `reserve`) kommen mit den Kommandos, deren Daten sie liefern. `budget_status` schreibt
+wie `budget --json` gegebenenfalls `budget.json` neu; sonst ändert der Server nichts. Die Lesart für Agenten
+steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
+(`instructions`). Registrierung: [installation.md](installation.md).

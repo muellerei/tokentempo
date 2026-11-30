@@ -18,7 +18,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs")
+COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "mcp")
 
 
 def run(*argv: str) -> str:

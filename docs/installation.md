@@ -18,6 +18,19 @@ Das Skript kopiert den Kern nach `~/Library/Application Support/tokentempo/app`,
 
 Optionen: `--no-statusline`, `--no-swiftbar` (ohne diese Option wird das SwiftBar-Plugin eingerichtet, falls SwiftBar vorhanden ist).
 
+## MCP-Server und Skill für Agenten
+
+Nach der Installation des Kerns den Server einmal für den Nutzer registrieren und den Skill bereitstellen. Wer
+`~/.claude` über ein Rollout-Werkzeug verteilt, trägt beide Schritte dort ein:
+
+```bash
+claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tokentempo/bin/tokentempo" mcp
+ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner ausführen
+```
+
+In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status` und `rhythm`.
+Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
+
 ## App installieren
 
 1. Das Artefakt „TokenTempo“ in der Claude-Desktop-App öffnen, „Als App installieren“.

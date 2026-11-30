@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from . import budget, costs, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
-from .forecasts import HISTORY_DAYS, build_forecasts, store
+from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, store
 from .i18n import STATUS_SYMBOLS, Translator, detect_language
 from .jsonio import read_json, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
@@ -443,6 +443,11 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     config = config or load_config()
     current = now if now is not None else time.time()
     return json.dumps(budget.current_budget(load_snapshot(), current, config), ensure_ascii=False)
+
+
+def rhythm_json(now: Optional[float] = None) -> str:
+    """Weekly rhythm as in `tokentempo json` ("rhythm"), also without a snapshot; `null` without data."""
+    return json.dumps(current_rhythm(now if now is not None else time.time()), ensure_ascii=False)
 
 
 def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":

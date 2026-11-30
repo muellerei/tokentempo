@@ -112,6 +112,7 @@ Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse f�
 | `store.py` | SQLite-Verlauf, schreibt nur Änderungen |
 | `sessionlogs.py` | Reader der Session-Logs (Zeit, Token-Zahlen, Modell, Branch, Subagent, Projekt; nie Inhalt), Kaltstart |
 | `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile |
+| `mcp.py` | nur lesender MCP-Server auf stdio (JSON-RPC mit Standardbibliothek) über dieselben Funktionen wie die Kommandos |
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags |

@@ -1,0 +1,114 @@
+"""Read-only MCP server on stdio (R16), hand-written JSON-RPC with the standard library.
+
+An MCP SDK would need Python 3.10; the installer only guarantees 3.9 and the stdlib.
+Messages are newline-delimited JSON-RPC 2.0. Tools answer with the same JSON as the
+matching command, so agents and humans see identical numbers.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any, Callable, Dict, Optional, TextIO
+
+from . import __version__, app
+
+# Newest first; an unknown requested version gets the newest.
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+INSTRUCTIONS = (
+    "tokentempo reports the Claude subscription budget. Read the factor, not the percentage: factor > 1 means "
+    "the window has room left at the current pace, < 1 means it gets tight. Let the budget influence a model "
+    "choice only if decision_allowed is true (enough confidence). With status unknown, decide nothing from the "
+    "budget. Call estimates estimates. The skill 'tokentempo' explains every field."
+)
+
+_NO_ARGS = {"type": "object", "properties": {}, "additionalProperties": False}
+_READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
+
+TOOLS: Dict[str, Dict[str, Any]] = {
+    "budget_status": {
+        "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: lage and factor per "
+                        "window (week, five), tightest window, decision_allowed, upgrade_allowed, confidence."),
+        "run": app.budget_json,
+    },
+    "rhythm": {
+        "description": ("Usual weekly rhythm as heatmap data, same as \"rhythm\" in `tokentempo json`: matrix "
+                        "[weekday Mon=0][local hour], days of data, source 'logs' if estimated from session "
+                        "logs. null without data."),
+        "run": app.rhythm_json,
+    },
+}
+
+
+def _result(msg_id: Any, result: Dict[str, Any]) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def _error(msg_id: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def _text(text: str, is_error: bool = False) -> Dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def _initialize(params: Dict[str, Any]) -> Dict[str, Any]:
+    requested = params.get("protocolVersion")
+    version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+    return {"protocolVersion": version, "capabilities": {"tools": {}},
+            "serverInfo": {"name": "tokentempo", "version": __version__}, "instructions": INSTRUCTIONS}
+
+
+def _list_tools() -> Dict[str, Any]:
+    return {"tools": [{"name": name, "description": tool["description"], "inputSchema": _NO_ARGS,
+                       "annotations": _READ_ONLY} for name, tool in TOOLS.items()]}
+
+
+def _call_tool(msg_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    name = params.get("name")
+    tool = TOOLS.get(name) if isinstance(name, str) else None
+    if tool is None:  # the MCP spec lists unknown tools as a protocol error
+        return _error(msg_id, -32602, f"Unknown tool: {name}. Available: {', '.join(TOOLS)}")
+    try:
+        run: Callable[[], str] = tool["run"]
+        return _result(msg_id, _text(run()))
+    except Exception as exc:  # a broken data file must not end the session
+        return _result(msg_id, _text(f"{name} failed: {exc}", is_error=True))
+
+
+def handle(message: Any) -> Optional[Dict[str, Any]]:
+    """Answer one JSON-RPC message; notifications (no id) get None."""
+    if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+        return _error(message.get("id") if isinstance(message, dict) else None, -32600, "Invalid Request")
+    if "id" not in message:
+        return None
+    msg_id, method = message["id"], message["method"]
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    if method == "initialize":
+        return _result(msg_id, _initialize(params))
+    if method == "ping":
+        return _result(msg_id, {})
+    if method == "tools/list":
+        return _result(msg_id, _list_tools())
+    if method == "tools/call":
+        return _call_tool(msg_id, params)
+    return _error(msg_id, -32601, f"Method not found: {method}")
+
+
+def serve(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> None:
+    """Read one JSON-RPC message per line until stdin closes."""
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    for line in stdin:
+        if not line.strip():
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            response: Optional[Dict[str, Any]] = _error(None, -32700, "Parse error")
+        else:
+            response = handle(message)
+        if response is not None:
+            stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+            stdout.flush()

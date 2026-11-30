@@ -1,0 +1,43 @@
+# Funktionen
+
+## Menüleiste
+
+- **Symbol:** ein Mini-Balken, gefüllt bis zum aktuellen Verbrauch, mit einem Strich an der Plan-Marke. Er ändert sich mit den Daten (Vorlagen-Bild, macOS färbt es passend zur Menüleiste).
+- **Text daneben** (einstellbar): Richtungspfeil, Verbrauch, Prognose beim Reset, 5-Stunden-Wert. Beispiel: `→ 44 % ▸ 96 %`.
+- **Nur bei Handlungsbedarf** (Option): Werte erscheinen erst bei „↘ bremsen“ oder „■ Limit erreicht“, sonst nur der Mini-Balken.
+- **Klick (Standard, wie ein Popover):** blendet das Fenster oben rechts ein; ein zweiter Klick, ein Klick daneben oder Esc blendet es wieder aus. Abschaltbar in den Einstellungen.
+- **Alternativ Menü** (Einstellung „Menü öffnen“): Zustand in Worten, Verbrauch und Plan, Prognose, „Details öffnen“, „Jetzt aktualisieren“, „Einstellungen …“. macOS erlaubt nur eins von beiden: Klick-Aktion oder Menü.
+
+Hinweis: Der Eintrag lebt nur, solange die App läuft. Menüleisten-Manager (Ice, Bartender, Hidden Bar) können ihn verstecken, siehe [installation.md](installation.md#fehlerbehebung).
+
+## Detailansicht (App-Fenster)
+
+1. **Kopf:** Reset-Zeitpunkt, Restzeit, Anteil vergangener Zeit, Abo (aus den Claude-Code-Zugangsdaten).
+2. **Richtung:** Abzeichen mit Pfeil und Wort, dazu der Tempo-Faktor (z. B. `×1,06`) und ein erklärender Satz.
+3. **Pace-Balken:** Verbrauch (voll), Plan bis 100 % (Marke), Prognose beim Reset (schraffiert), darunter die Erklärung der Plan-Marke.
+4. **Prognose-Sicherheit:** in Worten und Prozent, mit Herkunft (beobachtete Wochen, Wochen aus dem Claude-Code-Verlauf), ab 5 Wochen mit Treffergenauigkeit.
+5. **Verlauf diese Woche:** Verbrauchskurve, Plan-Kurve nach deinem Rhythmus, Prognose mit Unsicherheitsband. Vor dem Messbeginn geschätzte Stunden sind dünner und heller gezeichnet.
+6. **Kacheln:** Tagesbudget bis zum Reset, Reserve beim Reset (oder voraussichtlicher Limit-Zeitpunkt), Tempo der letzten 24 h, üblicher Wert um diese Zeit der Woche.
+7. **5-Stunden-Fenster:** nur wenn die Daten es enthalten (bei Ultra in der Regel nicht).
+8. **Frühere Wochen:** Endstände; geschätzte Wochen schraffiert mit „~“.
+9. **Dein Rhythmus:** Heatmap Wochentag × Uhrzeit.
+10. **Fuß:** Quelle und Alter der Daten, Zeitpunkt der letzten Abfrage, „Aktualisieren“.
+
+## Dock
+
+- Eigenes Symbol (Balken mit Pfeil).
+- **Abzeichen** (einstellbar): aus, nur bei Handlungsbedarf, nur Pfeil (Standard), Pfeil und Prozent. Farbe (Rot) und Position gibt macOS vor.
+
+## Mitteilungen
+
+Nur bei einem Wechsel zu „↘ bremsen“ oder „■ Limit erreicht“, nicht bei jedem Update.
+
+## Tastenkürzel
+
+- `⌥⇧T` holt das Fenster nach vorn (global).
+- `⌘,` öffnet die Einstellungen.
+
+## Bewusst nicht enthalten
+
+- Keine To-do-Vorschläge, keine Analyse von Projekten oder Inhalten.
+- Keine Farbe als einziges Signal.

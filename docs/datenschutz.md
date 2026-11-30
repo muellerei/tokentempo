@@ -1,0 +1,30 @@
+# Datenschutz und Datensparsamkeit
+
+## Grundsätze
+
+- **Alles bleibt lokal.** TokenTempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
+- **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel und Token-Zahlen gelesen; gespeichert werden stündliche Summen.
+- **Keine Zugangsdaten gespeichert.** Das Claude-Code-Token wird nur gelesen, wenn der Usage-Endpunkt ausdrücklich eingeschaltet ist, und nie erneuert oder abgelegt.
+- **Keine Tokens verbraucht.** Hauptquelle und `/usage` lösen keine Modell-Anfrage aus; `/usage` schaltet sich ab, falls je Kosten gemeldet werden.
+
+## Sparsam
+
+- Verlauf (SQLite) nur bei Änderung (≥ 0,5 Punkte oder neues Fenster), Aufbewahrung 400 Tage.
+- Statusline-Datei nur bei Änderung oder alle 5 Minuten.
+- Sammler fragt nur, wenn nötig, mit wachsender Pause; nichts bei unbenutztem Mac.
+- `/usage` höchstens stündlich, nur bei veralteten Daten.
+
+## Dateien (`~/Library/Application Support/tokentempo/`)
+
+| Datei | Inhalt |
+|---|---|
+| `state.json` | letzter Stand der Limits |
+| `history.sqlite3` | Verlauf (Zeit, Fenster, Prozent, Reset, Quelle) |
+| `session_history.json` | stündliche Aktivitätssummen aus den Claude-Code-Verläufen |
+| `collector.json` | Zustand des Sammlers (Takt, letzter Lauf, Fehler) |
+| `pending_drop.json` | unbestätigter großer Rückgang (möglicher vorgezogener Reset) |
+| `config.json` | Einstellungen des Kerns |
+| `logs/collector.log` | Ausgaben des Sammlers |
+| `probe/` | leerer Arbeitsordner für `/usage` |
+
+Löschen: `./uninstall.sh --purge`.

@@ -1,0 +1,68 @@
+"""Shared test helpers."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+WEEK = 7 * 86400
+
+
+def weekday_profile(hour_of_week: int) -> float:
+    """Usage weight for an hour index (window starts Monday 09:00)."""
+    absolute = 9 + hour_of_week
+    day, hour = divmod(absolute, 24)
+    if day >= 7:
+        return 0.0
+    if day < 5:
+        return 1.0 if 9 <= hour <= 18 else 0.4 if 19 <= hour <= 22 else 0.0
+    return 0.25 if 10 <= hour <= 17 else 0.0
+
+
+def synthetic_week(resets_at: int, end_value: float, until: int = None):
+    """Hourly samples (observed_at, used_pct, resets_at) following the weekday profile."""
+    start = resets_at - WEEK
+    weights = [weekday_profile(h) for h in range(168)]
+    total = sum(weights)
+    samples, cumulative = [], 0.0
+    for h, w in enumerate(weights):
+        if w == 0:
+            continue
+        cumulative += w / total * end_value
+        ts = start + (h + 1) * 3600
+        if until is not None and ts > until:
+            break
+        samples.append((ts, round(cumulative, 1), resets_at))
+    return samples
+
+
+class TempHomeTestCase(unittest.TestCase):
+    """Runs each test with an isolated data directory."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = os.environ.get("TOKENTEMPO_HOME")
+        os.environ["TOKENTEMPO_HOME"] = self._tmp.name
+        # Keep real caches of other tools on this machine (e.g. /tmp/claude-usage-cache.json) out of tests.
+        from tokentempo import config as config_module
+        self._old_caches = config_module.DEFAULT_SHARED_CACHES
+        config_module.DEFAULT_SHARED_CACHES = ()
+        # Never scan the real ~/.claude session logs (slow, machine dependent).
+        from unittest import mock
+        self._no_real_logs = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[])
+        self._no_real_logs.start()
+
+    def tearDown(self) -> None:
+        from tokentempo import config as config_module
+        config_module.DEFAULT_SHARED_CACHES = self._old_caches
+        self._no_real_logs.stop()
+        if self._old is None:
+            os.environ.pop("TOKENTEMPO_HOME", None)
+        else:
+            os.environ["TOKENTEMPO_HOME"] = self._old
+        self._tmp.cleanup()

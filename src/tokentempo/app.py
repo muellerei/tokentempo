@@ -1,0 +1,455 @@
+"""Use cases: statusline hook, background collector, menu bar output, detail view."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import paths
+from .config import Config, load_config, parse_float, save_config
+from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
+from .forecasts import HISTORY_DAYS, build_forecasts, store
+from .i18n import STATUS_SYMBOLS, Translator, detect_language
+from .jsonio import read_json, write_json_atomic
+from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
+from .render import explain, factor_text, render_detail
+from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
+                      read_shared_cache)
+from .sessionlogs import build_history
+from .usageprobe import ProbeCostError, ProbeError, probe
+
+TEXT_VARIANT = "︎"  # forces text (non-emoji) rendering of symbols like ⚠
+CLI_PATH = Path(__file__).resolve().parent.parent / "cli.py"
+
+
+# ---------------------------------------------------------------- state helpers
+
+def load_snapshot() -> Optional[Snapshot]:
+    return Snapshot.from_dict(read_json(paths.state_file()))
+
+
+def _same_values(a: Optional[Snapshot], b: Snapshot) -> bool:
+    if a is None or set(a.windows) != set(b.windows):
+        return False
+    return all(abs(a.windows[n].used_pct - w.used_pct) < 0.05 and abs(a.windows[n].resets_at - w.resets_at) < 60
+               for n, w in b.windows.items())
+
+
+# Within one window, usage only goes up. Several Claude Code sessions each report the
+# limits from their own last response, so an idle session can send an older, lower value.
+SAME_RESET_SECONDS = 15 * 60
+EARLY_RESET_DROP = 10.0       # a drop this large may be a real (early) reset ...
+EARLY_RESET_CONFIRM_S = 60    # ... once a second reading at least this much later agrees
+
+
+def merge_monotonic(previous: Optional[Snapshot], snapshot: Snapshot, now: float) -> Snapshot:
+    """Keep the higher value of a window when a lower reading arrives for the same reset."""
+    if previous is None:
+        return snapshot
+    pending = read_json(paths.pending_drop_file(), {})
+    pending = pending if isinstance(pending, dict) else {}
+    changed_pending = False
+    windows = dict(snapshot.windows)
+    for name, window in snapshot.windows.items():
+        old = previous.windows.get(name)
+        if old is None or abs(old.resets_at - window.resets_at) > SAME_RESET_SECONDS or window.used_pct >= old.used_pct:
+            if name in pending:
+                pending.pop(name)
+                changed_pending = True
+            continue
+        drop = old.used_pct - window.used_pct
+        if drop >= EARLY_RESET_DROP:
+            seen = pending.get(name)
+            if (isinstance(seen, dict) and abs(float(seen.get("used", -99)) - window.used_pct) <= 1.0
+                    and now - float(seen.get("first_seen", now)) >= EARLY_RESET_CONFIRM_S):
+                pending.pop(name)
+                changed_pending = True
+                continue  # confirmed early reset: accept the lower value
+            if not isinstance(seen, dict) or abs(float(seen.get("used", -99)) - window.used_pct) > 1.0:
+                pending[name] = {"used": window.used_pct, "first_seen": now}
+                changed_pending = True
+        windows[name] = Window(name, old.used_pct, old.resets_at)
+    if changed_pending:
+        write_json_atomic(paths.pending_drop_file(), pending)
+    return Snapshot(observed_at=snapshot.observed_at, source=snapshot.source, windows=windows, plan=snapshot.plan)
+
+
+def save_snapshot(snapshot: Snapshot, previous: Optional[Snapshot]) -> None:
+    if snapshot.plan is None and previous is not None:
+        snapshot.plan = previous.plan
+    write_json_atomic(paths.state_file(), snapshot.to_dict())
+
+
+# ---------------------------------------------------------------- statusline hook
+
+def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """Process statusline JSON from Claude Code and return the text to display.
+
+    Must never raise: a crashing statusline would disturb Claude Code.
+    """
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    try:
+        payload = json.loads(raw_input) if raw_input.strip() else None
+    except ValueError:
+        payload = None
+    snapshot = parse_statusline(payload, now=current)
+    if snapshot is not None:
+        try:
+            previous = load_snapshot()
+            snapshot = merge_monotonic(previous, snapshot, current)
+            # Refresh the file only when values changed or it is getting old, to keep writes rare.
+            if not _same_values(previous, snapshot) or previous is None or current - previous.observed_at > 300:
+                save_snapshot(snapshot, previous)
+            store().record(snapshot)
+        except Exception as exc:  # noqa: BLE001 - never break the statusline
+            print(f"tokentempo: {exc}", file=sys.stderr)
+
+    if config.chain_statusline_command:
+        return _run_chained(config.chain_statusline_command, raw_input)
+    shown = snapshot or load_snapshot()
+    if shown is None:
+        return ""
+    return menu_title(Translator(detect_language(config.language)), shown, config, current, for_statusline=True)
+
+
+def _run_chained(command: str, raw_input: str) -> str:
+    try:
+        result = subprocess.run(command, shell=True, input=raw_input, capture_output=True,
+                                text=True, timeout=5, check=False)
+        return result.stdout.rstrip("\n")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+# ---------------------------------------------------------------- collector
+
+def mac_idle_seconds() -> Optional[float]:
+    """Seconds since the last keyboard/mouse input, or None if unknown."""
+    try:
+        output = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True,
+                                text=True, timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in output.splitlines():
+        if '"HIDIdleTime"' in line:
+            try:
+                return int(line.split("=")[-1].strip()) / 1e9
+            except ValueError:
+                return None
+    return None
+
+
+def collect(force: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """Run one collector cycle (started by launchd every 15 minutes).
+
+    Returns a short description of what happened (for logs and tests).
+    """
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    state: Dict[str, object] = read_json(paths.collector_state_file(), default={}) or {}
+    base = config.poll_base_minutes * 60
+    interval = float(state.get("interval", base) or base)
+
+    def finish(outcome: str, next_interval: float) -> str:
+        next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
+        state.update(interval=next_interval, next_poll_at=current + next_interval,
+                     last_run=current, last_outcome=outcome)
+        write_json_atomic(paths.collector_state_file(), state)
+        return outcome
+
+    try:
+        bootstrap(now=current)
+    except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
+        state["bootstrap_error"] = str(exc)
+    if not force and current < float(state.get("next_poll_at", 0) or 0):
+        return "waiting"
+
+    # Source order (see docs/datenquellen.md):
+    #   1. statusline rate_limits (pushed by the hook, local)
+    #   2. shared caches of other local tools (local file read, no request)
+    #   3. Claude Code `/usage` (only when 1+2 are stale, at most every probe_min_minutes)
+    #   4. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
+    #   5. last known value, shown with its age
+    # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
+    snapshot = load_snapshot()
+    max_age = config.stale_after_minutes * 60
+    shared = read_shared_cache(config.shared_caches, current, max_age)
+    if shared is not None:
+        if snapshot is not None:
+            shared.plan = snapshot.plan
+        merged = merge_monotonic(snapshot, shared, current)
+        if snapshot is None or merged.observed_at > snapshot.observed_at:
+            if not _same_values(snapshot, merged):
+                store().record(merged)
+            save_snapshot(merged, snapshot)
+            snapshot = merged
+    fresh_data = bool(snapshot and current - snapshot.observed_at < max_age)
+    crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
+    if fresh_data and not crosscheck:
+        return finish("fresh-shared-cache" if shared is not None else "fresh", base)
+    probe_allowed = config.usage_probe and not state.get("probe_disabled")
+    if not probe_allowed and not config.api_fallback:
+        return finish("stale-no-fallback", base)
+    if not force:
+        idle = mac_idle_seconds()
+        if idle is not None and idle > config.idle_pause_minutes * 60:
+            return finish("idle", interval)
+
+    # Fallback 1: Claude Code's own local `/usage` command, at most every probe_min_minutes.
+    last_probe = float(state.get("last_probe_at", 0) or 0)
+    if probe_allowed and not fresh_data and (force or current - last_probe >= config.probe_min_minutes * 60):
+        state["last_probe_at"] = current
+        try:
+            fresh = probe(current, snapshot)
+        except ProbeCostError as exc:
+            state["probe_disabled"] = str(exc)  # safety net: never run it again automatically
+        except ProbeError as exc:
+            state["probe_error"] = str(exc)
+        else:
+            state.pop("probe_error", None)
+            if snapshot is not None:
+                fresh.plan = snapshot.plan
+            fresh = merge_monotonic(snapshot, fresh, current)
+            changed = not _same_values(snapshot, fresh)
+            save_snapshot(fresh, snapshot)
+            store().record(fresh)
+            return finish("probe-changed" if changed else "probe-unchanged", base)
+    if not config.api_fallback:
+        return finish("stale-probe-waiting" if probe_allowed else "stale-no-fallback", base)
+
+    # Fallback 2 (opt-in): the undocumented OAuth usage endpoint.
+    credentials = read_credentials()
+    if not credentials:
+        return finish("no-credentials", interval * 2)
+    try:
+        fresh = fetch_usage(credentials, now=current)
+    except RateLimitedError:
+        return finish("rate-limited", max(interval * 2, 3600))
+    except SourceError as exc:
+        state["last_error"] = str(exc)
+        return finish("error", interval * 2)
+
+    fresh.plan = plan_label(credentials)
+    fresh = merge_monotonic(snapshot, fresh, current)
+    changed = not _same_values(snapshot, fresh)
+    save_snapshot(fresh, snapshot)
+    store().record(fresh)
+    return finish("changed" if changed else "unchanged", base if changed else interval * 2)
+
+
+# ---------------------------------------------------------------- forecasts
+
+def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
+    """Start-up run: rebuild a history from Claude Code session logs while own data is thin.
+
+    Skipped once enough real weeks are recorded; otherwise refreshed at most daily.
+    """
+    current = now if now is not None else time.time()
+    if not force:
+        weeks = completed_weeks(store().samples(SEVEN_DAY, since=int(current - HISTORY_DAYS * 86400)), current)
+        if len(weeks) >= MIN_WEEKS_STAGE3:
+            return "enough-own-data"
+        cached = read_json(paths.session_history_file())
+        if isinstance(cached, dict) and current - float(cached.get("generated_at", 0)) < 86400:
+            return "cached"
+    history = build_history(now=current)
+    if history is None:
+        return "no-session-logs"
+    write_json_atomic(paths.session_history_file(), history)
+    return f"rebuilt from {history['files']} session files"
+
+
+# ---------------------------------------------------------------- menu bar
+
+def _sym(status: str) -> str:
+    return STATUS_SYMBOLS[status] + TEXT_VARIANT
+
+
+def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float, for_statusline: bool = False) -> str:
+    week, five, _ = build_forecasts(snapshot, now)
+    if week is None and five is None:
+        return t("no_data_short")
+    main = week or five
+    assert main is not None
+    status = main.status
+    forecast = "" if status == STATUS_EARLY or main.used >= 100 else f" ▸ {round(main.point)} %"
+    parts = [f"{_sym(status)} {round(main.used)} %{forecast}"]
+    if config.bar_mode == "full" and week:
+        parts[0] = f"{_sym(status)} W {round(week.used)} %{forecast} · {t('elapsed').split()[0]} {round(week.elapsed)} %"
+    if five and week:
+        parts.append(f"5h {round(five.used)} %")
+    age = now - snapshot.observed_at
+    if age > config.stale_after_minutes * 60 * 2:
+        parts.append(f"({t.duration(age)})")
+    calm = (STATUS_ROOM, STATUS_ON_PACE, STATUS_EARLY)
+    if config.bar_mode == "quiet" and not for_statusline and status in calm:
+        if not five or five.status in calm:
+            return "◦"
+    return " · ".join(parts)
+
+
+def _item(text: str, **params: str) -> str:
+    clean = text.replace("|", "¦")
+    if not params:
+        return clean
+    # SwiftBar accepts double-quoted parameter values (needed for paths with spaces).
+    rendered = " ".join(f'{k}="{v}"' if " " in v else f"{k}={v}" for k, v in params.items())
+    return f"{clean} | {rendered}"
+
+
+def _action(label: str, *args: str) -> str:
+    params = {"bash": sys.executable, "param1": str(CLI_PATH),
+              "terminal": "false", "refresh": "true"}
+    for i, arg in enumerate(args, start=2):
+        params[f"param{i}"] = arg
+    return _item(label, **params)
+
+
+def menu(config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """SwiftBar plugin output."""
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    t = Translator(detect_language(config.language))
+    snapshot = load_snapshot()
+    lines: List[str] = []
+    if snapshot is None or not snapshot.active_windows(current):
+        lines += [t("no_data_short"), "---", t("no_data")]
+    else:
+        week, five, _ = build_forecasts(snapshot, current)
+        lines += [_item(menu_title(t, snapshot, config, current), font="Menlo", size="13"), "---"]
+        if week:
+            window = snapshot.windows[SEVEN_DAY]
+            lines.append(f"{t('week')}: {_sym(week.status)} {t('status.' + week.status)} {factor_text(t, week)}".rstrip())
+            lines.append(explain(t, week))
+            lines.append(f"{t.pct(week.used)} {t('used')} · {t.pct(week.elapsed)} {t('elapsed')}")
+            if week.status != STATUS_EARLY:
+                band = (f"{round(week.low)}–{round(week.high)} %" if week.low is not None and week.high is not None
+                        else t.pct(week.point))
+                lines.append(f"{t('forecast')}: {band}")
+            if week.limit_at and week.status == STATUS_EASE:
+                lines.append(f"{t('limit_at')}: {t.when(week.limit_at)}")
+            lines.append(f"{t('reset')} {t.when(window.resets_at)} · {t('remaining')} {t.duration(window.resets_at - current)}")
+            lines.append(f"{t('daily_budget')}: {t.number(week.daily_budget or 0)} % {t('per_day')}")
+        if five:
+            window = snapshot.windows[FIVE_HOUR]
+            lines += ["---", f"{t('five')}: {_sym(five.status)} {t('status.' + five.status)} · {t.pct(five.used)} "
+                      f"{factor_text(t, five)}".rstrip(),
+                      t("five.calc", elapsed=round(five.elapsed), fc=round(five.point)),
+                      t("reset_in", duration=t.duration(window.resets_at - current))]
+        lines += ["---", _action(t("open_details"), "detail", "--open")]
+        name = t({"statusline": "source.statusline", "usage-probe": "source.probe", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
+        lines.append(_item(f"{t('updated')}: {name} · {t('source.age', age=t.duration(current - snapshot.observed_at))}",
+                           size="11"))
+        if snapshot.plan:
+            lines.append(_item(f"{t('plan')}: {snapshot.plan}", size="11"))
+    lines += ["---", _action(t("refresh"), "collect", "--force"),
+              _action(t("api_on") if config.api_fallback else t("api_off"),
+                      "config", "api_fallback", "off" if config.api_fallback else "on")]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- detail view
+
+def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    t = Translator(detect_language(config.language))
+    snapshot = load_snapshot() or Snapshot(observed_at=int(current), source="statusline")
+    week, five, rhythm_data = build_forecasts(snapshot, current)
+    target = paths.detail_file()
+    target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current), encoding="utf-8")
+    if open_in_browser:
+        subprocess.run(["open", str(target)], check=False)
+    return str(target)
+
+
+# ---------------------------------------------------------------- machine-readable output
+
+def _finite(value: Optional[float]) -> Optional[float]:
+    if value is None or value != value or value in (float("inf"), float("-inf")):
+        return None
+    return round(value, 3)
+
+
+def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -> Dict[str, object]:
+    return {
+        "window": fc.window, "status": fc.status, "stage": fc.stage,
+        "used": _finite(fc.used), "elapsed": _finite(fc.elapsed), "point": _finite(fc.point),
+        "low": _finite(fc.low), "high": _finite(fc.high), "factor": _finite(fc.factor),
+        "target_now": _finite(fc.target_now), "limit_at": fc.limit_at,
+        "daily_budget": _finite(fc.daily_budget), "pace_24h": _finite(fc.pace_24h),
+        "pace_avg_24h": _finite(fc.pace_avg_24h), "typical_now": _finite(fc.typical_now),
+        "accuracy": _finite(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
+        "confidence": _finite(fc.confidence), "log_weeks": fc.log_weeks,
+        "resets_at": window_resets_at, "starts_at": window_starts_at,
+        "curve": [[round(h, 2), round(v, 2)] for h, v in fc.curve],
+        "band": [[round(h, 2), round(lo, 2), round(hi, 2)] for h, lo, hi in fc.band],
+        "fair_curve": [[h, round(v, 2)] for h, v in fc.fair_curve],
+        "current_hourly": [round(v, 2) for v in fc.current_hourly],
+        "reconstructed_until": _finite(fc.reconstructed_until),
+        "reconstructed_value": _finite(fc.reconstructed_value),
+        "pace_24h_estimated": fc.pace_24h_estimated,
+        "past_weeks": [[r, round(v, 1)] for r, v in fc.past_weeks],
+        "estimated_weeks": [[r, round(v, 1)] for r, v in fc.estimated_weeks],
+    }
+
+
+def export_json(config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """Everything a UI needs, as JSON (used by the desktop app)."""
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    snapshot = load_snapshot()
+    result: Dict[str, object] = {"version": 1, "now": int(current), "api_fallback": config.api_fallback,
+                                 "snapshot": None, "week": None, "five": None, "rhythm": None}
+    collector = read_json(paths.collector_state_file(), default={}) or {}
+    result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at", "last_probe_at",
+                                                         "probe_error", "probe_disabled")}
+    result["usage_probe"] = config.usage_probe
+    if snapshot is not None:
+        result["snapshot"] = {"observed_at": snapshot.observed_at, "source": snapshot.source, "plan": snapshot.plan,
+                              "age_seconds": int(current - snapshot.observed_at)}
+        week, five, rhythm_data = build_forecasts(snapshot, current)
+        if week:
+            w = snapshot.windows[SEVEN_DAY]
+            result["week"] = _forecast_dict(week, w.resets_at, w.starts_at)
+        if five:
+            w = snapshot.windows[FIVE_HOUR]
+            result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
+        result["rhythm"] = rhythm_data
+    return json.dumps(result, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- config
+
+def set_config(key: str, value: str) -> str:
+    config = load_config()
+    if not hasattr(config, key):
+        raise SystemExit(f"unknown setting: {key}")
+    current = getattr(config, key)
+    if isinstance(current, bool):
+        setattr(config, key, value.lower() in ("1", "true", "on", "yes"))
+    elif isinstance(current, float):
+        number = parse_float(key, value)
+        if number is None:
+            raise SystemExit(f"invalid value for {key}: {value}")
+        setattr(config, key, number)
+    elif isinstance(current, int):
+        try:
+            number = int(value)
+        except ValueError:
+            number = 0
+        if number <= 0:
+            raise SystemExit(f"invalid value for {key}: {value} (positive whole number expected)")
+        setattr(config, key, number)
+    elif isinstance(current, list):
+        items = [item.strip() for item in value.split(",") if item.strip()]
+        setattr(config, key, [] if items == ["none"] else items)
+    else:
+        setattr(config, key, value)
+    save_config(config)
+    return f"{key} = {getattr(config, key)}"

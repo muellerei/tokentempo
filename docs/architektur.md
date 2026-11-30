@@ -1,0 +1,147 @@
+# Architektur
+
+Wie TokenTempo heute aufgebaut ist: welche Teile es gibt, wie die Zahlen fließen, wo was liegt und mit welchen
+Werkzeugen es gebaut ist.
+
+## Überblick
+
+TokenTempo besteht aus einem **Kern** in Python und mehreren **Anzeigen**, die nur lesen, was der Kern liefert.
+Der Kern bekommt seine Zahlen auf drei Wegen, speichert sie lokal und rechnet daraus die Prognose.
+
+```
+                      ┌──────────────── Eingänge ────────────────┐
+Claude Code ──(Statusline-JSON, nach jeder Antwort)──▶ tokentempo statusline ─┐
+launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage ▸ Endpunkt (opt-in) ─┤
+~/.claude/projects/**/*.jsonl ──▶ tokentempo bootstrap (Kaltstart) ──────────────┤
+                                                                                 ▼
+                                     Datenordner: state.json, history.sqlite3, session_history.json
+                                                                                 │
+                      ┌──────────────── Ausgänge ────────────────┐               ▼
+Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
+SwiftBar-Plugin                ◀── tokentempo menu | detail
+Statusline von Claude Code     ◀── Ausgabe des verketteten Skripts oder eigene Kurzanzeige
+```
+
+## Die Teile
+
+### Statusline-Hook (Haupteingang)
+
+Claude Code ruft nach jeder Antwort das Statusline-Kommando auf und übergibt ein JSON mit den aktuellen Limits.
+Der Installer trägt `tokentempo statusline` als dieses Kommando ein (`scripts/settings_tool.py`). Gab es vorher
+schon ein eigenes Statusline-Skript, wird es nicht ersetzt, sondern verkettet (`chain_statusline_command`):
+tokentempo liest die Zahlen mit und gibt dann die Ausgabe des alten Skripts zurück. Ohne Verkettung zeigt
+tokentempo eine eigene Kurzanzeige wie `↗ 42 % ▸ 78 %`.
+
+Der Hook darf nie abstürzen, sonst stört er Claude Code. Er schreibt `state.json` nur bei geänderten Werten oder
+nach 5 Minuten und legt jede Änderung im Verlauf ab.
+
+### Sammler (Ausweichweg)
+
+launchd startet alle 15 Minuten `tokentempo collect`. Der Sammler tut nur etwas, wenn die Statusline länger nichts
+geliefert hat (Standard 30 Minuten) und der Mac nicht ruht. Dann versucht er der Reihe nach: Cache-Dateien
+anderer Statusline-Skripte, Claude Codes `/usage` (mit Kostenschutz, höchstens stündlich), den inoffiziellen
+Usage-Endpunkt (nur wenn eingeschaltet). Er verlängert seine Pausen selbst, wenn sich nichts ändert.
+
+### Kaltstart aus den Session-Logs
+
+Beim ersten Start gibt es noch keinen Verlauf. `tokentempo bootstrap` liest deshalb aus den lokalen Claude-Code-
+Logs der letzten 12 Wochen nur Zeitstempel und Token-Zahlen und baut daraus einen groben Wochenrhythmus
+(`session_history.json`). Nachrichteninhalt wird nie gelesen.
+
+### Prognose
+
+`forecast.py` rechnet aus Verlauf und Rhythmus, wo der Verbrauch beim Reset landet, den Faktor (was noch passt ÷
+was voraussichtlich kommt) und daraus die Lage: Luft (`↗`), im Plan (`→`), bremsen (`↘`), Limit (`■`), in den
+ersten 10 % eines Fensters „zu früh“. `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus) und ist die
+gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
+
+### Anzeigen
+
+- **Desktop-App**: eine HTML-Datei als Claude-Artefakt mit der Fähigkeit `desktop` (Berechtigungen
+  `full-access`, `menu-bar`, `shortcuts`, `notifications`). Sie ruft alle 3 Minuten `tokentempo json` auf und
+  zeichnet Fenster, Menüleiste und Dock-Abzeichen. Quelle: `tokentempo-app/tokentempo-app.html` in den
+  Projektdateien.
+- **SwiftBar-Plugin** (Alternative): ruft `tokentempo menu` auf, die Detailseite kommt von `tokentempo detail`
+  als statisches HTML.
+- **Statusline**: siehe oben.
+
+## Dateien
+
+### Im Repository
+
+| Ort | Inhalt |
+|---|---|
+| `src/tokentempo/` | Kern (Module siehe unten) |
+| `src/cli.py` | Kommandozeile, Einstieg für alle Aufrufe |
+| `scripts/settings_tool.py` | trägt die Statusline in `~/.claude/settings.json` ein oder aus |
+| `install.sh`, `uninstall.sh` | Installation für den aktuellen macOS-Nutzer |
+| `tests/` | Tests mit `unittest` |
+| `docs/` | diese Dokumentation |
+
+### Nach der Installation
+
+`install.sh` kopiert den Kern nach `~/Library/Application Support/tokentempo/app/` und legt dort `bin/tokentempo`
+an, ein kleines Shell-Skript, das `cli.py` mit dem gefundenen Python startet. Änderungen im Repo wirken erst nach
+erneutem `./install.sh`.
+
+| Datei im Datenordner | Inhalt |
+|---|---|
+| `state.json` | letzter bekannter Stand der Limits |
+| `history.sqlite3` | Verlauf, nur Änderungen |
+| `session_history.json` | stündlicher Rhythmus aus den Session-Logs |
+| `collector.json` | Takt und Pausen des Sammlers |
+| `config.json` | Einstellungen (optional), siehe [einstellungen.md](einstellungen.md) |
+| `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
+| `detail.html` | Detailseite für SwiftBar |
+| `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
+
+Vorgesehen, noch nicht im Einsatz: `budget.json` (Budgetlage für Agenten) und `guard-log.jsonl` (Starts, die
+eine Bremse für Subagenten gesehen hat).
+
+## Module (`src/tokentempo`)
+
+| Modul | Aufgabe |
+|---|---|
+| `paths.py` | Datenordner (`TOKENTEMPO_HOME` für Tests) und Dateipfade |
+| `jsonio.py` | JSON lesen, atomar schreiben |
+| `config.py` | Einstellungen mit sicheren Standards und Bereichsprüfung |
+| `model.py` | `Window`, `Snapshot` |
+| `sources.py` | Statusline-JSON, Zugangsdaten, Usage-Endpunkt |
+| `usageprobe.py` | Ausweichweg `claude -p "/usage"` mit Kostenschutz |
+| `store.py` | SQLite-Verlauf, schreibt nur Änderungen |
+| `sessionlogs.py` | Kaltstart aus den Session-Logs (nur Zeit und Token-Zahlen) |
+| `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
+| `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
+| `i18n.py` | Texte Deutsch/Englisch, Symbole |
+| `render.py` | statische Detailseite (SwiftBar) |
+| `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Menü, Einstellungen setzen |
+
+Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`.
+
+## Technologiestack
+
+| Bereich | Technik | Bemerkung |
+|---|---|---|
+| Kern | Python ≥ 3.9, nur Standardbibliothek | keine Pakete zu installieren; der Installer sucht Homebrew- oder System-Python |
+| Speicher | SQLite (`sqlite3` aus der Standardbibliothek), JSON-Dateien | alles lokal im Datenordner, JSON atomar geschrieben |
+| Zeitsteuerung | launchd (macOS) | LaunchAgent, alle 15 Minuten |
+| Anbindung Claude Code | Statusline-Kommando in `~/.claude/settings.json`, Session-Logs, `claude -p "/usage"` | |
+| Desktop-App | HTML, CSS, JavaScript als Claude-Artefakt mit `desktop`-Fähigkeit | braucht die Claude-Desktop-App |
+| Menüleiste alternativ | SwiftBar-Plugin (Shell) | optional |
+| Installation | Bash (`install.sh`, `uninstall.sh`) | nur macOS |
+| Tests | `unittest` | ohne Netz, ohne echte Claude-Daten |
+
+Geplant ist eine eigenständige App ohne Claude-Desktop-App und ohne Python; die Entscheidung dazu steht in
+[entscheidungen.md](entscheidungen.md), sobald sie gefallen ist.
+
+## Tests
+
+```bash
+cd tests && python3 -m unittest
+```
+
+Laufen mit Python 3.9 und neuer, ohne Netz und ohne echte Claude-Daten. `TempHomeTestCase` gibt jedem Test einen
+eigenen Datenordner und schirmt zwei Dinge des Rechners ab: fremde Cache-Dateien (etwa
+`/tmp/claude-usage-cache.json`) und die echten Session-Logs unter `~/.claude`. Ohne diese Abschirmung hingen
+Ergebnis und Laufzeit vom Rechner ab (gemessen 30.11.2026: 7 rote Tests, knapp 5 Minuten statt unter einer
+Sekunde).

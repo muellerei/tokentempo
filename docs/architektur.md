@@ -116,12 +116,12 @@ Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse f�
 | `mcp.py` | nur lesender MCP-Server auf stdio (JSON-RPC mit Standardbibliothek) 체ber dieselben Funktionen wie die Kommandos |
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Sch채tzungen, Rhythmus |
 | `forecasts.py` | Prognose f체r den aktuellen Stand, gemeinsam f체r alle Ausgaben |
-| `budget.py` | Budgetlage f체r Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags |
+| `budget.py` | Budgetlage f체r Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole |
 | `render.py` | statische Detailseite (SwiftBar) |
-| `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Men체, Einstellungen setzen |
+| `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Men체, Einstellungen setzen; `reserve` (Faktor nach einem Verbrauch, gemeinsam f체r `budget --reserve...` und MCP) |
 
-Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`.
+Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `mcp`, `guard`.
 Beschreibung und Schema: [cli.md](cli.md).
 
 ## Technologiestack

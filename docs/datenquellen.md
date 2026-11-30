@@ -74,6 +74,9 @@ Für die Rolle eines Subagenten kommen zwei weitere Quellen dazu: `agent-<id>.me
 (`agentType`, `toolUseId`) und `guard-log.jsonl` (`subagent_type`, `family`, `lage`, `factor`, Verbindung über `toolUseId`; das Log hält 7 Tage). Nachrichten-
 und Auftragstext bleiben ungelesen. Felder und Ausgabe: [cli.md](cli.md).
 
+`budget --reserve-like` nutzt denselben Bericht und zusätzlich `session_history.json` (stündliche Aktivität der
+letzten 12 Wochen, gleiche Gewichtung) für die Kalibrierung der typischen Woche.
+
 ## Grenzen
 
 - Wer nie Claude Code benutzt, bekommt keine frischen Werte und keinen Kaltstart. Bei einer Veröffentlichung wird Claude Code als Voraussetzung genannt.

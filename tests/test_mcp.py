@@ -56,11 +56,13 @@ class ProtocolTests(TempHomeTestCase):
 
     def test_tool_list(self) -> None:
         tools = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs"})
+        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs", "reserve"})
         for tool in tools:
             self.assertTrue(tool["description"])
             self.assertEqual(tool["inputSchema"]["type"], "object")
             self.assertTrue(tool["annotations"]["readOnlyHint"])
+        reserve = next(t for t in tools if t["name"] == "reserve")
+        self.assertEqual(set(reserve["inputSchema"]["properties"]), {"reserve", "branch", "project", "days"})
 
     def test_unknown_tool_is_a_protocol_error(self) -> None:
         error = call("delete_everything")["error"]

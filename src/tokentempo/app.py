@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -489,6 +490,116 @@ def costs_json(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> 
 
 def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> str:
     return costs.format_table(costs.report(now=now, days=days))
+
+
+# ---------------------------------------------------------------- reserve
+
+ESTIMATE_NOTE = "grobe Schätzung"
+NO_BASIS_NOTE = "keine Grundlage"
+
+_LIKE_NOTES = {
+    "no_basis": NO_BASIS_NOTE,
+    "branch_not_found": "Branch im Fenster nicht gefunden",
+    "ambiguous": "Branch in mehreren Projekten, Projekt angeben",
+    "no_calibration": "keine Kalibrierung aus den Session-Logs",
+    "unknown": "Budget unbekannt",
+}
+
+
+def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Optional[str] = None,
+            days: Optional[float] = None, config: Optional[Config] = None, now: Optional[float] = None,
+            cwd: Optional[str] = None) -> Dict[str, object]:
+    """Week factor after a planned consumption: a given share, or the estimated share of a feature branch.
+
+    Raises ValueError for invalid input. Never invents a number: no budget, no calibration, no basis or no
+    branch give ``null`` for share and factor.
+    """
+    if (reserve_pct is None) == (like is None):
+        raise ValueError("give exactly one of reserve and branch")
+    if like is None and (project is not None or days is not None):
+        raise ValueError("project and days only go with branch")
+    if days is None:
+        days = costs.REPORT_DAYS
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    data = budget.current_budget(load_snapshot(), current, config)
+    result: Dict[str, object] = {"version": budget.SCHEMA_VERSION, "estimate": like is not None,
+                                 "reserve_pct": None, "factor": None}
+    if like is None:
+        share = budget.parse_share(reserve_pct)
+        result.update(budget.reserve_state(data, share))
+        result["reserve_pct"] = share
+        return result
+    if not isinstance(like, str) or not like.strip():
+        raise ValueError("branch must be a non-empty string")
+    if not isinstance(days, (int, float)) or isinstance(days, bool) or not 0 < days <= 3650:
+        raise ValueError(f"invalid number of days: {days!r}")
+    result.update(budget.reserve_state(data, 0.0))
+    result.update({"note": ESTIMATE_NOTE, "branch": like, "features_measured": None,
+                   "min_features": costs.MIN_FEATURES, "feature_tokens": None, "typical_week_tokens": None,
+                   "typical_week_pct": None, "window_days": days, "projects": []})
+    result["factor"] = None
+
+    def stop(status: str) -> Dict[str, object]:
+        result["status"] = status
+        result["note"] = _LIKE_NOTES.get(status, ESTIMATE_NOTE)
+        return result
+
+    if result["status"] != "ok":
+        return stop("unknown")
+    snapshot = load_snapshot()
+    week = build_forecasts(snapshot, current)[0] if snapshot else None
+    typical = budget.typical_week(read_json(paths.session_history_file()), snapshot, week, current)
+    if typical is None:
+        return stop("no_calibration")
+    basis = costs.feature_basis(costs.report(now=current, days=days), like, project,
+                                cwd if cwd is not None else os.getcwd())
+    result.update({"features_measured": basis["features_measured"], "projects": basis["projects"]})
+    if basis["status"] != "ok":
+        return stop(basis["status"])
+    tokens, typical_pct = basis["weighted"], typical[1]
+    share = round(tokens / typical[0] * typical_pct, 1)
+    result.update(budget.reserve_state(data, share))
+    result.update({"reserve_pct": share, "feature_tokens": tokens, "typical_week_tokens": round(typical[0], 1),
+                   "typical_week_pct": round(typical_pct, 1), "note": ESTIMATE_NOTE})
+    return result
+
+
+def reserve_json(reserve_pct: object = None, like: Optional[str] = None, project: Optional[str] = None,
+                 days: Optional[float] = None, now: Optional[float] = None) -> str:
+    """Same output for `budget --reserve... --json` and the MCP tool."""
+    return json.dumps(reserve(reserve_pct, like, project, days, now=now), ensure_ascii=False)
+
+
+def _number(value: object, digits: int = 2) -> str:
+    return f"{value:.{digits}f}".replace(".", ",").rstrip("0").rstrip(",") if isinstance(value, (int, float)) else "-"
+
+
+def reserve_text(data: Dict[str, object]) -> str:
+    """Plain text for a `reserve` result."""
+    lines = []
+    if data["estimate"]:
+        tokens = data["feature_tokens"]
+        lines.append(f"Branch {data['branch']}: {costs._tokens(tokens) if tokens is not None else '-'} "
+                     f"gewichtete Tokens in {data['window_days']:g} Tagen, {data['features_measured'] or 0} "
+                     f"gemessene Features (mindestens {data['min_features']})")
+    if data["status"] == "unknown":
+        lines.append("Budget unbekannt: kein Zahlenwert.")
+        return "\n".join(lines)
+    if data["reserve_pct"] is None:
+        lines.append(f"{data['note']}: kein Zahlenwert.")
+        return "\n".join(lines)
+    suffix = f" ({data['note']})" if data["estimate"] else ""
+    lines.append(f"Reserve {_number(data['reserve_pct'], 1)} % des Wochenlimits{suffix}")
+    if data["factor"] is None:
+        lines.append(f"Wochenfaktor danach: kein Wert (Lage jetzt: {data['lage']})")
+    else:
+        lines.append(f"Wochenfaktor danach: {_number(data['factor'])}, jetzt {_number(data['factor_now'])} "
+                     f"(Lage jetzt: {data['lage']})")
+    if data["estimate"]:
+        lines.append(f"Anteil: Branch-Tokens ÷ typische Woche ({costs._tokens(data['typical_week_tokens'])} "
+                     f"Tokens ≈ {_number(data['typical_week_pct'], 1)} % des Limits)")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- config

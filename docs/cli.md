@@ -13,6 +13,8 @@ Kommando zeigt mit `--help` seine Optionen.
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
 | `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
+| `budget --reserve PROZENT [--json]` | Agenten über MCP, von Hand | Wochenfaktor nach einem geplanten Verbrauch (unten) |
+| `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
 | `costs [--json] [--days N]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle (unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
@@ -76,6 +78,46 @@ Geschrieben wird `budget.json` von `statusline`, `collect`, `json` und `budget`,
 atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
 (ganze Prozent) ändert, sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
+
+## `budget --reserve` und `--reserve-like`: Faktor nach einem Verbrauch
+
+`--reserve PROZENT` nennt den Wochenfaktor, der bliebe, wenn `PROZENT` Prozentpunkte des Wochenlimits verbraucht
+wären (Zahl von 0 bis 100, sonst Parserfehler). Gerechnet wird wie beim Faktor der Budgetlage (`pace_factor`):
+Verbrauch und Prognose steigen um den Anteil, der erwartete Restverbrauch bleibt. Grundlage ist die Wochenzeile von
+`budget.json`.
+
+`--reserve-like BRANCH` schätzt den Anteil aus den gewichteten Tokens des Branches im Kosten-Bericht (gleiche
+Gewichtung wie `costs`): Branch-Tokens ÷ Tokens einer typischen Woche × Prozent des Limits, das diese Woche
+verbrauchte (Kalibrierung wie bei der Prognose, `forecast.estimate_log_weeks`, Median über die rekonstruierten
+Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Satz „grobe Schätzung“). Gemessene
+Features sind Branch-Posten (`kind` `feature`) mit Tokens im Fenster, in allen Projekten; „ohne Feature“ und „ohne
+Branch“ zählen nicht. Unter 5 gibt es keinen Zahlenwert („keine Grundlage“). Kommt der Branch in mehreren Projekten
+vor, gilt das Projekt, das das Arbeitsverzeichnis enthält (oder darin liegt); mit `--project PFAD` ist es
+ausdrücklich. Ein Projekt umfasst seine Unterordner und Worktrees, deren Tokens werden summiert. Findet sich keins
+davon, steht `ambiguous`. Das Fenster ist 14 Tage (`--days N`); das Lesen der Logs braucht rund 6 s je 14 Tage.
+
+Ohne `--json` kommt ein kurzer Text, mit `--json` ein Objekt (die gemeinsamen Felder immer, die Felder nur mit
+Branch nur bei `--reserve-like`; `budget` allein bleibt bei JSON). Das MCP-Werkzeug `reserve` liefert dasselbe
+Objekt. `project` und `days` gehören nur zu `--reserve-like`: Mit festem Anteil sind sie ein Fehler (Parserfehler
+bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“.
+
+`reserve_pct` kann bei `--reserve-like` über 100 liegen, wenn der Branch mehr verbraucht hat, als eine typische Woche
+hergibt. Der Wert wird nicht gekappt; der Faktor ist dann 0.
+
+| Feld | Bedeutung |
+|---|---|
+| `version` | Schemaversion, 1 |
+| `status` | `ok`; `unknown` (kein frisches Budget); nur mit Branch: `no_basis` (unter 5 gemessene Features), `no_calibration` (keine Vorwochen mit Aktivität in den Session-Logs), `branch_not_found` (im Fenster oder Projekt), `ambiguous` (mehrere Projekte, keins gewählt) |
+| `estimate` | `true` bei `--reserve-like`, sonst `false` |
+| `reserve_pct` | Anteil am Wochenlimit in Prozentpunkten, `null` ohne Wert |
+| `factor` | Wochenfaktor nach dem Verbrauch, `null` ohne Wert (kein Budget, kein Anteil, Lage `early`, kein erwarteter Restverbrauch) |
+| `factor_now` | aktueller Wochenfaktor, `lage` und `decision_allowed` der Wochenzeile (Lesart wie bei `budget`) |
+| `note` | nur mit Branch: „grobe Schätzung“, bei fehlendem Wert der Grund („keine Grundlage“ usw.) |
+| `branch`, `projects` | nur mit Branch: gesuchter Branch und die gefundenen Projekte |
+| `features_measured`, `min_features` | nur mit Branch: Zahl der gemessenen Features im Fenster und die Mindestzahl (5) |
+| `feature_tokens` | nur mit Branch: gewichtete Tokens des Branches |
+| `typical_week_tokens`, `typical_week_pct` | nur mit Branch: gewichtete Tokens und Limit-Prozent der typischen Woche |
+| `window_days` | nur mit Branch: Länge des Fensters |
 
 ## `costs`: Kosten je Feature und Rolle
 
@@ -152,8 +194,10 @@ Kommando:
 | `budget_status` | Budgetlage für Agenten | `budget --json` |
 | `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
 | `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage | `costs --json` |
+| `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 
-Weitere Werkzeuge (`reserve`) kommen mit den Kommandos, deren Daten sie liefern. `budget_status` schreibt
+`reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück.
+`budget_status` schreibt
 wie `budget --json` gegebenenfalls `budget.json` neu; sonst ändert der Server nichts. Die Lesart für Agenten
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
 (`instructions`). Registrierung: [installation.md](installation.md).

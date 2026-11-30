@@ -10,15 +10,17 @@ Subcommands:
   detail [--open]   render the HTML detail view
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
+  budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
   costs [--json]    token costs per feature (branch) and per agent role
   costs --baseline  record model family shares of the last 14 days before agent steering
-  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs)
+  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, reserve)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -48,6 +50,14 @@ def _positive_days(text: str) -> float:
     return value
 
 
+def _share(text: str) -> float:
+    from tokentempo import budget
+    try:
+        return budget.parse_share(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def main(argv: "list[str] | None" = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments == ["guard"]:
@@ -72,8 +82,21 @@ def main(argv: "list[str] | None" = None) -> int:
     config = command("config", "Change a setting in config.json (see docs/einstellungen.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
-    budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md).")
-    budget.add_argument("--json", action="store_true", help="JSON output (the only format for now)")
+    budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md). "
+                               "With --reserve or --reserve-like: the week factor after a planned consumption.")
+    budget.add_argument("--json", action="store_true",
+                        help="JSON output (the only format of the plain budget state; with --reserve or --reserve-like instead of text)")
+    reserve = budget.add_mutually_exclusive_group()
+    reserve.add_argument("--reserve", type=_share, default=None, metavar="PERCENT",
+                         help="week factor that would remain after using PERCENT points (0 to 100) of the weekly limit")
+    reserve.add_argument("--reserve-like", default=None, metavar="BRANCH",
+                         help="like --reserve, with the share estimated from the tokens of a feature branch "
+                              "(rough estimate, needs 5 measured features in the window)")
+    budget.add_argument("--project", default=None, metavar="PATH",
+                        help="with --reserve-like: only this project (default: the current directory if the "
+                             "branch exists in several projects)")
+    budget.add_argument("--days", type=_positive_days, default=None, metavar="N",
+                        help="with --reserve-like: length of the window in days (default 14; about 6 s per 14 days)")
     costs_cmd = command("costs", "Token costs from the Claude Code session logs per project and branch (feature) "
                                  "and per agent role, split by model family and main session vs. subagent. "
                                  "No message content is read.")
@@ -103,7 +126,16 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "config":
         print(app.set_config(args.key, args.value))
     elif args.command == "budget":
-        print(app.budget_json())
+        if args.reserve is None and args.reserve_like is None:
+            if args.project is not None or args.days is not None:
+                parser.error("budget: --project and --days only go with --reserve-like")
+            print(app.budget_json())
+        else:
+            try:
+                result = app.reserve(args.reserve, args.reserve_like, args.project, args.days)
+            except ValueError as exc:
+                parser.error(f"budget: {exc}")
+            print(json.dumps(result, ensure_ascii=False) if args.json else app.reserve_text(result))
     elif args.command == "mcp":
         mcp.serve()
     elif args.command == "guard":

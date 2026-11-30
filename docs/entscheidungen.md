@@ -34,6 +34,27 @@
 | 30.11. | Hochstufen auf ein stärkeres Modell nur mit belegter Prognosegenauigkeit (`upgrade_allowed`) | sonst würde eine unsichere Prognose teure Läufe auslösen |
 | 30.11. | Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung nachzufragen | gemessen: `ask` lehnt dort den Start ab, statt zu fragen |
 
+## Schätzung des Anteils am Limit trotz fehlender Modelltrennung
+
+Ein Anteil am Wochenlimit wird bewusst nicht als Messwert ausgegeben: Die Kalibrierung (Session-Logs gegen
+beobachtete Prozent) gewichtet nicht nach Modell, obwohl Opus, Sonnet und Haiku das Limit unterschiedlich stark
+belasten, und sie sieht nur Claude Code, nicht claude.ai oder die Desktop-App. Für `budget --reserve-like` ist eine
+Schätzung dennoch vertretbar, aus drei Gründen:
+
+- Zähler (Tokens des Branches) und Nenner (Tokens der typischen Woche) werden gleich gewichtet (Cache-Lesen 0,1) und
+  stammen aus denselben Logs. Fehlt die Modelltrennung, trifft das beide Seiten ähnlich; der Fehler hebt sich
+  weitgehend auf, solange der Branch eine ähnliche Modellmischung hat wie die Woche. Er bleibt eine Unschärfe, vor
+  allem bei Branches mit viel Opus oder viel Subagenten-Arbeit.
+- Das Ergebnis ist kein Anteil in Tokens, sondern ein Faktor für eine Entscheidung (passt die Arbeit in die Woche?).
+  Dafür genügt die Größenordnung.
+- Die Ausgabe ist immer als grobe Schätzung gekennzeichnet (`estimate: true`, Satz „grobe Schätzung“), unter 5
+  gemessenen Features gibt es keine Zahl, und ohne Kalibrierung, ohne Budget oder ohne gefundenen Branch auch
+  nicht. Der Skill verlangt, die Zahl als Schätzung zu nennen.
+
+Umsetzung: Anteil = Branch-Tokens ÷ Tokens einer typischen Woche × Limit-Prozent dieser Woche. Der Faktor „Prozent
+des Limits je Woche“ kommt aus der Kalibrierung der Prognose; ohne ihn wäre das Ergebnis nur ein Anteil an einer
+Durchschnittswoche, nicht am Limit. Als „typisch“ gilt der Median der rekonstruierten Vorwochen (bis zu 8).
+
 ## Gemessen für die Bremse
 
 Claude Code 2.1.333, 30.11.2026, je Zeile ein Lauf mit einem Test-Hook in einem Wegwerf-Verzeichnis.

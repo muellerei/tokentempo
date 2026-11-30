@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import fcntl
 import math
+import statistics
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import paths
 from .config import Config
-from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, ROOM_FACTOR, Forecast
+from .forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, ROOM_FACTOR,
+                       WEEK_HOURS, Forecast, estimate_log_weeks, pace_factor)
 from .forecasts import build_forecasts
 from .jsonio import read_json, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
@@ -260,3 +262,62 @@ def warning(data: Optional[Dict[str, Any]], now: float, config: Config) -> Optio
             and now - observed > UNKNOWN_VISIBLE_SECONDS):
         return WARN_UNKNOWN
     return None
+
+
+# ---------------------------------------------------------------- reserve: factor after a planned consumption
+
+def parse_share(value: Any) -> float:
+    """A share of the weekly limit in percentage points (0 to 100); raises ValueError for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"invalid share: {value!r}")
+    try:
+        number = float(value)
+    except ValueError:
+        raise ValueError(f"invalid share: {value!r}") from None
+    if not 0.0 <= number <= 100.0:  # also rejects nan
+        raise ValueError(f"share must be between 0 and 100: {value!r}")
+    return number
+
+
+def reserve_state(data: Dict[str, Any], reserve_pct: float) -> Dict[str, Any]:
+    """Week factor if ``reserve_pct`` points of the weekly limit were used up, computed like the current factor.
+
+    The expected remaining use stays as forecast, only the room shrinks: the same formula as the budget state
+    (``pace_factor``) with used and forecast both raised by the share. No factor (None) while the budget is
+    unknown, early in the week, or when the forecast expects no further use.
+    """
+    week = (data.get("windows") or {}).get("week") if data.get("status") == "ok" else None
+    if not week:
+        return {"status": "unknown", "lage": None, "decision_allowed": None, "factor_now": None, "factor": None}
+    factor = None
+    if week["lage"] != STATUS_EARLY:
+        factor = _finite(pace_factor(week["used_pct"] + reserve_pct, week["forecast_pct"] + reserve_pct))
+    return {"status": "ok", "lage": week["lage"], "decision_allowed": data.get("decision_allowed"),
+            "factor_now": week["factor"], "factor": round(factor, 3) if factor is not None else None}
+
+
+def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapshot],
+                 week: Optional[Forecast], now: float) -> Optional[Tuple[float, float]]:
+    """(weighted tokens, % of the weekly limit) of a typical past week, from the calibration of the forecast.
+
+    The calibration (``estimate_log_weeks``) converts the session-log activity of past weeks into percent of
+    the limit with this week's ratio. Both sides are medians over the same weeks. None without calibration.
+    """
+    window = snapshot.windows.get(SEVEN_DAY) if snapshot else None
+    if window is None or week is None or not log_hours:
+        return None
+    now_h = max(0.0, min(float(WEEK_HOURS), (now - window.starts_at) / 3600))
+    estimates = estimate_log_weeks(log_hours, window.starts_at, week.current_hourly, now_h, [])
+    values: Sequence[float] = log_hours.get("values") or []
+    first_hour = int(log_hours.get("start_hour", 0))
+    tokens: List[float] = []
+    percents: List[float] = []
+    for resets_at, percent in estimates:
+        offset = (resets_at - WEEK_HOURS * 3600) // 3600 - first_hour
+        total = sum(values[offset:offset + WEEK_HOURS])
+        if total > 0 and percent > 0:
+            tokens.append(total)
+            percents.append(percent)
+    if not tokens:
+        return None
+    return statistics.median(tokens), statistics.median(percents)

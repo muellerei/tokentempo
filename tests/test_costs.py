@@ -249,3 +249,238 @@ class OutputTests(Fixture):
         for data in (mcp_data, cli_data):
             data.pop("generated_at"), data.pop("since")
         self.assertEqual(mcp_data, cli_data)
+
+
+class ReserveTests(TempHomeTestCase):
+    """Week factor after a planned consumption (`budget --reserve`, `--reserve-like`, MCP tool `reserve`)."""
+
+    WEEK = 7 * DAY
+    PER_HOUR = 1000.0  # weighted tokens per hour in the session history: a typical week is 168000
+
+    def setUp(self) -> None:
+        super().setUp()
+        from unittest import mock
+        self.now = int(time.time())
+        self.root = Path(self._tmp.name) / "logs"
+        patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def state(self, used: float = 40.0, forecast: float = 80.0, lage: str = "onpace", history: bool = True) -> None:
+        """Snapshot, budget file and (optionally) session history of a week that is half over."""
+        from tokentempo.jsonio import write_json_atomic
+        from tokentempo.model import Snapshot, Window
+        reset = self.now + self.WEEK // 2
+        app.save_snapshot(Snapshot(self.now, "statusline", {"seven_day": Window("seven_day", used, reset)}), None)
+        factor = (100 - used) / (forecast - used) if forecast > used else None
+        write_json_atomic(paths.budget_file(), {
+            "version": 1, "observed_at": self.now, "written_at": self.now, "status": "ok", "plan": None,
+            "tightest": "week", "decision_allowed": True, "upgrade_allowed": False,
+            "windows": {"week": {"used_pct": used, "forecast_pct": forecast, "factor": factor, "lage": lage,
+                                 "hint": False, "reset_at": reset, "elapsed_pct": 50.0, "confidence": 0.8,
+                                 "accuracy": None}, "five": None}})
+        if history:
+            first = self.now // 3600 - 4 * 168
+            values = [self.PER_HOUR] * (self.now // 3600 - first + 1)
+            write_json_atomic(paths.session_history_file(),
+                              {"generated_at": self.now, "files": 1, "start_hour": first, "values": values})
+
+    def features(self, names: list, responses: int = 100, cwd: str = "/work/app") -> None:
+        records = []
+        for name in names:
+            records += [response(self.now - DAY, f"{cwd}-{name}-{i}", "claude-opus-5-5", branch=name, cwd=cwd)
+                        for i in range(responses)]
+        write_lines(self.root / "proj" / f"s-{abs(hash(tuple(names)))}.jsonl", records)
+
+    def run_cli(self, *args: str) -> str:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(cli.main(["budget", *args]), 0)
+        return buffer.getvalue()
+
+    # --- fixed share
+
+    def test_fixed_share_gives_the_factor_after_using_it(self) -> None:
+        self.state(used=40, forecast=80)
+        data = json.loads(self.run_cli("--reserve", "10", "--json"))
+        self.assertEqual(data["factor"], 1.25)  # (100 - 40 - 10) / (80 - 40)
+        self.assertEqual(data["factor_now"], 1.5)
+        self.assertEqual((data["reserve_pct"], data["estimate"], data["status"]), (10.0, False, "ok"))
+
+    def test_zero_share_equals_the_current_factor(self) -> None:
+        self.state()
+        self.assertEqual(json.loads(self.run_cli("--reserve", "0", "--json"))["factor"], 1.5)
+
+    def test_share_beyond_the_room_gives_factor_zero(self) -> None:
+        self.state()
+        self.assertEqual(json.loads(self.run_cli("--reserve", "70", "--json"))["factor"], 0.0)
+
+    def test_early_in_the_week_gives_no_factor(self) -> None:
+        self.state(lage="early")
+        data = json.loads(self.run_cli("--reserve", "10", "--json"))
+        self.assertIsNone(data["factor"])
+        self.assertEqual(data["lage"], "early")
+
+    def test_no_expected_use_gives_no_factor(self) -> None:
+        self.state(used=40, forecast=40)
+        self.assertIsNone(json.loads(self.run_cli("--reserve", "10", "--json"))["factor"])
+
+    def test_unknown_budget_gives_no_factor(self) -> None:
+        data = json.loads(self.run_cli("--reserve", "10", "--json"))
+        self.assertEqual(data["status"], "unknown")
+        self.assertIsNone(data["factor"])
+
+    def test_text_output(self) -> None:
+        self.state()
+        text = self.run_cli("--reserve", "10")
+        self.assertIn("Reserve 10 % des Wochenlimits", text)
+        self.assertIn("Wochenfaktor danach: 1,25, jetzt 1,5", text)
+        self.assertNotIn("Schätzung", text)
+
+    def test_invalid_share_is_a_parser_error(self) -> None:
+        for value in ("-5", "101", "abc", "nan"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                cli.main(["budget", "--reserve", value])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_options_exclude_each_other_and_need_reserve_like(self) -> None:
+        for args in (["--reserve", "5", "--reserve-like", "x"], ["--project", "/p"], ["--days", "3"],
+                     ["--reserve", "5", "--days", "3"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                cli.main(["budget", *args])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_empty_reserve_like_is_a_parser_error(self) -> None:
+        for value in ("", "  "):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                cli.main(["budget", "--reserve-like", value, "--json"])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_unknown_budget_text_says_so_in_every_path(self) -> None:
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        for args in (["--reserve", "5"], ["--reserve-like", "f1"]):
+            with self.subTest(args=args):
+                text = self.run_cli(*args)
+                self.assertIn("Budget unbekannt", text)
+                self.assertNotIn("None", text)
+
+    def test_fixed_share_with_project_or_days_is_refused_centrally(self) -> None:
+        self.state()
+        for kwargs in ({"project": "/p"}, {"days": 3}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                app.reserve(5, **kwargs)
+
+    def test_budget_without_reserve_is_unchanged(self) -> None:
+        self.state()
+        self.assertEqual(json.loads(self.run_cli("--json")), json.loads(app.budget_json()))
+
+    # --- estimate from a feature branch
+
+    def test_four_features_are_no_basis(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        self.assertEqual(data["status"], "no_basis")
+        self.assertEqual(data["note"], "keine Grundlage")
+        self.assertEqual(data["features_measured"], 4)
+        self.assertIsNone(data["reserve_pct"])
+        self.assertIsNone(data["factor"])
+        self.assertIn("keine Grundlage", self.run_cli("--reserve-like", "f1"))
+
+    def test_shared_branches_and_missing_branch_do_not_count_as_features(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "main", "HEAD"])
+        write_lines(self.root / "proj" / "nobranch.jsonl",
+                    [response(self.now - DAY, "nb", "claude-opus-5-5", branch=None)])
+        self.assertEqual(json.loads(self.run_cli("--reserve-like", "f1", "--json"))["status"], "no_basis")
+
+    def test_five_features_give_a_rough_estimate(self) -> None:
+        self.state(used=40, forecast=80)
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        self.assertEqual(data["status"], "ok")
+        self.assertTrue(data["estimate"])
+        self.assertEqual(data["note"], "grobe Schätzung")
+        self.assertEqual(data["features_measured"], 5)
+        self.assertEqual(data["feature_tokens"], 4500.0)  # 100 responses with 45 weighted tokens
+        # typical week: 168000 tokens are 40 % of the limit per 84 h of 84000 tokens, so 80 %
+        share = 4500.0 / data["typical_week_tokens"] * data["typical_week_pct"]
+        self.assertAlmostEqual(data["reserve_pct"], share, places=1)
+        self.assertAlmostEqual(data["typical_week_pct"], 80.0, delta=2.0)
+        expected = (100 - 40 - data["reserve_pct"]) / (80 - 40)
+        self.assertAlmostEqual(data["factor"], expected, places=2)
+        text = self.run_cli("--reserve-like", "f1")
+        self.assertIn("grobe Schätzung", text)
+        self.assertIn("5 gemessene Features", text)
+
+    def test_without_calibration_there_is_no_value(self) -> None:
+        self.state(history=False)
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        self.assertEqual(data["status"], "no_calibration")
+        self.assertIsNone(data["reserve_pct"])
+        self.assertIsNone(data["factor"])
+        self.assertTrue(data["estimate"])
+
+    def test_unknown_budget_gives_no_estimate(self) -> None:
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        self.assertEqual((data["status"], data["reserve_pct"], data["factor"]), ("unknown", None, None))
+
+    def test_branch_not_found_gives_no_value(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "gibt-es-nicht", "--json"))
+        self.assertEqual(data["status"], "branch_not_found")
+        self.assertIsNone(data["reserve_pct"])
+
+    def test_branch_in_several_projects(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4"], cwd="/work/app")
+        self.features(["f1", "f5"], responses=50, cwd="/work/other")
+        ambiguous = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        self.assertEqual(ambiguous["status"], "ambiguous")
+        self.assertEqual(ambiguous["projects"], ["/work/app", "/work/other"])
+        self.assertIsNone(ambiguous["reserve_pct"])
+        chosen = json.loads(self.run_cli("--reserve-like", "f1", "--project", "/work/other", "--json"))
+        self.assertEqual((chosen["status"], chosen["feature_tokens"]), ("ok", 2250.0))
+        # the working directory decides without an option
+        here = app.reserve(like="f1", cwd="/work/app")
+        self.assertEqual((here["status"], here["feature_tokens"]), ("ok", 4500.0))
+        self.assertEqual(json.loads(self.run_cli("--reserve-like", "f1", "--project", "/nirgends", "--json"))["status"],
+                         "branch_not_found")
+
+    def test_days_option_narrows_the_window(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--days", "0.5", "--json"))
+        self.assertEqual((data["status"], data["window_days"]), ("no_basis", 0.5))
+
+    # --- MCP
+
+    def test_mcp_reserve_equals_command_json(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        for arguments, args in (({"reserve": 10}, ["--reserve", "10"]),
+                                ({"branch": "f1"}, ["--reserve-like", "f1"]),
+                                ({"branch": "f1", "project": "/work/app", "days": 7},
+                                 ["--reserve-like", "f1", "--project", "/work/app", "--days", "7"])):
+            with self.subTest(arguments=arguments):
+                result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                     "params": {"name": "reserve", "arguments": arguments}})["result"]
+                self.assertFalse(result["isError"])
+                self.assertEqual(json.loads(result["content"][0]["text"]),
+                                 json.loads(self.run_cli(*args, "--json")))
+
+    def test_mcp_reserve_rejects_invalid_arguments(self) -> None:
+        self.state()
+        for arguments in ({}, {"reserve": 5, "branch": "f1"}, {"reserve": -1}, {"reserve": 101},
+                          {"reserve": "x"}, {"reserve": True}, {"branch": ""}, {"branch": "f1", "days": 0},
+                          {"reserve": 5, "days": 30}, {"reserve": 5, "project": "/p"}):
+            with self.subTest(arguments=arguments):
+                result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                     "params": {"name": "reserve", "arguments": arguments}})["result"]
+                self.assertTrue(result["isError"])

@@ -1,6 +1,6 @@
 ---
 name: tokentempo
-description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm, costs). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
+description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm, costs, reserve). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
 ---
 
 # Reading the tokentempo budget
@@ -15,6 +15,7 @@ tool returns the same JSON as the matching command.
 | `budget_status` | budget state per window and the decision flags | `tokentempo budget --json` |
 | `rhythm` | usual weekly rhythm as heatmap data, `null` without data | field `rhythm` of `tokentempo json` |
 | `costs` | weighted and raw tokens of the last 14 days per project and branch (shared branches as "ohne Feature", no branch as "ohne Branch"), split by model family and main session vs. subagent, plus per agent role | `tokentempo costs --json` |
+| `reserve` | week factor after using a planned share of the weekly limit: input `reserve` (percentage points) or `branch` (share estimated from that feature branch's tokens, optional `project`, `days`) | `tokentempo budget --reserve N --json` or `--reserve-like BRANCH --json` |
 
 ## Reading `budget_status`
 
@@ -37,6 +38,18 @@ Apply every rule, in this order:
 6. **`upgrade_allowed`**: only when `true` may the budget be a reason to pick a stronger model. It requires
    `decision_allowed`, week `lage` `room` and measured forecast accuracy, so it stays `false` for the first weeks.
 7. **`hint`** per window: its forecast is at or above 90 % of the limit.
+
+## Reading `reserve`
+
+- `factor` reads like the week `factor` of `budget_status`, but for the week after the planned work: above 1 the
+  work fits, below 1 it would make the week tight, `0` means it would use up the limit. `factor_now` is the
+  factor without the work. `factor: null` means no number: say so, do not make one up.
+- With `branch` the share is a **rough estimate** (`estimate: true`, `note: "grobe Schätzung"`). Always call it
+  an estimate and never quote `reserve_pct` as exact. It rests on tokens of Claude Code only, without a split by
+  model.
+- `status` other than `ok` means no value: `no_basis` (under 5 measured features: no basis, do not guess),
+  `no_calibration`, `branch_not_found`, `ambiguous` (name `project`), `unknown` (decide nothing from the budget).
+- The same rules as for `budget_status` apply: act on the factor only if `decision_allowed` is `true`.
 
 ## Reading `rhythm`
 

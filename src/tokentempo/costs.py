@@ -9,6 +9,7 @@ with cache reads at 0.1, plus raw sums per token kind. The role of a subagent co
 
 from __future__ import annotations
 
+import os
 import statistics
 import time
 from pathlib import Path
@@ -25,6 +26,8 @@ NO_FEATURE = "ohne Feature"
 NO_BRANCH = "ohne Branch"
 UNKNOWN_ROLE = "unbekannt"
 FAMILIES = ("opus", "sonnet", "haiku")
+# Fewer measured features are no basis for estimating the share of another one.
+MIN_FEATURES = 5
 
 
 def model_family(model: Optional[str]) -> str:
@@ -200,6 +203,46 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                           "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
     return {"generated_at": int(current), "since": int(since), "window_days": days, "files": len(log_files),
             "total_weighted": round(total, 1), "raw": raw, "features": feature_list, "roles": role_list}
+
+
+def _related(project: Optional[str], base: str) -> bool:
+    """Same directory, or one inside the other (worktrees and subdirectories of a repository)."""
+    if not project:
+        return False
+    a, b = os.path.normpath(project), os.path.normpath(base)
+    return a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
+
+
+def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = None,
+                  cwd: Optional[str] = None) -> Dict[str, Any]:
+    """Weighted tokens of one feature branch from a ``report``, and how many features were measured.
+
+    A feature counts as measured if it is a branch item (kind ``feature``, not "ohne Feature"/"ohne Branch")
+    with tokens in the window, in any project. ``status``: ``no_basis`` below ``MIN_FEATURES``,
+    ``branch_not_found`` (also: not in the given project), ``ambiguous`` (branch in several projects, none given
+    and none contains the working directory), else ``ok`` with the sum over the matching projects.
+    """
+    items = [f for f in data["features"] if f["kind"] == "feature" and f["weighted"] > 0]
+    result: Dict[str, Any] = {"status": "ok", "features_measured": len(items), "weighted": None, "projects": []}
+    if len(items) < MIN_FEATURES:
+        result["status"] = "no_basis"
+        return result
+    found = [f for f in items if f["feature"] == branch]
+    if project:
+        found = [f for f in found if _related(f["project"], os.path.expanduser(project))]
+    elif len({f["project"] for f in found}) > 1:
+        here = [f for f in found if _related(f["project"], cwd if cwd is not None else os.getcwd())]
+        if not here:
+            result["status"] = "ambiguous"
+            result["projects"] = sorted({f["project"] for f in found if f["project"]})
+            return result
+        found = here
+    if not found:
+        result["status"] = "branch_not_found"
+        return result
+    result["weighted"] = round(sum(f["weighted"] for f in found), 1)
+    result["projects"] = sorted({f["project"] for f in found if f["project"]})
+    return result
 
 
 def _tokens(value: float) -> str:

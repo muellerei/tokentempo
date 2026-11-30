@@ -26,24 +26,47 @@ INSTRUCTIONS = (
 _NO_ARGS = {"type": "object", "properties": {}, "additionalProperties": False}
 _READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
 
+_RESERVE_ARGS = {
+    "type": "object",
+    "properties": {
+        "reserve": {"type": "number", "minimum": 0, "maximum": 100,
+                    "description": "Share of the weekly limit in percentage points that would be used up."},
+        "branch": {"type": "string", "description": "Feature branch whose share is estimated from its tokens."},
+        "project": {"type": "string", "description": "Only with branch: project directory (default: the "
+                                                      "server's working directory if the branch is ambiguous)."},
+        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650,
+                 "description": "Only with branch: window in days (default 14)."},
+    },
+    "additionalProperties": False,
+}
+
 TOOLS: Dict[str, Dict[str, Any]] = {
     "budget_status": {
         "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: lage and factor per "
                         "window (week, five), tightest window, decision_allowed, upgrade_allowed, confidence."),
-        "run": app.budget_json,
+        "run": lambda _args: app.budget_json(),
     },
     "rhythm": {
         "description": ("Usual weekly rhythm as heatmap data, same as \"rhythm\" in `tokentempo json`: matrix "
                         "[weekday Mon=0][local hour], days of data, source 'logs' if estimated from session "
                         "logs. null without data."),
-        "run": app.rhythm_json,
+        "run": lambda _args: app.rhythm_json(),
     },
     "costs": {
         "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
                         "tokens per project and branch (main and shared branches as \"ohne Feature\", no branch as "
                         "\"ohne Branch\"), split by model family and main session vs. subagent, plus per role and "
                         "model family. No message content."),
-        "run": app.costs_json,
+        "run": lambda _args: app.costs_json(),
+    },
+    "reserve": {
+        "description": ("Week factor after a planned consumption, same JSON as `tokentempo budget --reserve N "
+                        "--json`. Give either reserve (share of the weekly limit in points) or branch (share "
+                        "estimated from that feature branch's tokens; always a rough estimate, \"estimate\": "
+                        "true; under 5 measured features: no number). factor is null without a basis."),
+        "schema": _RESERVE_ARGS,
+        "run": lambda args: app.reserve_json(args.get("reserve"), args.get("branch"), args.get("project"),
+                                             args.get("days")),
     },
 }
 
@@ -68,7 +91,7 @@ def _initialize(params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _list_tools() -> Dict[str, Any]:
-    return {"tools": [{"name": name, "description": tool["description"], "inputSchema": _NO_ARGS,
+    return {"tools": [{"name": name, "description": tool["description"], "inputSchema": tool.get("schema", _NO_ARGS),
                        "annotations": _READ_ONLY} for name, tool in TOOLS.items()]}
 
 
@@ -78,8 +101,9 @@ def _call_tool(msg_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     if tool is None:  # the MCP spec lists unknown tools as a protocol error
         return _error(msg_id, -32602, f"Unknown tool: {name}. Available: {', '.join(TOOLS)}")
     try:
-        run: Callable[[], str] = tool["run"]
-        return _result(msg_id, _text(run()))
+        arguments = params.get("arguments")
+        run: Callable[[Dict[str, Any]], str] = tool["run"]
+        return _result(msg_id, _text(run(arguments if isinstance(arguments, dict) else {})))
     except Exception as exc:  # a broken data file must not end the session
         return _result(msg_id, _text(f"{name} failed: {exc}", is_error=True))
 

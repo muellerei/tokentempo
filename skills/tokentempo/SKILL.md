@@ -1,6 +1,6 @@
 ---
 name: tokentempo
-description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
+description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm, costs). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
 ---
 
 # Reading the tokentempo budget
@@ -14,6 +14,7 @@ tool returns the same JSON as the matching command.
 |---|---|---|
 | `budget_status` | budget state per window and the decision flags | `tokentempo budget --json` |
 | `rhythm` | usual weekly rhythm as heatmap data, `null` without data | field `rhythm` of `tokentempo json` |
+| `costs` | weighted and raw tokens of the last 14 days per project and branch (shared branches as "ohne Feature", no branch as "ohne Branch"), split by model family and main session vs. subagent, plus per agent role | `tokentempo costs --json` |
 
 ## Reading `budget_status`
 

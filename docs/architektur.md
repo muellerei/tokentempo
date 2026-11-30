@@ -111,7 +111,7 @@ Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse f�
 | `usageprobe.py` | Ausweichweg `claude -p "/usage"` mit Kostenschutz |
 | `store.py` | SQLite-Verlauf, schreibt nur Änderungen |
 | `sessionlogs.py` | Reader der Session-Logs (Zeit, Token-Zahlen, Modell, Branch, Subagent, Projekt; nie Inhalt), Kaltstart |
-| `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile |
+| `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile; Kosten je Projekt, Branch und Rolle (`costs`) |
 | `guard.py` | Bremse für Subagenten (PreToolUse-Hook): effektives Modell, laufende Subagenten, Entscheidung |
 | `mcp.py` | nur lesender MCP-Server auf stdio (JSON-RPC mit Standardbibliothek) über dieselben Funktionen wie die Kommandos |
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |

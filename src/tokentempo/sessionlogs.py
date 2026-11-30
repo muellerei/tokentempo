@@ -51,6 +51,7 @@ class UsageEntry(NamedTuple):
     sidechain: bool             # subagent (isSidechain or file under subagents/)
     project: Optional[str]      # cwd of the session
     tokens: Dict[str, int]      # raw sums per token kind
+    path: Optional[Path] = None  # the log file the entry came from (subagent role lookup)
 
 
 def _raw_tokens(usage: Dict[str, object]) -> Dict[str, int]:
@@ -93,7 +94,8 @@ def iter_usage(path: Path) -> Iterable[UsageEntry]:
             key = f"{message.get('id')}:{record.get('requestId')}" if message.get("id") else None
             tokens = _raw_tokens(usage)
             yield UsageEntry(key, ts, _weight(tokens), _text(message.get("model")), _text(record.get("gitBranch")),
-                             record.get("isSidechain") is True or in_subagents, _text(record.get("cwd")), tokens)
+                             record.get("isSidechain") is True or in_subagents, _text(record.get("cwd")), tokens,
+                             path)
 
 
 def iter_log_files(roots: List[Path], since: float) -> Iterable[Path]:

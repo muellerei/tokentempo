@@ -10,8 +10,9 @@ Subcommands:
   detail [--open]   render the HTML detail view
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
+  costs [--json]    token costs per feature (branch) and per agent role
   costs --baseline  record model family shares of the last 14 days before agent steering
-  mcp               read-only MCP server on stdio (tools budget_status, rhythm)
+  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
@@ -35,6 +36,16 @@ def _guard() -> int:
     except BaseException:  # noqa: BLE001 - fail open, a hook must never block Claude Code
         pass
     return 0
+
+
+def _positive_days(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value <= 3650:
+        raise argparse.ArgumentTypeError(f"invalid number of days: {text}")
+    return value
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -63,10 +74,15 @@ def main(argv: "list[str] | None" = None) -> int:
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md).")
     budget.add_argument("--json", action="store_true", help="JSON output (the only format for now)")
-    costs_cmd = command("costs", "Token costs from the Claude Code session logs (no message content is read).")
+    costs_cmd = command("costs", "Token costs from the Claude Code session logs per project and branch (feature) "
+                                 "and per agent role, split by model family and main session vs. subagent. "
+                                 "No message content is read.")
+    costs_cmd.add_argument("--json", action="store_true", help="JSON output instead of the tables")
+    costs_cmd.add_argument("--days", type=_positive_days, default=None, metavar="N",
+                           help="length of the window in days (default 14; not with --baseline)")
     costs_cmd.add_argument("--baseline", action="store_true",
                            help="record model family shares (main session, subagents) of the last 14 days")
-    costs_cmd.add_argument("--force", action="store_true", help="overwrite an existing baseline")
+    costs_cmd.add_argument("--force", action="store_true", help="with --baseline: overwrite an existing baseline")
     command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
     command("guard", "PreToolUse hook for Agent: reads the hook JSON from stdin, prints a hint or a question when "
                      "the budget is tight (see docs/installation.md). Always exits 0.")
@@ -93,11 +109,16 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "guard":
         return _guard()
     elif args.command == "costs":
-        if not args.baseline:
-            parser.error("costs: only --baseline is available for now")
-        code, text = app.costs_baseline(force=args.force)
-        print(text)
-        return code
+        if args.baseline:
+            if args.days is not None or args.json:
+                parser.error("costs: --baseline has a fixed window and its own output, no --days or --json")
+            code, text = app.costs_baseline(force=args.force)
+            print(text)
+            return code
+        if args.force:
+            parser.error("costs: --force only goes with --baseline")
+        days = args.days if args.days is not None else 14
+        print(app.costs_json(days=days) if args.json else app.costs_text(days=days))
     return 0
 
 

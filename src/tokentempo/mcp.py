@@ -38,6 +38,13 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                         "logs. null without data."),
         "run": app.rhythm_json,
     },
+    "costs": {
+        "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
+                        "tokens per project and branch (main and shared branches as \"ohne Feature\", no branch as "
+                        "\"ohne Branch\"), split by model family and main session vs. subagent, plus per role and "
+                        "model family. No message content."),
+        "run": app.costs_json,
+    },
 }
 
 

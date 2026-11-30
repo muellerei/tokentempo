@@ -3,7 +3,7 @@
 ## Grundsätze
 
 - **Alles bleibt lokal.** TokenTempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
-- **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel, Token-Zahlen, Modell-ID, Git-Branch (`gitBranch`), die Kennung für Subagenten (`isSidechain`) und das Arbeitsverzeichnis (`cwd`) gelesen, nie Nachrichtentext. Gespeichert werden stündliche Summen und Anteile je Modellfamilie.
+- **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel, Token-Zahlen, Modell-ID, Git-Branch (`gitBranch`), die Kennung für Subagenten (`isSidechain`) und das Arbeitsverzeichnis (`cwd`) gelesen, nie Nachrichtentext. Neben Subagenten-Transkripten wird aus `meta.json` nur `agentType` und `toolUseId` gelesen, nie der Auftragstext (`description`). Aus `guard-log.jsonl` liest `costs` nur `toolUseId`, Typ, angeforderte Familie, Lage und Faktor. `tokentempo costs` gibt nur Summen aus und speichert nichts. Gespeichert werden stündliche Summen und Anteile je Modellfamilie.
 - **Keine Zugangsdaten gespeichert.** Das Claude-Code-Token wird nur gelesen, wenn der Usage-Endpunkt ausdrücklich eingeschaltet ist, und nie erneuert oder abgelegt.
 - **Keine Tokens verbraucht.** Hauptquelle und `/usage` lösen keine Modell-Anfrage aus; `/usage` schaltet sich ab, falls je Kosten gemeldet werden.
 

@@ -3,3 +3,7 @@ __pycache__/
 .DS_Store
 local/
 .idea/
+.claude/
+CLAUDE.md
+AGENTS.md
+AGENT.md

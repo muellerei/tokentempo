@@ -482,6 +482,15 @@ def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[i
     return 0, json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)
 
 
+def costs_json(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> str:
+    """Costs per feature and role as JSON (same output for `costs --json` and the MCP tool)."""
+    return json.dumps(costs.report(now=now, days=days), ensure_ascii=False)
+
+
+def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> str:
+    return costs.format_table(costs.report(now=now, days=days))
+
+
 # ---------------------------------------------------------------- config
 
 def set_config(key: str, value: str) -> str:

@@ -28,7 +28,7 @@ claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tok
 ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner ausführen
 ```
 
-In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status` und `rhythm`.
+In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status`, `costs` und `rhythm`.
 Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
 
 ## Bremse einrichten

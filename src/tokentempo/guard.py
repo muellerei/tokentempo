@@ -146,7 +146,8 @@ def _subagent_state(transcript_path: Optional[str], now: float) -> Tuple[int, Se
     return running, known
 
 
-def _read_log(path: Path) -> List[Dict[str, Any]]:
+def read_log(path: Path) -> List[Dict[str, Any]]:
+    """Lines of guard-log.jsonl as dicts; unreadable file or lines give nothing."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -197,7 +198,7 @@ def _count_logged_and_append(entry: Dict[str, Any], known: Set[str], now: float)
         if not _acquire(lock):
             return 0
         try:
-            entries = _read_log(log)
+            entries = read_log(log)
             logged = sum(1 for e in entries
                            if e.get("session_id") == entry["session_id"]
                            and isinstance(e.get("ts"), (int, float)) and 0 <= now - e["ts"] <= LOGGED_START_SECONDS

@@ -13,6 +13,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
 | `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
+| `costs [--json] [--days N]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle (unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
@@ -76,6 +77,49 @@ atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `us
 (ganze Prozent) ändert, sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
 
+## `costs`: Kosten je Feature und Rolle
+
+Summiert die Tokens der Session-Logs je Projekt (`cwd`) und Git-Branch, getrennt nach Modellfamilie und
+Hauptsitzung gegen Subagenten, dazu je Rolle und Modellfamilie. Ohne Option zwei Tabellen, mit `--json` das Schema
+unten. Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
+Zeitstempel, Token-Zahlen, Modell, Branch, Projektpfad und aus `meta.json` nur `agentType` und `toolUseId`, aus
+`guard-log.jsonl` nur `toolUseId`, `subagent_type`, `family`, `lage` und `factor`. Nachrichtentext und Auftragstext (`description`)
+werden nie gelesen oder ausgegeben. Gewichtung, Dedupe und Subagent-Erkennung wie bei `--baseline`.
+
+Branches `main`, `master` und `HEAD` laufen unter dem Posten „ohne Feature“, Einträge ohne Branch unter „ohne
+Branch“. Die Rolle eines Subagenten kommt aus `agentType` seiner `meta.json`, ersatzweise aus `subagent_type` des
+Starts im `guard-log` (Verbindung über `toolUseId`); ohne beides heißt sie `unbekannt`. Die Modellfamilie ist die
+tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
+
+| Feld | Bedeutung |
+|---|---|
+| `generated_at`, `since`, `window_days`, `files` | wie bei `--baseline` |
+| `total_weighted`, `raw` | Summen über alles: gewichtet und roh je Token-Art |
+| `features[]` | je Projekt und Branch, absteigend nach `weighted` |
+| `features[].project` | Arbeitsverzeichnis der Sitzung (`cwd`), `null` wenn unbekannt |
+| `features[].feature` | Branchname, „ohne Feature“ oder „ohne Branch“ |
+| `features[].kind` | `feature`, `no_feature` oder `no_branch` (stabil, anders als `feature`) |
+| `features[].weighted`, `raw` | Summe des Postens |
+| `features[].main`, `.subagent` | `weighted`, `raw` und `families.<familie>` mit `weighted` und `raw` |
+| `roles[]` | je Rolle und Modellfamilie (nur Subagenten), absteigend nach `weighted` |
+| `roles[].role`, `.family` | `agentType` (oder `unbekannt`) und `opus`, `sonnet`, `haiku`, `other`, `unknown` |
+| `roles[].agents` | Zahl der Subagenten-Transkripte |
+| `roles[].weighted`, `raw` | Summe der Rolle in dieser Familie |
+| `roles[].lagen` | Zahl der Läufe je Lage beim Start (`lage` aus dem `guard-log`), leer ohne Eintrag |
+| `roles[].requested` | Zahl der Läufe je angeforderter Modellfamilie (`family` aus dem `guard-log`), zum Vergleich mit `family` (gelaufen); leer ohne Eintrag |
+| `roles[].factor_median` | Median von `factor` (Verbrauchsfaktor der engsten Grenze beim Start) über die Starts mit Zahl, `null` ohne Wert |
+
+Der Spielraum steht nicht im `guard-log` und fehlt deshalb im Bericht. Die Tabelle zeigt `requested` (Spalte
+„angefordert“) und `factor_median` (Spalte „Faktor“).
+
+Grenzen der Felder aus dem `guard-log`:
+
+- Das Log hält nur 7 Tage (`LOG_KEEP_SECONDS` im Wächter). Bei einem größeren Fenster als `--days 7` decken
+  `lagen`, `requested` und `factor_median` nur die letzten 7 Tage ab; ältere Läufe haben dort keinen Eintrag, die
+  Rolle kommt dann allein aus `meta.json`.
+- Ein Subagent, dessen Transkript Antworten zweier Modellfamilien enthält, wird in beiden Zeilen von `roles[]`
+  gezählt (`agents`, `lagen`, `requested`, `factor_median`); die Tokens sind dabei auf die Zeilen verteilt.
+
 ## `costs --baseline`: Ausgangsstand vor der Steuerung
 
 Hält einmal fest, wie sich die gewichteten Tokens der letzten 14 Tage auf Hauptsitzung und Subagenten und darin
@@ -107,8 +151,9 @@ Kommando:
 |---|---|---|
 | `budget_status` | Budgetlage für Agenten | `budget --json` |
 | `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
+| `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage | `costs --json` |
 
-Weitere Werkzeuge (`costs`, `reserve`) kommen mit den Kommandos, deren Daten sie liefern. `budget_status` schreibt
+Weitere Werkzeuge (`reserve`) kommen mit den Kommandos, deren Daten sie liefern. `budget_status` schreibt
 wie `budget --json` gegebenenfalls `budget.json` neu; sonst ändert der Server nichts. Die Lesart für Agenten
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
 (`instructions`). Registrierung: [installation.md](installation.md).

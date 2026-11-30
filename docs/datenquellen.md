@@ -65,6 +65,15 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 - Liest zuerst die Caches (Rang 2). Fragt nichts im Netz ab, wenn Statusline oder Cache frisch sind (< 30 min) oder der Mac länger als 30 Minuten unbenutzt ist.
 - Startet einmal täglich den Kaltstart aus den Session-Logs, solange weniger als 5 eigene Wochen vorliegen.
 
+## Kosten je Feature und Rolle (`costs`)
+
+Dieselbe Quelle wie der Kaltstart: die Session-Logs, über `sessionlogs.unique_usage` (Zeitraum, Gewichtung mit
+Cache-Lesen 0,1, ohne `<synthetic>`, Dedupe über `message.id` und `requestId`). `costs.report` summiert je `cwd` und
+`gitBranch`, getrennt nach Modellfamilie und Hauptsitzung gegen Subagent (`isSidechain` oder Pfad `subagents/`).
+Für die Rolle eines Subagenten kommen zwei weitere Quellen dazu: `agent-<id>.meta.json` neben seinem Transkript
+(`agentType`, `toolUseId`) und `guard-log.jsonl` (`subagent_type`, `family`, `lage`, `factor`, Verbindung über `toolUseId`; das Log hält 7 Tage). Nachrichten-
+und Auftragstext bleiben ungelesen. Felder und Ausgabe: [cli.md](cli.md).
+
 ## Grenzen
 
 - Wer nie Claude Code benutzt, bekommt keine frischen Werte und keinen Kaltstart. Bei einer Veröffentlichung wird Claude Code als Voraussetzung genannt.

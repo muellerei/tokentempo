@@ -287,7 +287,7 @@ class ParallelTests(GuardTestCase):
 
     def test_broken_log_still_decides(self) -> None:
         self.budget(week=window("limited", 100, 0.0, used=100))
-        with mock.patch.object(guard, "_read_log", side_effect=OSError("disk full")):
+        with mock.patch.object(guard, "read_log", side_effect=OSError("disk full")):
             self.assertEqual(self.decision(self.run_guard(model="haiku")), "ask")
 
     def test_other_session_does_not_count(self) -> None:

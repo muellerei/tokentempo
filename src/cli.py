@@ -12,6 +12,7 @@ Subcommands:
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   costs --baseline  record model family shares of the last 14 days before agent steering
   mcp               read-only MCP server on stdio (tools budget_status, rhythm)
+  guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
 from __future__ import annotations
@@ -22,10 +23,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from tokentempo import app, mcp  # noqa: E402
+
+def _guard() -> int:
+    """The agent hook runs before anything else is imported: any failure, even a broken install, exits 0 silently."""
+    try:
+        raw = sys.stdin.read()
+        from tokentempo import guard
+        out = guard.run(raw)
+        if out:
+            print(out)
+    except BaseException:  # noqa: BLE001 - fail open, a hook must never block Claude Code
+        pass
+    return 0
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments == ["guard"]:
+        return _guard()
+    from tokentempo import app, mcp
+
     parser = argparse.ArgumentParser(prog="tokentempo", description="Claude subscription usage and forecast.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -51,7 +68,9 @@ def main(argv: "list[str] | None" = None) -> int:
                            help="record model family shares (main session, subagents) of the last 14 days")
     costs_cmd.add_argument("--force", action="store_true", help="overwrite an existing baseline")
     command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
-    args = parser.parse_args(argv)
+    command("guard", "PreToolUse hook for Agent: reads the hook JSON from stdin, prints a hint or a question when "
+                     "the budget is tight (see docs/installation.md). Always exits 0.")
+    args = parser.parse_args(arguments)
 
     if args.command == "statusline":
         print(app.handle_statusline(sys.stdin.read()))
@@ -71,6 +90,8 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.budget_json())
     elif args.command == "mcp":
         mcp.serve()
+    elif args.command == "guard":
+        return _guard()
     elif args.command == "costs":
         if not args.baseline:
             parser.error("costs: only --baseline is available for now")

@@ -29,6 +29,23 @@
 | 29.11. | Reine App-Nutzer (ohne Claude Code) werden nicht unterstützt | keine offizielle Quelle |
 | 29.11. | Endpunkt-Abgleich alle 15 min, wenn `api_fallback` an (Patrick, Karte) | Statusline hinkt ~1 Punkt hinterher |
 | 29.11. | Feste Quellen-Reihenfolge, lokal zuerst; Cache fremder Skripte vor jeder Netzabfrage | Patrick: keine unnötigen Abfragen bei Anthropic, keine doppelten |
+| 30.11. | Bremse fragt (`ask`), verbietet nie (`deny`), auch am Limit | Zusatznutzung oder ein falsch erkanntes Fenster sollen nicht sperren |
+| 30.11. | Bremse endet bei jedem Fehler still mit Exit 0 (fail-open), auch bei kaputter Installation | ein Hook darf Claude Code nie blockieren |
+| 30.11. | Hochstufen auf ein stärkeres Modell nur mit belegter Prognosegenauigkeit (`upgrade_allowed`) | sonst würde eine unsichere Prognose teure Läufe auslösen |
+| 30.11. | Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung nachzufragen | gemessen: `ask` lehnt dort den Start ab, statt zu fragen |
+
+## Gemessen für die Bremse
+
+Claude Code 2.1.333, 30.11.2026, je Zeile ein Lauf mit einem Test-Hook in einem Wegwerf-Verzeichnis.
+
+| Frage | Ergebnis |
+|---|---|
+| `ask` bei `bypassPermissions`, interaktiv | Dialog erscheint mit der Begründung („Hook PreToolUse:Agent requires confirmation …“), Optionen Ja / Ja und nicht mehr fragen / Nein |
+| `ask` in `claude -p` (auch mit `bypassPermissions`) | kein Dialog, der Start wird abgelehnt; das Modell sieht die Begründung |
+| Erkennbar ohne Dialog? | Hook-Umgebung: `CLAUDE_CODE_SESSION_ATTENDED=0` und `CLAUDE_CODE_ENTRYPOINT=sdk-cli` in `claude -p`, interaktiv `1` und `cli`. Die Bremse prüft `CLAUDE_CODE_SESSION_ATTENDED` |
+| `additionalContext` aus PreToolUse | kommt beim Modell an, der Agent startet normal |
+| Projekt- vor Nutzer-Rollendatei | Projektdatei gewinnt: `.claude/agents/locate.md` im Projekt überdeckte `~/.claude/agents/locate.md` (Antwort und Modell aus der Projektdatei) |
+| OMP über die Bridge | die Bridge reicht nur Bash, eval, Write und Edit an feste Hooks weiter, kein Agent-Ereignis: unter OMP läuft die Bremse nicht. Bekommt die Bridge eine Zuordnung, zählt das Modell als unbekannt: Dann wirken nur das Limit und die Zahl paralleler Läufe |
 
 ## Offene Punkte
 

@@ -68,5 +68,5 @@ def guard_log_file() -> Path:
 
 
 def baseline_file() -> Path:
-    """Model family shares before any agent steering (R0), compared after 4 weeks (JSON)."""
+    """Model family shares before any agent steering, compared after 4 weeks (JSON)."""
     return data_dir() / "baseline.json"

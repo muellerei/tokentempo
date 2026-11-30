@@ -15,6 +15,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
+| `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
 
 ## `budget --json`: Vertrag für Agenten
 
@@ -111,3 +112,29 @@ Weitere Werkzeuge (`costs`, `reserve`) kommen mit den Kommandos, deren Daten sie
 wie `budget --json` gegebenenfalls `budget.json` neu; sonst ändert der Server nichts. Die Lesart für Agenten
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
 (`instructions`). Registrierung: [installation.md](installation.md).
+
+## `guard`: Bremse für Subagenten
+
+Liest das Hook-JSON von Claude Code (PreToolUse, Werkzeug `Agent`) von stdin und gibt nichts, einen Hinweis
+(`additionalContext`) oder eine Rückfrage (`permissionDecision: ask`) aus. Es setzt nie ein Modell und verbietet
+nie. Jeder Fehler endet still mit Exit 0, auch eine kaputte Installation.
+
+| Lage im engsten Fenster | Wirkung |
+|---|---|
+| unbekannt, Woche noch zu früh, oder `agent_guard_enabled` aus | nichts (in einer frühen Woche zählt nur ein erreichtes Limit) |
+| Prognose ≥ 90 %, nicht knapp | Hinweis |
+| knapp und (Opus-Lauf oder schon `agent_parallel_threshold` Subagenten laufen) | Rückfrage |
+| knapp, sonst | Hinweis |
+| ein Fenster am Limit | Rückfrage mit Begründung |
+
+Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung, vor dem Start nachzufragen.
+
+**Modell des Starts:** `model` im Aufruf, sonst `model:` aus der Rollendatei (erst `.claude/agents/<typ>.md` im
+Projektordner aus `CLAUDE_PROJECT_DIR`, dann `~/.claude/agents/<typ>.md`), sonst eingebaute Typen (`Explore` = Haiku; `general-purpose`, `Plan`,
+`claude-code-guide` erben). Erben heißt: Modell der Hauptsitzung, letzter Eintrag im Transkript außer
+`<synthetic>`. Bleibt es offen (etwa Plugin-Typen), wirken nur Limit und parallele Läufe.
+
+**Laufende Subagenten:** `subagents/agent-*.meta.json` der Sitzung ohne `finished: true`, deren Transkript in den
+letzten 10 Minuten geschrieben wurde, plus Starts aus `guard-log.jsonl` der letzten 60 Sekunden ohne
+`meta.json`. Anhängen und Zählen laufen unter einer Dateisperre, damit parallele Starts einer Nachricht einander
+sehen. `guard-log.jsonl` hält 7 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, Lage, Faktor).

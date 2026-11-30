@@ -1,4 +1,4 @@
-"""Read-only MCP server on stdio (R16), hand-written JSON-RPC with the standard library.
+"""Read-only MCP server on stdio, hand-written JSON-RPC with the standard library.
 
 An MCP SDK would need Python 3.10; the installer only guarantees 3.9 and the stdlib.
 Messages are newline-delimited JSON-RPC 2.0. Tools answer with the same JSON as the

@@ -1,4 +1,4 @@
-"""R16 / AK20: read-only stdio MCP server."""
+"""Read-only stdio MCP server."""
 
 from __future__ import annotations
 
@@ -78,12 +78,12 @@ class ToolTests(TempHomeTestCase):
         write_json_atomic(paths.session_history_file(),
                           {"generated_at": now, "files": 1, "start_hour": hour, "values": [5.0, 0.0, 2.5]})
 
-    def test_budget_status_equals_budget_command(self) -> None:  # AK20
+    def test_budget_status_equals_budget_command(self) -> None:
         expected = json.loads(app.budget_json())
         self.assertEqual(expected["status"], "ok")
         self.assertEqual(tool_json(call("budget_status")), expected)
 
-    def test_rhythm_equals_json_export(self) -> None:  # AK20
+    def test_rhythm_equals_json_export(self) -> None:
         expected = json.loads(app.export_json())["rhythm"]
         self.assertEqual(expected["source"], "logs")
         self.assertEqual(tool_json(call("rhythm")), expected)

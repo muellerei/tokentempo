@@ -25,6 +25,7 @@
 | `pending_drop.json` | unbestätigter großer Rückgang (möglicher vorgezogener Reset) |
 | `config.json` | Einstellungen des Kerns |
 | `budget.json` | Budgetlage für Agenten |
+| `guard-log.jsonl` | Starts von Subagenten der letzten 7 Tage: Zeit, Sitzung, Kennung, Typ, Modell, Lage; kein Auftragstext |
 | `baseline.json` | Anteile je Modellfamilie (Hauptsitzung, Subagenten) über 14 Tage, einmalig vor der Steuerung |
 | `logs/collector.log` | Ausgaben des Sammlers |
 | `probe/` | leerer Arbeitsordner für `/usage` |

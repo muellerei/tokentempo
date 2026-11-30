@@ -1,4 +1,4 @@
-"""R0 / AK27: baseline of model family shares for main sessions and subagents."""
+"""Baseline of model family shares for main sessions and subagents."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ class BaselineCommandTests(TempHomeTestCase):
         self.root = Path(self._tmp.name) / "logs"
         write_logs(self.root, time.time())
 
-    def test_writes_once_and_needs_force_to_overwrite(self) -> None:  # AK27
+    def test_writes_once_and_needs_force_to_overwrite(self) -> None:
         with mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root]):
             code, out = run("costs", "--baseline")
             self.assertEqual(code, 0)

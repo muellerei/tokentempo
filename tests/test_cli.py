@@ -18,7 +18,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "mcp")
+COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "mcp", "guard")
 
 
 def run(*argv: str) -> str:
@@ -32,7 +32,7 @@ def run(*argv: str) -> str:
 
 
 class HelpTests(unittest.TestCase):
-    def test_every_command_has_a_help_text(self) -> None:  # AK21
+    def test_every_command_has_a_help_text(self) -> None:
         overview = run("--help")
         for command in COMMANDS:
             self.assertIn(command, overview)
@@ -43,10 +43,10 @@ class HelpTests(unittest.TestCase):
 
 
 class BudgetCommandTests(TempHomeTestCase):
-    def test_without_data_is_unknown(self) -> None:  # AK2
+    def test_without_data_is_unknown(self) -> None:
         self.assertEqual(json.loads(run("budget", "--json")), {"version": 1, "status": "unknown"})
 
-    def test_fresh_state_without_file_is_computed(self) -> None:  # AK28
+    def test_fresh_state_without_file_is_computed(self) -> None:
         now = int(time.time())
         app.save_snapshot(Snapshot(now, "statusline", {"seven_day": Window("seven_day", 50, now + WEEK // 2)}), None)
         data = json.loads(run("budget", "--json"))

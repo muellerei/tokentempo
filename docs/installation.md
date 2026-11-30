@@ -31,6 +31,21 @@ ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner au
 In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status` und `rhythm`.
 Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
 
+## Bremse einrichten
+
+Die Bremse ist ein PreToolUse-Hook für `Agent` in `~/.claude/settings.json`, mit absolutem Pfad und Prüfung, ob
+das Programm da ist (fehlt es, endet der Hook mit Exit 0):
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "timeout": 3,
+  "command": "B='/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"}]}]}}
+```
+
+Wer `~/.claude` über ein Rollout-Werkzeug verteilt, trägt den Eintrag dort ein. Ausschalten ohne `settings.json`:
+`tokentempo config agent_guard_enabled false`. Die Rückfrage erscheint auch im Modus `bypassPermissions`; in
+`claude -p` gibt es keinen Dialog, dort kommt stattdessen ein Hinweis an das Modell. Unter OMP läuft die Bremse
+nicht, weil die Bridge kein Agent-Ereignis weiterreicht.
+
 ## App installieren
 
 1. Das Artefakt „TokenTempo“ in der Claude-Desktop-App öffnen, „Als App installieren“.

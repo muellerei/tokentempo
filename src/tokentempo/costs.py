@@ -1,4 +1,4 @@
-"""Token costs from the Claude Code session logs (R0 baseline, R12 later).
+"""Token costs from the Claude Code session logs (baseline of model family shares).
 
 Uses the same reader as the session scan (``sessionlogs.iter_usage``): weighted tokens
 with cache reads at 0.1, plus raw sums per token kind. Message contents are never read.

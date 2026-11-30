@@ -473,7 +473,7 @@ def rhythm_json(now: Optional[float] = None) -> str:
 
 
 def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":
-    """Write the R0 baseline once; a second run needs ``force``. Returns (exit code, output)."""
+    """Write the baseline once; a second run needs ``force``. Returns (exit code, output)."""
     target = paths.baseline_file()
     if target.exists() and not force:
         return 1, f"Baseline exists: {target}. Use --force to overwrite it."

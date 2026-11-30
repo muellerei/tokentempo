@@ -42,7 +42,7 @@ def compute(week=None, five=None, previous=None, snapshot=None, config=None, now
 
 
 class LageTests(unittest.TestCase):
-    def test_hysteresis_keeps_onpace_until_clearly_below(self) -> None:  # AK4
+    def test_hysteresis_keeps_onpace_until_clearly_below(self) -> None:
         first = compute(week=fc(factor=1.1))
         self.assertEqual(first["windows"]["week"]["lage"], STATUS_ON_PACE)
         stays = compute(week=fc(factor=0.98, status=STATUS_EASE, point=101), previous=first)
@@ -50,7 +50,7 @@ class LageTests(unittest.TestCase):
         flips = compute(week=fc(factor=0.94, status=STATUS_EASE, point=103), previous=stays)
         self.assertEqual(flips["windows"]["week"]["lage"], STATUS_EASE)
 
-    def test_new_window_resets_hysteresis(self) -> None:  # AK4
+    def test_new_window_resets_hysteresis(self) -> None:
         before = compute(week=fc(factor=0.9, status=STATUS_EASE))
         self.assertEqual(before["windows"]["week"]["lage"], STATUS_EASE)
         before["windows"]["week"]["reset_at"] = WEEK_RESET - WEEK
@@ -71,7 +71,7 @@ class LageTests(unittest.TestCase):
         result = compute(week=fc(factor=0.98, status=STATUS_EASE), previous=old)
         self.assertEqual(result["windows"]["week"]["lage"], STATUS_EASE)
 
-    def test_hint_has_two_point_hysteresis(self) -> None:  # AK4
+    def test_hint_has_two_point_hysteresis(self) -> None:
         on = compute(week=fc(point=91))
         self.assertTrue(on["windows"]["week"]["hint"])
         stays = compute(week=fc(point=89), previous=on)
@@ -86,14 +86,14 @@ class LageTests(unittest.TestCase):
         limited = compute(week=fc(status=STATUS_LIMITED, used=100, factor=0.0))
         self.assertEqual(limited["windows"]["week"]["lage"], STATUS_LIMITED)
 
-    def test_infinite_factor_is_null(self) -> None:  # AK1
+    def test_infinite_factor_is_null(self) -> None:
         result = compute(week=fc(used=0, point=0, factor=math.inf, status=STATUS_ROOM))
         self.assertIsNone(result["windows"]["week"]["factor"])
         json.dumps(result, allow_nan=False)
 
 
 class FlagTests(unittest.TestCase):
-    def test_early_week_blocks_decisions(self) -> None:  # AK5
+    def test_early_week_blocks_decisions(self) -> None:
         result = compute(week=fc(status=STATUS_EARLY, elapsed=5))
         self.assertFalse(result["decision_allowed"])
 
@@ -101,14 +101,14 @@ class FlagTests(unittest.TestCase):
         self.assertFalse(compute(week=fc(confidence=0.4))["decision_allowed"])
         self.assertTrue(compute(week=fc(confidence=0.5))["decision_allowed"])
 
-    def test_upgrade_needs_proven_accuracy(self) -> None:  # AK6
+    def test_upgrade_needs_proven_accuracy(self) -> None:
         room = dict(factor=1.6, status=STATUS_ROOM, confidence=0.7)
         self.assertFalse(compute(week=fc(**room, accuracy=None))["upgrade_allowed"])
         self.assertTrue(compute(week=fc(**room, accuracy=6.0))["upgrade_allowed"])
         self.assertFalse(compute(week=fc(**room, accuracy=14.0))["upgrade_allowed"])
         self.assertFalse(compute(week=fc(factor=1.1, accuracy=6.0))["upgrade_allowed"])
 
-    def test_missing_week_is_unknown(self) -> None:  # AK32
+    def test_missing_week_is_unknown(self) -> None:
         result = budget.compute_budget(snap(week=False, five=True), None, fc(window="five_hour"), None,
                                        Config(), NOW)
         self.assertEqual(result["status"], "unknown")
@@ -119,7 +119,7 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(both["tightest"], "five")
         self.assertTrue(both["decision_allowed"])  # the 5-hour window has no confidence; choice follows the week
 
-    def test_young_five_hour_window_does_not_count(self) -> None:  # AK24
+    def test_young_five_hour_window_does_not_count(self) -> None:
         young = compute(week=fc(factor=1.1), five=fc(window="five_hour", factor=0.8, status=STATUS_EASE,
                                                         point=120, elapsed=10))
         self.assertEqual(young["tightest"], "week")
@@ -127,7 +127,7 @@ class FlagTests(unittest.TestCase):
                                                         point=120, elapsed=25))
         self.assertEqual(grown["tightest"], "five")
 
-    def test_schema_fields(self) -> None:  # AK1
+    def test_schema_fields(self) -> None:
         result = compute(week=fc())
         for key in ("version", "observed_at", "status", "plan", "tightest", "decision_allowed",
                     "upgrade_allowed", "windows"):
@@ -146,7 +146,7 @@ class FileTests(TempHomeTestCase):
         app.save_snapshot(snapshot, None)
         return snapshot
 
-    def test_update_writes_and_reads_back(self) -> None:  # AK1
+    def test_update_writes_and_reads_back(self) -> None:
         snapshot = self._save(NOW)
         with mock.patch.object(budget, "build_forecasts", return_value=(fc(), None, None)):
             budget.update_budget(snapshot, NOW, Config(), changed=True)
@@ -155,7 +155,7 @@ class FileTests(TempHomeTestCase):
         self.assertEqual(data["written_at"], NOW)
         self.assertEqual(budget.read_budget(NOW + 60, Config())["status"], "ok")
 
-    def test_old_observation_reads_as_unknown(self) -> None:  # AK3
+    def test_old_observation_reads_as_unknown(self) -> None:
         snapshot = self._save(NOW)
         with mock.patch.object(budget, "build_forecasts", return_value=(fc(), None, None)):
             budget.update_budget(snapshot, NOW, Config(), changed=True)
@@ -164,12 +164,12 @@ class FileTests(TempHomeTestCase):
         paths.budget_file().write_text(json.dumps(data))
         self.assertEqual(budget.read_budget(NOW + 31 * 60, Config())["status"], "unknown")
 
-    def test_missing_or_broken_file_reads_as_unknown(self) -> None:  # AK3
+    def test_missing_or_broken_file_reads_as_unknown(self) -> None:
         self.assertEqual(budget.read_budget(NOW, Config()), {"version": 1, "status": "unknown"})
         paths.budget_file().write_text('{"version": 1, "status": "ok", "obs')
         self.assertEqual(budget.read_budget(NOW, Config())["status"], "unknown")
 
-    def test_writes_are_throttled(self) -> None:  # AK29
+    def test_writes_are_throttled(self) -> None:
         snapshot = self._save(NOW)
         with mock.patch.object(budget, "build_forecasts", return_value=(fc(), None, None)), \
              mock.patch.object(budget, "write_json_atomic", wraps=budget.write_json_atomic) as write:
@@ -182,7 +182,7 @@ class FileTests(TempHomeTestCase):
             budget.update_budget(snapshot, NOW + 120, Config(), changed=True)
             self.assertEqual(write.call_count, 1)
 
-    def test_unchanged_snapshot_skips_forecast(self) -> None:  # AK31
+    def test_unchanged_snapshot_skips_forecast(self) -> None:
         snapshot = self._save(NOW)
         with mock.patch.object(budget, "build_forecasts", return_value=(fc(), None, None)):
             budget.update_budget(snapshot, NOW, Config(), changed=True)
@@ -195,7 +195,7 @@ class FileTests(TempHomeTestCase):
     def _payload(self, used: float, resets: int) -> str:
         return json.dumps({"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": resets}}})
 
-    def test_statusline_writes_budget_and_skips_unchanged(self) -> None:  # AK1, AK31
+    def test_statusline_writes_budget_and_skips_unchanged(self) -> None:
         now = time.time()
         resets = int(now + WEEK // 2)
         with mock.patch.object(budget, "build_forecasts", return_value=(fc(), None, None)) as forecasts:
@@ -206,7 +206,7 @@ class FileTests(TempHomeTestCase):
             app.handle_statusline(self._payload(41, resets), Config(), now + 60)
             self.assertEqual(forecasts.call_count, 2)
 
-    def test_collect_and_json_write_budget(self) -> None:  # R1
+    def test_collect_and_json_write_budget(self) -> None:
         now = time.time()
         app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 30, int(now + WEEK / 2))}),
                           None)

@@ -1,4 +1,4 @@
-"""R11a / R17 / AK12: warning segment in the Claude Code statusline."""
+"""Warning segment in the Claude Code statusline."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ class UnknownBudgetTests(TempHomeTestCase):
         settings.update(config)
         return app.handle_statusline("", Config(**settings), now)
 
-    def test_unknown_for_more_than_an_hour(self) -> None:  # R11a
+    def test_unknown_for_more_than_an_hour(self) -> None:
         out = self.observed_minutes_ago(61)
         self.assertIn("? Budget", out)
         self.assertIn("\x1b[90m", out)

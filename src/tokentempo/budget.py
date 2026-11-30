@@ -30,7 +30,7 @@ LOCK_WAIT_SECONDS = 1.0  # the statusline must not hang on a stuck writer
 
 UNKNOWN: Dict[str, Any] = {"version": SCHEMA_VERSION, "status": "unknown"}
 
-# Statusline warning (R17), highest priority first; R11a: unknown only shows after an hour.
+# Statusline warning, highest priority first; an unknown budget only shows after an hour.
 WARN_LIMITED, WARN_TIGHT_BRAKE, WARN_TIGHT, WARN_UNKNOWN = "limited", "tight_brake", "tight", "unknown"
 UNKNOWN_VISIBLE_SECONDS = 3600
 
@@ -242,7 +242,7 @@ def current_budget(snapshot: Optional[Snapshot], now: float, config: Config) -> 
 
 
 def warning(data: Optional[Dict[str, Any]], now: float, config: Config) -> Optional[str]:
-    """Which statusline warning the budget state calls for (R17, R11a), or None while it is not tight."""
+    """Which statusline warning the budget state calls for, or None while it is not tight."""
     if not config.statusline_warning:
         return None
     seen = _as_seen(data, now, config)

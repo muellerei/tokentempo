@@ -13,6 +13,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
 | `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
+| `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 
 ## `budget --json`: Vertrag für Agenten
 
@@ -72,3 +73,24 @@ Geschrieben wird `budget.json` von `statusline`, `collect`, `json` und `budget`,
 atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
 (ganze Prozent) ändert, sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
+
+## `costs --baseline`: Ausgangsstand vor der Steuerung
+
+Hält einmal fest, wie sich die gewichteten Tokens der letzten 14 Tage auf Hauptsitzung und Subagenten und darin
+auf die Modellfamilien verteilen, und schreibt das nach `baseline.json` im Datenordner. Nach 4 Wochen Steuerung
+wird derselbe Wert erneut erhoben und mit diesem verglichen. Ein zweiter Aufruf überschreibt die Datei nicht
+(Exit 1); `--force` erhebt neu.
+
+Gewichtet wie der Kaltstart: Eingabe, Ausgabe und Cache-Schreiben voll, Cache-Lesen mit 0,1. Doppelte Einträge
+(gleiche `message.id` und `requestId`) zählen einmal, Antworten mit Modell `<synthetic>` gar nicht. Subagent ist
+ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
+
+| Feld | Bedeutung |
+|---|---|
+| `generated_at`, `since` | Ende und Anfang des Zeitraums (Unix-Sekunden) |
+| `window_days` | Länge des Zeitraums, 14 |
+| `files` | gelesene Session-Logs |
+| `total_weighted` | gewichtete Tokens insgesamt |
+| `roles.main`, `roles.subagent` | `weighted`, `share` (Anteil an allen gewichteten Tokens, 0 bis 1) und `families` |
+| `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
+| `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |

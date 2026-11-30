@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from helpers import TempHomeTestCase  # noqa: F401  (sets sys.path)
-from tokentempo.sessionlogs import build_history
+from tokentempo.sessionlogs import build_history, iter_usage
 
 
 class SessionLogTests(unittest.TestCase):
@@ -29,6 +29,31 @@ class SessionLogTests(unittest.TestCase):
             self.assertEqual(sum(1 for v in values if v > 0), 2)   # two active hours
             self.assertAlmostEqual(sum(values), 2 * 250.0)          # duplicate counted once
             self.assertNotIn("secret", json.dumps(history))
+
+    def test_reader_yields_model_branch_role_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "proj" / "sess" / "subagents"
+            sub.mkdir(parents=True)
+            usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20,
+                     "cache_read_input_tokens": 100}
+            main = {"timestamp": "2026-11-20T10:05:00Z", "requestId": "r1", "cwd": "/work/app",
+                    "gitBranch": "feature-x", "isSidechain": False,
+                    "message": {"id": "m1", "model": "claude-opus-5-5", "usage": usage, "content": "secret"}}
+            agent = {"timestamp": "2026-11-20T10:06:00Z", "requestId": "r2", "cwd": "/work/app",
+                     "gitBranch": "HEAD", "message": {"id": "m2", "model": "claude-sonnet-5-5", "usage": usage}}
+            (Path(tmp) / "proj" / "sess.jsonl").write_text(json.dumps(main) + "\n")
+            (sub / "agent-a1.jsonl").write_text(json.dumps(agent) + "\n")
+            first = list(iter_usage(Path(tmp) / "proj" / "sess.jsonl"))[0]
+            second = list(iter_usage(sub / "agent-a1.jsonl"))[0]
+            self.assertEqual(first.key, "m1:r1")
+            self.assertAlmostEqual(first.weight, 45.0)
+            self.assertEqual((first.model, first.branch, first.sidechain, first.project),
+                             ("claude-opus-5-5", "feature-x", False, "/work/app"))
+            self.assertEqual(first.tokens, {"input_tokens": 10, "output_tokens": 5,
+                                            "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100})
+            # no isSidechain field, but the file lies under subagents/ -> subagent
+            self.assertEqual((second.model, second.branch, second.sidechain), ("claude-sonnet-5-5", "HEAD", True))
+            self.assertNotIn("secret", repr(first))
 
     def test_no_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -110,7 +110,8 @@ Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse f�
 | `sources.py` | Statusline-JSON, Zugangsdaten, Usage-Endpunkt |
 | `usageprobe.py` | Ausweichweg `claude -p "/usage"` mit Kostenschutz |
 | `store.py` | SQLite-Verlauf, schreibt nur Änderungen |
-| `sessionlogs.py` | Kaltstart aus den Session-Logs (nur Zeit und Token-Zahlen) |
+| `sessionlogs.py` | Reader der Session-Logs (Zeit, Token-Zahlen, Modell, Branch, Subagent, Projekt; nie Inhalt), Kaltstart |
+| `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile |
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags |

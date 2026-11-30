@@ -1,8 +1,9 @@
-"""Cold start: rebuild an hourly activity history from Claude Code session logs.
+"""Reader for Claude Code session logs, and the cold start built on it.
 
-Only timestamps and token counts are taken from the logs; message contents are
-never stored or analysed. The result is a weighting of activity over time, used as
-an early guess of the weekly rhythm until enough real usage weeks are recorded.
+Only timestamps, token counts, model, git branch, sidechain flag and working
+directory are taken from the logs; message contents are never stored or analysed.
+The cold start rebuilds an hourly weighting of activity, used as an early guess of
+the weekly rhythm until enough real usage weeks are recorded.
 """
 
 from __future__ import annotations
@@ -11,11 +12,13 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Set
 
 from .sources import parse_timestamp
 
 HISTORY_WEEKS = 12
+# Placeholder responses Claude Code writes itself (errors, interruptions); never a model call.
+SYNTHETIC_MODEL = "<synthetic>"
 # Cache reads are much cheaper than fresh input or output tokens.
 CACHE_READ_WEIGHT = 0.1
 
@@ -34,17 +37,42 @@ def log_roots() -> List[Path]:
     return result
 
 
-def _usage_weight(usage: Dict[str, object]) -> float:
-    def number(key: str) -> float:
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+class UsageEntry(NamedTuple):
+    """One assistant response with usage. Never carries message content."""
+
+    key: Optional[str]          # message.id:requestId, for dedupe across files
+    ts: int                     # epoch seconds
+    weight: float               # weighted tokens (cache reads 0.1)
+    model: Optional[str]        # full model id, e.g. claude-opus-5-5
+    branch: Optional[str]       # gitBranch, "HEAD" when detached
+    sidechain: bool             # subagent (isSidechain or file under subagents/)
+    project: Optional[str]      # cwd of the session
+    tokens: Dict[str, int]      # raw sums per token kind
+
+
+def _raw_tokens(usage: Dict[str, object]) -> Dict[str, int]:
+    result = {}
+    for key in TOKEN_FIELDS:
         value = usage.get(key)
-        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
-
-    return (number("input_tokens") + number("output_tokens") + number("cache_creation_input_tokens")
-            + CACHE_READ_WEIGHT * number("cache_read_input_tokens"))
+        result[key] = int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+    return result
 
 
-def _entries(path: Path) -> Iterable[Tuple[Optional[str], int, float]]:
-    """Yield (dedupe key, epoch seconds, weight) for every assistant response with usage."""
+def _weight(tokens: Dict[str, int]) -> float:
+    return (tokens["input_tokens"] + tokens["output_tokens"] + tokens["cache_creation_input_tokens"]
+            + CACHE_READ_WEIGHT * tokens["cache_read_input_tokens"])
+
+
+def _text(value: object) -> Optional[str]:
+    return value if isinstance(value, str) and value else None
+
+
+def iter_usage(path: Path) -> Iterable[UsageEntry]:
+    """Yield one entry for every assistant response with usage in a session log."""
+    in_subagents = "subagents" in path.parts
     try:
         handle = path.open("r", encoding="utf-8", errors="replace")
     except OSError:
@@ -63,7 +91,39 @@ def _entries(path: Path) -> Iterable[Tuple[Optional[str], int, float]]:
             if not isinstance(usage, dict) or ts is None:
                 continue
             key = f"{message.get('id')}:{record.get('requestId')}" if message.get("id") else None
-            yield key, ts, _usage_weight(usage)
+            tokens = _raw_tokens(usage)
+            yield UsageEntry(key, ts, _weight(tokens), _text(message.get("model")), _text(record.get("gitBranch")),
+                             record.get("isSidechain") is True or in_subagents, _text(record.get("cwd")), tokens)
+
+
+def iter_log_files(roots: List[Path], since: float) -> Iterable[Path]:
+    """Session log files (main sessions and subagents) written since ``since``."""
+    for root in roots:
+        for path in root.rglob("*.jsonl"):
+            try:
+                if path.stat().st_mtime < since:
+                    continue
+            except OSError:
+                continue
+            yield path
+
+
+def unique_usage(paths: Iterable[Path], since: float, until: float) -> Iterable[UsageEntry]:
+    """Entries in [since, until] with tokens, without <synthetic> responses, each response once.
+
+    Claude Code writes one response to several lines (one per content block) with the
+    same message.id:requestId; only the first counts.
+    """
+    seen: Set[str] = set()
+    for path in paths:
+        for entry in iter_usage(path):
+            if entry.ts < since or entry.ts > until or entry.weight <= 0 or entry.model == SYNTHETIC_MODEL:
+                continue
+            if entry.key is not None:
+                if entry.key in seen:
+                    continue
+                seen.add(entry.key)
+            yield entry
 
 
 def build_history(now: Optional[float] = None, roots: Optional[List[Path]] = None) -> Optional[Dict[str, object]]:
@@ -71,31 +131,16 @@ def build_history(now: Optional[float] = None, roots: Optional[List[Path]] = Non
     current = now if now is not None else time.time()
     since = current - HISTORY_WEEKS * 7 * 86400
     hours: Dict[int, float] = {}
-    seen: Set[str] = set()
-    files = 0
-    for root in roots if roots is not None else log_roots():
-        for path in root.rglob("*.jsonl"):
-            try:
-                if path.stat().st_mtime < since:
-                    continue
-            except OSError:
-                continue
-            files += 1
-            for key, ts, weight in _entries(path):
-                if ts < since or ts > current or weight <= 0:
-                    continue
-                if key is not None:
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                hour = ts // 3600
-                hours[hour] = hours.get(hour, 0.0) + weight
+    paths = list(iter_log_files(roots if roots is not None else log_roots(), since))
+    for entry in unique_usage(paths, since, current):
+        hour = entry.ts // 3600
+        hours[hour] = hours.get(hour, 0.0) + entry.weight
     if not hours:
         return None
     first, last = min(hours), int(current // 3600)
     return {
         "generated_at": int(current),
-        "files": files,
+        "files": len(paths),
         "start_hour": first,
         "values": [round(hours.get(h, 0.0), 1) for h in range(first, last + 1)],
     }

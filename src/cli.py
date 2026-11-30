@@ -10,6 +10,7 @@ Subcommands:
   detail [--open]   render the HTML detail view
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
+  costs --baseline  record model family shares of the last 14 days before agent steering
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ def main(argv: "list[str] | None" = None) -> int:
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md).")
     budget.add_argument("--json", action="store_true", help="JSON output (the only format for now)")
+    costs_cmd = command("costs", "Token costs from the Claude Code session logs (no message content is read).")
+    costs_cmd.add_argument("--baseline", action="store_true",
+                           help="record model family shares (main session, subagents) of the last 14 days")
+    costs_cmd.add_argument("--force", action="store_true", help="overwrite an existing baseline")
     args = parser.parse_args(argv)
 
     if args.command == "statusline":
@@ -62,6 +67,12 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.set_config(args.key, args.value))
     elif args.command == "budget":
         print(app.budget_json())
+    elif args.command == "costs":
+        if not args.baseline:
+            parser.error("costs: only --baseline is available for now")
+        code, text = app.costs_baseline(force=args.force)
+        print(text)
+        return code
     return 0
 
 

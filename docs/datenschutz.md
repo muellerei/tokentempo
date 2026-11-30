@@ -3,7 +3,7 @@
 ## Grundsätze
 
 - **Alles bleibt lokal.** TokenTempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
-- **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel und Token-Zahlen gelesen; gespeichert werden stündliche Summen.
+- **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel, Token-Zahlen, Modell-ID, Git-Branch (`gitBranch`), die Kennung für Subagenten (`isSidechain`) und das Arbeitsverzeichnis (`cwd`) gelesen, nie Nachrichtentext. Gespeichert werden stündliche Summen und Anteile je Modellfamilie.
 - **Keine Zugangsdaten gespeichert.** Das Claude-Code-Token wird nur gelesen, wenn der Usage-Endpunkt ausdrücklich eingeschaltet ist, und nie erneuert oder abgelegt.
 - **Keine Tokens verbraucht.** Hauptquelle und `/usage` lösen keine Modell-Anfrage aus; `/usage` schaltet sich ab, falls je Kosten gemeldet werden.
 
@@ -24,6 +24,8 @@
 | `collector.json` | Zustand des Sammlers (Takt, letzter Lauf, Fehler) |
 | `pending_drop.json` | unbestätigter großer Rückgang (möglicher vorgezogener Reset) |
 | `config.json` | Einstellungen des Kerns |
+| `budget.json` | Budgetlage für Agenten |
+| `baseline.json` | Anteile je Modellfamilie (Hauptsitzung, Subagenten) über 14 Tage, einmalig vor der Steuerung |
 | `logs/collector.log` | Ausgaben des Sammlers |
 | `probe/` | leerer Arbeitsordner für `/usage` |
 

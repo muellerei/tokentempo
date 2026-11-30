@@ -65,3 +65,8 @@ def budget_file() -> Path:
 def guard_log_file() -> Path:
     """Starts seen by the agent budget guard, one JSON object per line."""
     return data_dir() / "guard-log.jsonl"
+
+
+def baseline_file() -> Path:
+    """Model family shares before any agent steering (R0), compared after 4 weeks (JSON)."""
+    return data_dir() / "baseline.json"

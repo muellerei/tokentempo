@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import budget, paths
+from . import budget, costs, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, store
@@ -443,6 +443,16 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     config = config or load_config()
     current = now if now is not None else time.time()
     return json.dumps(budget.current_budget(load_snapshot(), current, config), ensure_ascii=False)
+
+
+def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":
+    """Write the R0 baseline once; a second run needs ``force``. Returns (exit code, output)."""
+    target = paths.baseline_file()
+    if target.exists() and not force:
+        return 1, f"Baseline exists: {target}. Use --force to overwrite it."
+    result = costs.baseline(now=now)
+    write_json_atomic(target, result)
+    return 0, json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)
 
 
 # ---------------------------------------------------------------- config

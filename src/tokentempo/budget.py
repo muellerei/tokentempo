@@ -30,6 +30,10 @@ LOCK_WAIT_SECONDS = 1.0  # the statusline must not hang on a stuck writer
 
 UNKNOWN: Dict[str, Any] = {"version": SCHEMA_VERSION, "status": "unknown"}
 
+# Statusline warning (R17), highest priority first; R11a: unknown only shows after an hour.
+WARN_LIMITED, WARN_TIGHT_BRAKE, WARN_TIGHT, WARN_UNKNOWN = "limited", "tight_brake", "tight", "unknown"
+UNKNOWN_VISIBLE_SECONDS = 3600
+
 # Ordered tightness levels with the factor boundary to the next level up.
 _LEVELS = (STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM)
 _UPPER_BOUNDARY = {STATUS_EASE: 1.0, STATUS_ON_PACE: ROOM_FACTOR}
@@ -211,7 +215,10 @@ def _acquire(lock: Any) -> bool:
 
 def read_budget(now: float, config: Config) -> Dict[str, Any]:
     """budget.json as readers should see it: unknown if missing, unreadable or the observation is stale."""
-    data = _read_file()
+    return _as_seen(_read_file(), now, config)
+
+
+def _as_seen(data: Optional[Dict[str, Any]], now: float, config: Config) -> Dict[str, Any]:
     if not data:
         return _unknown()
     if data.get("version") != SCHEMA_VERSION or data.get("status") != "ok":
@@ -232,3 +239,24 @@ def current_budget(snapshot: Optional[Snapshot], now: float, config: Config) -> 
         return data
     data = update_budget(snapshot, now, config, changed=True)
     return data if data.get("status") == "ok" else _unknown(data.get("observed_at"))
+
+
+def warning(data: Optional[Dict[str, Any]], now: float, config: Config) -> Optional[str]:
+    """Which statusline warning the budget state calls for (R17, R11a), or None while it is not tight."""
+    if not config.statusline_warning:
+        return None
+    seen = _as_seen(data, now, config)
+    if seen.get("status") == "ok":
+        windows = seen.get("windows") or {}
+        if any(entry and entry.get("lage") == STATUS_LIMITED for entry in windows.values()):
+            return WARN_LIMITED
+        tightest = windows.get(seen.get("tightest")) if seen.get("tightest") else None
+        if tightest and tightest.get("lage") == STATUS_EASE:
+            return WARN_TIGHT_BRAKE if config.agent_guard_enabled else WARN_TIGHT
+        return None
+    observed = seen.get("observed_at")
+    # Never observed at all is a fresh install, not a silent failure.
+    if (config.agent_guard_enabled and isinstance(observed, (int, float)) and not isinstance(observed, bool)
+            and now - observed > UNKNOWN_VISIBLE_SECONDS):
+        return WARN_UNKNOWN
+    return None

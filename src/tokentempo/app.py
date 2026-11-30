@@ -110,23 +110,45 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
             store().record(snapshot)
         except Exception as exc:  # noqa: BLE001 - never break the statusline
             print(f"tokentempo: {exc}", file=sys.stderr)
-    _update_budget(snapshot or load_snapshot(), current, config, changed)
-
-    if config.chain_statusline_command:
-        return _run_chained(config.chain_statusline_command, raw_input)
     shown = snapshot or load_snapshot()
-    if shown is None:
-        return ""
-    return menu_title(Translator(detect_language(config.language)), shown, config, current, for_statusline=True)
+    budget_state = _update_budget(shown, current, config, changed)
+
+    # The language lookup starts a process (`defaults`); the chained case only needs it for a segment.
+    t: Optional[Translator] = None
+    if config.chain_statusline_command:
+        text = _run_chained(config.chain_statusline_command, raw_input)
+    else:
+        t = Translator(detect_language(config.language))
+        text = menu_title(t, shown, config, current, for_statusline=True) if shown is not None else ""
+    kind = _warning_kind(budget_state, current, config)
+    if kind is None:
+        return text
+    t = t or Translator(detect_language(config.language))
+    segment = f"{_WARNING_STYLES[kind]}{t('warn.' + kind)}\x1b[0m"
+    return f"{text} · {segment}" if text else segment
+
+
+# ANSI styles of the warning segments; the text carries the meaning on its own (colour is never the only signal).
+_WARNING_STYLES = {budget.WARN_LIMITED: "\x1b[1;31m", budget.WARN_TIGHT_BRAKE: "\x1b[31m",
+                   budget.WARN_TIGHT: "\x1b[33m", budget.WARN_UNKNOWN: "\x1b[90m"}
+
+
+def _warning_kind(budget_state: Optional[Dict[str, object]], now: float, config: Config) -> Optional[str]:
+    try:
+        return budget.warning(budget_state, now, config)
+    except Exception as exc:  # noqa: BLE001 - never break the statusline
+        print(f"tokentempo: warning: {exc}", file=sys.stderr)
+        return None
 
 
 def _update_budget(snapshot: Optional[Snapshot], now: float, config: Config, changed: bool = True,
-                   forecasts: Optional[tuple] = None) -> None:
-    """Keep budget.json current for agents; never lets an error reach the caller."""
+                   forecasts: Optional[tuple] = None) -> Optional[Dict[str, object]]:
+    """Keep budget.json current for agents and return its state; never lets an error reach the caller."""
     try:
-        budget.update_budget(snapshot, now, config, changed=changed, forecasts=forecasts)
+        return budget.update_budget(snapshot, now, config, changed=changed, forecasts=forecasts)
     except Exception as exc:  # noqa: BLE001 - budget state is optional for every caller
         print(f"tokentempo: budget: {exc}", file=sys.stderr)
+        return None
 
 
 def _run_chained(command: str, raw_input: str) -> str:

@@ -43,8 +43,9 @@ Datei: `~/Library/Application Support/tokentempo/config.json`
 Zahlen außerhalb des Bereichs lehnt `tokentempo config` ab; in `config.json` gilt dann der Standard. Listen gibt
 man kommagetrennt an, `none` leert sie.
 
-Die `agent_*`-Schalter und `statusline_warning` sind vorbereitet. Wirksam werden sie mit der Bremse und der
-Statusline-Warnung.
+`statusline_warning` wirkt seit der Statusline-Warnung (siehe [funktionen.md](funktionen.md)). Die
+`agent_*`-Schalter sind vorbereitet und werden mit der Bremse wirksam; `agent_guard_enabled` entscheidet schon
+jetzt, ob die Warnung „Bremse aktiv“ oder nur „knapp“ sagt und ob `? Budget` erscheint.
 
 Beispiel:
 

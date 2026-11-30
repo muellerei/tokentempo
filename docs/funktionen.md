@@ -10,6 +10,22 @@
 
 Hinweis: Der Eintrag lebt nur, solange die App läuft. Menüleisten-Manager (Ice, Bartender, Hidden Bar) können ihn verstecken, siehe [installation.md](installation.md#fehlerbehebung).
 
+## Warnung in der Statusline von Claude Code
+
+Wird es eng, hängt die Statusline ein Segment an, beim verketteten Skript an dessen Ausgabe, sonst an die eigene
+Anzeige. Solange nichts eng ist, bleibt die Zeile unverändert. Höchstens ein Segment, in dieser Reihenfolge:
+
+| Lage | Segment |
+|---|---|
+| ein Fenster am Limit | `■ Limit` (rot, fett) |
+| engstes Fenster knapp (Faktor unter 1), Bremse an | `▲ knapp, Bremse aktiv` (rot) |
+| engstes Fenster knapp, Bremse aus | `↘ knapp` (gelb) |
+| Lage seit über 60 Minuten unbekannt, Bremse an | `? Budget` (grau) |
+
+Die Lage stammt aus `budget.json`, also dieselbe, nach der sich Agenten richten. Der Text trägt die Bedeutung
+auch ohne Farbe. Abschalten mit `tokentempo config statusline_warning false`. Ohne Segment kostet das keine
+messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln).
+
 ## Detailansicht (App-Fenster)
 
 1. **Kopf:** Reset-Zeitpunkt, Restzeit, Anteil vergangener Zeit, Abo (aus den Claude-Code-Zugangsdaten).

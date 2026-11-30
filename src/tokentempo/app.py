@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import paths
+from . import budget, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, store
@@ -98,16 +98,19 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
     except ValueError:
         payload = None
     snapshot = parse_statusline(payload, now=current)
+    changed = False
     if snapshot is not None:
         try:
             previous = load_snapshot()
             snapshot = merge_monotonic(previous, snapshot, current)
+            changed = previous is None or not _same_values(previous, snapshot)
             # Refresh the file only when values changed or it is getting old, to keep writes rare.
-            if not _same_values(previous, snapshot) or previous is None or current - previous.observed_at > 300:
+            if changed or current - previous.observed_at > 300:
                 save_snapshot(snapshot, previous)
             store().record(snapshot)
         except Exception as exc:  # noqa: BLE001 - never break the statusline
             print(f"tokentempo: {exc}", file=sys.stderr)
+    _update_budget(snapshot or load_snapshot(), current, config, changed)
 
     if config.chain_statusline_command:
         return _run_chained(config.chain_statusline_command, raw_input)
@@ -115,6 +118,15 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
     if shown is None:
         return ""
     return menu_title(Translator(detect_language(config.language)), shown, config, current, for_statusline=True)
+
+
+def _update_budget(snapshot: Optional[Snapshot], now: float, config: Config, changed: bool = True,
+                   forecasts: Optional[tuple] = None) -> None:
+    """Keep budget.json current for agents; never lets an error reach the caller."""
+    try:
+        budget.update_budget(snapshot, now, config, changed=changed, forecasts=forecasts)
+    except Exception as exc:  # noqa: BLE001 - budget state is optional for every caller
+        print(f"tokentempo: budget: {exc}", file=sys.stderr)
 
 
 def _run_chained(command: str, raw_input: str) -> str:
@@ -160,6 +172,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
         state.update(interval=next_interval, next_poll_at=current + next_interval,
                      last_run=current, last_outcome=outcome)
         write_json_atomic(paths.collector_state_file(), state)
+        _update_budget(load_snapshot(), current, config)
         return outcome
 
     try:
@@ -414,6 +427,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
         result["snapshot"] = {"observed_at": snapshot.observed_at, "source": snapshot.source, "plan": snapshot.plan,
                               "age_seconds": int(current - snapshot.observed_at)}
         week, five, rhythm_data = build_forecasts(snapshot, current)
+        _update_budget(snapshot, current, config, forecasts=(week, five))
         if week:
             w = snapshot.windows[SEVEN_DAY]
             result["week"] = _forecast_dict(week, w.resets_at, w.starts_at)
@@ -422,6 +436,13 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
         result["rhythm"] = rhythm_data
     return json.dumps(result, ensure_ascii=False)
+
+
+def budget_json(config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """budget.json for agents: the file if its observation is fresh, otherwise computed from the stored state."""
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    return json.dumps(budget.current_budget(load_snapshot(), current, config), ensure_ascii=False)
 
 
 # ---------------------------------------------------------------- config

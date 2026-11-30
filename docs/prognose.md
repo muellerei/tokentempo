@@ -54,3 +54,16 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
 ## 5-Stunden-Fenster
 
 Lineare Hochrechnung, da kein Rhythmus gelernt wird. Wird nur angezeigt, wenn die Daten das Fenster enthalten.
+
+## Lage für Agenten
+
+`budget.json` (Schema in [cli.md](cli.md)) übernimmt die Richtung je Fenster als `lage`, aber mit Hysterese:
+Eine Stufe wechselt erst, wenn der Faktor die Grenze (1,0 bzw. 1,25) um mehr als 0,05 überschreitet. So springt
+die Lage nicht bei jedem Aufruf zwischen `→` und `↘`, wenn die Woche nahe Faktor 1 steht. Beginnt ein neues
+Fenster oder ist die vorige Beobachtung veraltet, gilt wieder der Faktor allein. Der Hinweis ab 90 % Prognose hat
+2 Prozentpunkte Hysterese.
+
+Das 5-Stunden-Fenster zählt für die engste Lage erst ab 20 % verstrichener Zeit, weil die lineare Hochrechnung am
+Anfang stark schwankt. Ob das Budget eine Modellwahl beeinflussen darf (`decision_allowed`), richtet sich nur nach
+der Woche und ihrer Konfidenz; hochstufen (`upgrade_allowed`) erst, wenn die Genauigkeit an echten Wochen belegt
+ist.

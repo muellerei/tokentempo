@@ -15,7 +15,8 @@ Stand: 29.11.2026 · App-Version 11 (Artefakt-App) · Kern in Python (nur Standa
 | [einstellungen.md](einstellungen.md) | Alle Einstellungen in der App und im Kern |
 | [datenschutz.md](datenschutz.md) | Was gelesen, gespeichert und nie gesendet wird |
 | [installation.md](installation.md) | Installation, Update, Deinstallation, Fehlerbehebung |
-| [architektur.md](architektur.md) | Aufbau des Codes und der Dateien |
+| [architektur.md](architektur.md) | Aufbau des Codes und der Dateien, Technologiestack |
+| [cli.md](cli.md) | Kommandozeile und Schema von `budget.json` für Agenten |
 | [entscheidungen.md](entscheidungen.md) | Entscheidungshistorie und offene Punkte |
 
 ## In einem Satz pro Teil

@@ -1,0 +1,234 @@
+"""Budget state for agents (budget.json).
+
+Turns the current forecasts into a small, stable contract that hooks, the director rule and the MCP server
+read: the tightness ("lage") per window with hysteresis, the tightest window, and two decision flags.
+The schema is documented in docs/cli.md; changing it means bumping SCHEMA_VERSION.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import math
+import time
+from typing import Any, Dict, Optional
+
+from . import paths
+from .config import Config
+from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, ROOM_FACTOR, Forecast
+from .forecasts import build_forecasts
+from .jsonio import read_json, write_json_atomic
+from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
+from .store import RESET_TOLERANCE_SECONDS
+
+SCHEMA_VERSION = 1
+WRITE_INTERVAL_SECONDS = 300
+FACTOR_MARGIN = 0.05
+HINT_PCT = 90.0
+HINT_MARGIN = 2.0
+FIVE_HOUR_MIN_ELAPSED_PCT = 20.0  # the linear 5-hour forecast swings too much before this
+LOCK_WAIT_SECONDS = 1.0  # the statusline must not hang on a stuck writer
+
+UNKNOWN: Dict[str, Any] = {"version": SCHEMA_VERSION, "status": "unknown"}
+
+# Ordered tightness levels with the factor boundary to the next level up.
+_LEVELS = (STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM)
+_UPPER_BOUNDARY = {STATUS_EASE: 1.0, STATUS_ON_PACE: ROOM_FACTOR}
+_WINDOW_KEYS = {SEVEN_DAY: "week", FIVE_HOUR: "five"}
+
+
+def _unknown(observed_at: Any = None) -> Dict[str, Any]:
+    result = dict(UNKNOWN)
+    if observed_at is not None:
+        result["observed_at"] = observed_at
+    return result
+
+
+def _finite(value: Optional[float]) -> Optional[float]:
+    return value if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def _lage(forecast: Forecast, previous: Optional[str]) -> str:
+    """Status of the forecast, but a level only changes once the factor is clearly past the boundary."""
+    if forecast.status not in _LEVELS or previous not in _LEVELS:
+        return forecast.status
+    factor = forecast.factor
+    level = _LEVELS.index(previous)
+    while True:
+        upper = _UPPER_BOUNDARY.get(_LEVELS[level])
+        lower = _UPPER_BOUNDARY.get(_LEVELS[level - 1]) if level > 0 else None
+        if upper is not None and factor >= upper + FACTOR_MARGIN:
+            level += 1
+        elif lower is not None and factor < lower - FACTOR_MARGIN:
+            level -= 1
+        else:
+            return _LEVELS[level]
+
+
+def _hint(forecast: Forecast, previous: Optional[bool]) -> bool:
+    threshold = HINT_PCT - HINT_MARGIN if previous else HINT_PCT
+    return forecast.point >= threshold
+
+
+def _previous_window(previous: Optional[Dict[str, Any]], key: str, reset_at: int, now: float,
+                     config: Config) -> Optional[Dict[str, Any]]:
+    """The previous entry of a window, only if it belongs to the same window and is recent enough."""
+    if not previous or previous.get("status") != "ok":
+        return None
+    if now - float(previous.get("observed_at") or 0) > config.stale_after_minutes * 60:
+        return None
+    entry = (previous.get("windows") or {}).get(key)
+    if not isinstance(entry, dict) or not isinstance(entry.get("reset_at"), int):
+        return None
+    # Sources report the same reset with small differences; only a real new window resets the hysteresis.
+    if abs(entry["reset_at"] - reset_at) > RESET_TOLERANCE_SECONDS:
+        return None
+    return entry
+
+
+def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    factor = _finite(forecast.factor)
+    return {
+        "used_pct": round(forecast.used, 1),
+        "forecast_pct": round(forecast.point, 1),
+        "factor": round(factor, 3) if factor is not None else None,
+        "lage": _lage(forecast, previous.get("lage") if previous else None),
+        "hint": _hint(forecast, previous.get("hint") if previous else None),
+        "reset_at": reset_at,
+        "elapsed_pct": round(forecast.elapsed, 1),
+        "confidence": round(forecast.confidence, 2),
+        "accuracy": _finite(forecast.accuracy),
+    }
+
+
+def _counts_for_tightest(key: str, entry: Dict[str, Any]) -> bool:
+    if entry["lage"] == STATUS_EARLY:
+        return False
+    return key != "five" or entry["elapsed_pct"] >= FIVE_HOUR_MIN_ELAPSED_PCT
+
+
+def _tightness(entry: Dict[str, Any]) -> float:
+    if entry["lage"] == STATUS_LIMITED:
+        return -1.0
+    return entry["factor"] if entry["factor"] is not None else math.inf
+
+
+def compute_budget(snapshot: Optional[Snapshot], week: Optional[Forecast], five: Optional[Forecast],
+                   previous: Optional[Dict[str, Any]], config: Config, now: float) -> Dict[str, Any]:
+    """Budget state for the given forecasts (pure, no I/O)."""
+    if snapshot is None:
+        return _unknown()
+    if week is None or SEVEN_DAY not in snapshot.windows or now - snapshot.observed_at > config.stale_after_minutes * 60:
+        return _unknown(snapshot.observed_at)
+
+    windows: Dict[str, Optional[Dict[str, Any]]] = {"week": None, "five": None}
+    for name, forecast in ((SEVEN_DAY, week), (FIVE_HOUR, five)):
+        if forecast is None or name not in snapshot.windows:
+            continue
+        key = _WINDOW_KEYS[name]
+        reset_at = snapshot.windows[name].resets_at
+        windows[key] = _window_entry(forecast, reset_at, _previous_window(previous, key, reset_at, now, config))
+
+    candidates = {k: e for k, e in windows.items() if e is not None and _counts_for_tightest(k, e)}
+    tightest = min(candidates, key=lambda k: _tightness(candidates[k])) if candidates else None
+
+    week_entry = windows["week"]
+    decision_allowed = week_entry["lage"] != STATUS_EARLY and week_entry["confidence"] >= config.agent_min_confidence
+    upgrade_allowed = (decision_allowed and week_entry["lage"] == STATUS_ROOM
+                       and week_entry["accuracy"] is not None
+                       and week_entry["accuracy"] <= config.agent_max_accuracy_error)
+    return {
+        "version": SCHEMA_VERSION,
+        "observed_at": snapshot.observed_at,
+        "status": "ok",
+        "plan": snapshot.plan,
+        "tightest": tightest,
+        "decision_allowed": decision_allowed,
+        "upgrade_allowed": upgrade_allowed,
+        "windows": windows,
+    }
+
+
+def _significant(data: Optional[Dict[str, Any]]) -> Any:
+    """The fields whose change forces a write; everything else waits for the write interval."""
+    if not data:
+        return None
+    windows = {}
+    for key, entry in (data.get("windows") or {}).items():
+        if entry:
+            windows[key] = (entry.get("lage"), entry.get("hint"), entry.get("used_pct"),
+                            round(entry.get("forecast_pct") or 0))
+    return (data.get("status"), data.get("tightest"), data.get("decision_allowed"),
+            data.get("upgrade_allowed"), windows)
+
+
+def _read_file() -> Optional[Dict[str, Any]]:
+    data = read_json(paths.budget_file())
+    return data if isinstance(data, dict) else None
+
+
+def update_budget(snapshot: Optional[Snapshot], now: float, config: Config, changed: bool = True,
+                  forecasts: Optional[tuple] = None) -> Dict[str, Any]:
+    """Recompute budget.json if needed and write it when significant fields changed or it is getting old.
+
+    `changed` says whether the snapshot changed since the last call; without a change and with a recent file,
+    the forecast is not recomputed (keeps the statusline fast).
+    """
+    lock_path = paths.data_dir() / "budget.lock"
+    with open(lock_path, "a") as lock:
+        if not _acquire(lock):
+            return _read_file() or _unknown()
+        try:
+            previous = _read_file()
+            written_at = float(previous.get("written_at") or 0) if previous else 0.0
+            recent = now - written_at < WRITE_INTERVAL_SECONDS
+            if previous is not None and recent and not changed:
+                return previous
+            if snapshot is not None and forecasts is None:
+                week, five, _ = build_forecasts(snapshot, now)
+            else:
+                week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
+            result = compute_budget(snapshot, week, five, previous, config, now)
+            if previous is not None and recent and _significant(previous) == _significant(result):
+                return previous
+            result["written_at"] = int(now)
+            write_json_atomic(paths.budget_file(), result)
+            return result
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _acquire(lock: Any) -> bool:
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+
+
+def read_budget(now: float, config: Config) -> Dict[str, Any]:
+    """budget.json as readers should see it: unknown if missing, unreadable or the observation is stale."""
+    data = _read_file()
+    if not data:
+        return _unknown()
+    if data.get("version") != SCHEMA_VERSION or data.get("status") != "ok":
+        return _unknown(data.get("observed_at"))
+    try:
+        observed_at = float(data["observed_at"])
+    except (KeyError, TypeError, ValueError):
+        return _unknown()
+    if now - observed_at > config.stale_after_minutes * 60:
+        return _unknown(data["observed_at"])
+    return data
+
+
+def current_budget(snapshot: Optional[Snapshot], now: float, config: Config) -> Dict[str, Any]:
+    """What `tokentempo budget --json` prints: the fresh file, else recomputed from the stored snapshot."""
+    data = read_budget(now, config)
+    if data.get("status") == "ok":
+        return data
+    data = update_budget(snapshot, now, config, changed=True)
+    return data if data.get("status") == "ok" else _unknown(data.get("observed_at"))

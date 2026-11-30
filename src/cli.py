@@ -9,6 +9,7 @@ Subcommands:
   bootstrap         rebuild a start history from Claude Code session logs
   detail [--open]   render the HTML detail view
   config KEY VALUE  change a setting
+  budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
 """
 
 from __future__ import annotations
@@ -23,20 +24,26 @@ from tokentempo import app  # noqa: E402
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    parser = argparse.ArgumentParser(prog="tokentempo")
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("statusline")
-    collect = sub.add_parser("collect")
-    collect.add_argument("--force", action="store_true")
-    sub.add_parser("menu")
-    sub.add_parser("json")
-    boot = sub.add_parser("bootstrap")
-    boot.add_argument("--force", action="store_true")
-    detail = sub.add_parser("detail")
-    detail.add_argument("--open", action="store_true")
-    config = sub.add_parser("config")
-    config.add_argument("key")
-    config.add_argument("value")
+    parser = argparse.ArgumentParser(prog="tokentempo", description="Claude subscription usage and forecast.")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    def command(name: str, text: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, help=text, description=text)
+
+    command("statusline", "Read Claude Code statusline JSON from stdin, record it, print the statusline text.")
+    collect = command("collect", "Run one background collector cycle (started by launchd).")
+    collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
+    command("menu", "Print the SwiftBar menu.")
+    command("json", "Print all data as JSON (used by the desktop app).")
+    boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
+    boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
+    detail = command("detail", "Render the HTML detail view.")
+    detail.add_argument("--open", action="store_true", help="open it in the browser")
+    config = command("config", "Change a setting in config.json (see docs/einstellungen.md).")
+    config.add_argument("key", help="setting name")
+    config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
+    budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md).")
+    budget.add_argument("--json", action="store_true", help="JSON output (the only format for now)")
     args = parser.parse_args(argv)
 
     if args.command == "statusline":
@@ -53,6 +60,8 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.detail(open_in_browser=args.open))
     elif args.command == "config":
         print(app.set_config(args.key, args.value))
+    elif args.command == "budget":
+        print(app.budget_json())
     return 0
 
 

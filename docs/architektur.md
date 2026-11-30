@@ -17,6 +17,7 @@ launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage �
                                      Datenordner: state.json, history.sqlite3, session_history.json
                                                                                  │
                       ┌──────────────── Ausgänge ────────────────┐               ▼
+Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
 Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
 SwiftBar-Plugin                ◀── tokentempo menu | detail
 Statusline von Claude Code     ◀── Ausgabe des verketteten Skripts oder eigene Kurzanzeige
@@ -94,9 +95,9 @@ erneutem `./install.sh`.
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
 | `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
+| `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
 
-Vorgesehen, noch nicht im Einsatz: `budget.json` (Budgetlage für Agenten) und `guard-log.jsonl` (Starts, die
-eine Bremse für Subagenten gesehen hat).
+Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse für Subagenten gesehen hat).
 
 ## Module (`src/tokentempo`)
 
@@ -112,11 +113,13 @@ eine Bremse für Subagenten gesehen hat).
 | `sessionlogs.py` | Kaltstart aus den Session-Logs (nur Zeit und Token-Zahlen) |
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
+| `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole |
 | `render.py` | statische Detailseite (SwiftBar) |
 | `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Menü, Einstellungen setzen |
 
-Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`.
+Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`.
+Beschreibung und Schema: [cli.md](cli.md).
 
 ## Technologiestack
 

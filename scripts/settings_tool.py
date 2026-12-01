@@ -24,17 +24,24 @@ def load(path: Path) -> dict:
         return json.load(handle)
 
 
-def save(path: Path, data: dict) -> None:
+def save(path: Path, data: dict) -> bool:
+    """Write data; leave the file untouched (mtime included) when the content is unchanged."""
+    if path.exists():
+        try:
+            if load(path) == data:
+                return False
+        except (OSError, ValueError):
+            pass
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(path)
+    return True
 
 
 def install(settings_path: Path, command: str, config_path: Path) -> None:
     settings = load(settings_path)
-    if settings_path.exists():
-        shutil.copy2(settings_path, settings_path.with_name(settings_path.name + f".bak-{MARKER}"))
+    original = json.loads(json.dumps(settings))
     existing = settings.get("statusLine") or {}
     existing_cmd = existing.get("command", "") if isinstance(existing, dict) else ""
     if existing_cmd and MARKER not in existing_cmd:
@@ -43,7 +50,10 @@ def install(settings_path: Path, command: str, config_path: Path) -> None:
         save(config_path, config)
         print(f"Existing statusline kept and chained: {existing_cmd}")
     settings["statusLine"] = {"type": "command", "command": command, "padding": 0}
-    save(settings_path, settings)
+    if settings != original:
+        if settings_path.exists():
+            shutil.copy2(settings_path, settings_path.with_name(settings_path.name + f".bak-{MARKER}"))
+        save(settings_path, settings)
     print(f"Statusline configured in {settings_path}")
 
 

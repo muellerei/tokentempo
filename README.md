@@ -46,11 +46,12 @@ Agents can read the budget and steer their model choice by it. Details: [docs/cl
 
 - **`tokentempo budget --json`** prints the budget state: situation, pace factor and the flags `decision_allowed`
   and `upgrade_allowed`. Without fresh data it reports `status: unknown`; readers then do not intervene.
-- **MCP server `tokentempo mcp`** (read only) offers `budget_status`, `costs`, `reserve` and `rhythm`. The skill in
+- **MCP server `tokentempo mcp`** (read only) offers `budget_status`, `costs`, `reserve`, `rhythm` and `guard_stats`. The skill in
   `skills/tokentempo/` tells agents how to read them.
 - **Brake `tokentempo guard`** is a PreToolUse hook for the `Agent` tool. It only asks or adds a hint when the
   budget is tight, never forbids, fails open on any error, and can be switched off with
   `tokentempo config agent_guard_enabled false`.
+- **`tokentempo guard-stats`** shows how often the brake did nothing, hinted or asked at subagent starts (7 to 35 days).
 - **`tokentempo costs`** shows token costs per project, branch and role. `budget --reserve PERCENT` and
   `budget --reserve-like BRANCH` show the pace factor after a planned or feature-like use.
 

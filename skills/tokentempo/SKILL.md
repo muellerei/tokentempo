@@ -1,6 +1,6 @@
 ---
 name: tokentempo
-description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm, costs, reserve). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
+description: Read the Claude subscription budget from the tokentempo MCP tools (budget_status, rhythm, costs, reserve, guard_stats). Use when a model choice, a parallel agent start or the timing of large work depends on how much budget is left.
 ---
 
 # Reading the tokentempo budget
@@ -15,6 +15,7 @@ tool returns the same JSON as the matching command.
 | `budget_status` | budget state per window and the decision flags | `tokentempo budget --json` |
 | `rhythm` | usual weekly rhythm as heatmap data, `null` without data | field `rhythm` of `tokentempo json` |
 | `costs` | weighted and raw tokens of the last 14 days per project and branch (shared branches as "ohne Feature", no branch as "ohne Branch"), split by model family and main session vs. subagent, plus per agent role. Compact: sums over everything, the biggest 10 features and roles (`features_total`, `features_omitted`, `roles_omitted` say what is left out). For details pass `project`, `branch` or `limit` (0 = all); the answer for everything can exceed what Claude Code attaches | `tokentempo costs --json [--limit N] [--project PATH] [--branch BRANCH]` |
+| `guard_stats` | how often the budget guard did nothing, hinted or asked at subagent starts: counts per decision, requested model family and lage, and decision by family; input `days` (default 7, at most 35) | `tokentempo guard-stats --json [--days N]` |
 | `reserve` | week factor after using a planned share of the weekly limit: input `reserve` (percentage points) or `branch` (share estimated from that feature branch's tokens, optional `project`, `days`) | `tokentempo budget --reserve N --json` or `--reserve-like BRANCH --json` |
 
 ## Reading `budget_status`
@@ -53,6 +54,17 @@ Apply every rule, in this order:
 - `status` other than `ok` means no value: `no_basis` (under 5 measured features: no basis, do not guess),
   `no_calibration`, `branch_not_found`, `ambiguous` (name `project`), `unknown` (decide nothing from the budget).
 - The same rules as for `budget_status` apply: act on the factor only if `decision_allowed` is `true`.
+
+## Reading `guard_stats`
+
+- A look back, not a basis for today's decision: it counts what the guard did at subagent starts in the window.
+  Say which window you quote (`window_days`).
+- `decisions`: `none` (did nothing), `hint`, `ask` (question), `ask_unattended` (question without a dialog, which
+  came out as a hint), `unbekannt` (lines from before the decision was logged). A high `unbekannt` share means the
+  window still reaches back to old lines; do not read it as a decision.
+- `families` is the family the start asked for (`unknown`: model not determinable), not the one that ran. `lagen`
+  is the level of the tightest window at the start. `decision_by_family` crosses both.
+- With `starts: 0` there is nothing to judge; say so instead of reading zeros as "the guard never intervened".
 
 ## Reading `rhythm`
 

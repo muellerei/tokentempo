@@ -47,6 +47,13 @@ def model_family(model: Optional[str]) -> str:
     return "other"
 
 
+def check_days(days: object, maximum: float = MAX_DAYS) -> float:
+    """The one place that validates a window length in days (0 < days <= maximum); raises ValueError."""
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or not 0 < days <= maximum:
+        raise ValueError(f"invalid number of days: {days!r} (more than 0, at most {whole_days(maximum)})")
+    return days
+
+
 def whole_days(days: float) -> float:
     """A whole number of days as int (7, not 7.0), a fraction as it is."""
     return int(days) if float(days).is_integer() else days
@@ -320,7 +327,7 @@ def format_table(data: Dict[str, Any], t: Translator) -> str:
     home = str(Path.home())
     rows = [[_short(f["project"], home), _feature_name(f, t), t.integer(f["weighted"]),
              _split(f["main"], t), _split(f["subagent"], t)] for f in data["features"]]
-    lines += _table(header, rows, t)
+    lines += table_lines(header, rows, t)
     lines += _more(data.get("features_omitted", 0), t)
     lines += ["", t("costs.roles_title")]
     rows = [[t("costs.unknown_role") if r["role"] == UNKNOWN_ROLE else r["role"], r["family"], str(r["agents"]),
@@ -331,7 +338,7 @@ def format_table(data: Dict[str, Any], t: Translator) -> str:
             for r in data["roles"]]
     header = [t(key) for key in ("costs.role", "costs.model", "costs.runs", "costs.weighted", "costs.lage",
                                  "costs.requested", "costs.factor")]
-    lines += _table(header, rows, t)
+    lines += table_lines(header, rows, t)
     lines += _more(data.get("roles_omitted", 0), t)
     return "\n".join(lines)
 
@@ -359,7 +366,7 @@ def _split(part: Dict[str, Any], t: Translator) -> str:
     return f"{t.integer(part['weighted'])} ({families})"
 
 
-def _table(header: List[str], rows: List[List[str]], t: Translator) -> List[str]:
+def table_lines(header: List[str], rows: List[List[str]], t: Translator) -> List[str]:
     if not rows:
         return [t("costs.no_data")]
     header = [safe_text(cell) for cell in header]  # cells carry foreign values (cwd, branch, agentType)

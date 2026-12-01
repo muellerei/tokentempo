@@ -18,7 +18,7 @@ launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage �
                                                                                  │
                       ┌──────────────── Ausgänge ────────────────┐               ▼
 Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
-Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, reserve)
+Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, reserve, guard_stats)
 Subagenten-Start (PreToolUse)  ◀── tokentempo guard (Hinweis oder Rückfrage, liest budget.json)
 Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
 SwiftBar-Plugin                ◀── tokentempo menu | detail
@@ -100,7 +100,7 @@ erneutem `./install.sh`.
 | `detail.html` | Detailseite für SwiftBar |
 | `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
 | `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
-| `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs`), 7 Tage |
+| `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs` und `guardstats`), 35 Tage |
 | `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | Sperre für Anhängen und Zählen; Marke des letzten Aufräumens (höchstens einmal am Tag) |
 | `.tmp-*` | kurzlebige Temp-Dateien beim atomaren Schreiben der JSON-Dateien; `guard-log.jsonl.tmp` beim Aufräumen des Logs. Beide verschwinden mit dem Umbenennen |
 | `baseline.json` | Ausgangsstand der Modellanteile (`paths.baseline_file()`, geschrieben von `costs --baseline`) |
@@ -125,10 +125,11 @@ erneutem `./install.sh`.
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole, Zahlenformate (Dezimalkomma, Tausenderpunkt) |
+| `guardstats.py` | Rückblick auf die Bremse aus `guard-log.jsonl` (Starts je Entscheidung, Familie, Lage); eigenes Modul, damit der Hook `guard.py` klein bleibt |
 | `render.py` | statische Detailseite (SwiftBar) |
 | `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Menü, Einstellungen setzen; `reserve` (Faktor nach einem Verbrauch, gemeinsam für `budget --reserve...` und MCP) |
 
-Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `mcp`, `guard`.
+Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `guard-stats`, `mcp`, `guard`.
 Beschreibung und Schema: [cli.md](cli.md).
 
 ## Technologiestack

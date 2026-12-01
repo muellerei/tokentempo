@@ -17,6 +17,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
 | `costs [--json] [--days N] [--limit N] [--project PFAD] [--branch BRANCH]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle, kompakt (unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
+| `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
 
@@ -181,8 +182,8 @@ Der Spielraum steht nicht im `guard-log` und fehlt deshalb im Bericht. Die Tabel
 
 Grenzen der Felder aus dem `guard-log`:
 
-- Das Log hält nur 7 Tage (`LOG_KEEP_SECONDS` im Wächter). Bei einem größeren Fenster als `--days 7` decken
-  `lagen`, `requested` und `factor_median` nur die letzten 7 Tage ab; ältere Läufe haben dort keinen Eintrag, die
+- Das Log hält 35 Tage (`LOG_KEEP_SECONDS` im Wächter). Bei einem größeren Fenster als `--days 35` decken
+  `lagen`, `requested` und `factor_median` nur die letzten 35 Tage ab; ältere Läufe haben dort keinen Eintrag, die
   Rolle kommt dann allein aus `meta.json`.
 - Ein Subagent, dessen Transkript Antworten zweier Modellfamilien enthält, wird in beiden Zeilen von `roles[]`
   gezählt (`agents`, `lagen`, `requested`, `factor_median`); die Tokens sind dabei auf die Zeilen verteilt.
@@ -219,6 +220,7 @@ Kommando:
 | `budget_status` | Budgetlage für Agenten | `budget --json` |
 | `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
 | `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage, kompakt; Eingabe `limit`, `project`, `branch` (alle optional) | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
+| `guard_stats` | Rückblick auf die Bremse der letzten 7 Tage (Eingabe `days`, höchstens 35); ohne Starts steht überall 0 | `guard-stats --json [--days N]` |
 | `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 
 `reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück.
@@ -241,6 +243,8 @@ Vorschrift. Ob die Budgetlage eine Entscheidung ändern darf, sagt `decision_all
 - **`costs`:** nach einer Arbeit oder für einen Rückblick. Beispiel: „Welche Rolle und welche Modellfamilie haben
   in `feature/x` die meisten Tokens verbraucht?“ Mit `project` und `branch` eingegrenzt, ohne Eingabe die größten
   Posten der letzten 14 Tage.
+- **`guard_stats`:** für den Rückblick auf die Steuerung. Beispiel: „Wie oft hat die Bremse in den letzten 4 Wochen
+  nachgefragt, und bei welcher Modellfamilie?“ `days` bis 35.
 - **`rhythm`:** um Arbeit zeitlich zu planen. Beispiel: „Wann bin ich in der Woche gewöhnlich wenig aktiv?“ Ein
   langer Lauf passt dann in eine ruhige Stunde, statt mit der eigenen Spitze zusammenzufallen.
 
@@ -259,6 +263,29 @@ Woche gemittelt über die gespeicherten Messwerte (bis zu 70 Tage). Diese Quelle
 abdeckt; vorher nimmt tokentempo die Schätzung aus den Logs, falls es welche gibt. Mit `source: "logs"` ist eine
 Zelle die summierte Aktivität dieser Stunde in relativen Einheiten. Dann sind nur Zellen untereinander
 vergleichbar, nicht mit Prozentpunkten.
+
+## `guard-stats`: Rückblick auf die Bremse
+
+Zählt aus `guard-log.jsonl`, wie oft die Bremse bei Subagent-Starts nichts tat, einen Hinweis gab oder nachfragte,
+je angeforderter Modellfamilie und je Lage beim Start. Fenster: `--days N` (Standard 7, höchstens 35, so lange hält
+das Log; Bruchteile erlaubt, ungültige Werte sind ein Parserfehler). Ohne `--json` eine kurze Tabelle (Sprache nach
+der Einstellung `language`), mit `--json` das Schema unten. Liest nur `ts`, `decision`, `family` und `lage` jeder
+Zeile, nie Auftragstext, Sitzung oder Typ. Dasselbe Objekt liefern das MCP-Werkzeug `guard_stats` (Eingabe `days`),
+das Feld `guard_stats` von `json` (Fenster 7 Tage) und der Abschnitt „Bremse“ der Detailansicht.
+
+| Feld | Bedeutung |
+|---|---|
+| `version` | Schema, 1 |
+| `window_days`, `max_days` | Länge des Fensters und größtes erlaubtes Fenster (35) |
+| `starts` | Zahl der Starts im Fenster |
+| `decisions` | Starts je Entscheidung, immer alle fünf Schlüssel: `none` (nichts), `hint` (Hinweis), `ask` (Rückfrage), `ask_unattended` (Rückfrage ohne Dialog, die als Hinweis ausging), `unbekannt` |
+| `families` | Starts je angeforderter Modellfamilie (`family`; `unknown` heißt: Modell nicht ermittelbar) |
+| `lagen` | Starts je Lage im engsten Fenster beim Start (`lage`; auch `unknown` für ein unbekanntes Budget) |
+| `decision_by_family` | Entscheidung × Familie; nur Entscheidungen mit mindestens einem Start |
+
+Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ein fehlender Wert für `family` oder
+`lage`. Zählt `decisions.unbekannt` noch, stammt es aus Zeilen vor der Umstellung; nach 35 Tagen ist es verschwunden.
+`family` ist die angeforderte Familie (was die Bremse sah), nicht die, in der der Subagent lief.
 
 ## `guard`: Bremse für Subagenten
 
@@ -288,5 +315,6 @@ Projektordner aus `CLAUDE_PROJECT_DIR`, dann `~/.claude/agents/<typ>.md`), sonst
 
 **Laufende Subagenten:** `subagents/agent-*.meta.json` der Sitzung ohne `finished: true`, deren Transkript in den
 letzten 10 Minuten geschrieben wurde, plus Starts aus `guard-log.jsonl` der letzten 60 Sekunden ohne
-`meta.json`. Anhängen und Zählen laufen unter einer Dateisperre, damit parallele Starts einer Nachricht einander
-sehen. `guard-log.jsonl` hält 7 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, Lage, Faktor).
+`meta.json`. Zählen, Entscheiden und Anhängen laufen in einem Abschnitt unter einer Dateisperre, damit parallele Starts
+einer Nachricht einander sehen; die Zeile eines Starts entsteht erst mit der Entscheidung und trägt sie als `decision`.
+`guard-log.jsonl` hält 35 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, Lage, Faktor, Entscheidung).

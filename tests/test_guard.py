@@ -371,14 +371,50 @@ class GuardLogTests(GuardTestCase):
         self.assertEqual(self.entries()[-1]["lage"], "unknown")
 
     def test_old_lines_are_pruned(self) -> None:
-        old = {"ts": self.now - 8 * 86400, "session_id": "s", "toolUseId": "old"}
-        paths.guard_log_file().write_text(json.dumps(old) + "\n")
+        old = {"ts": self.now - 36 * 86400, "session_id": "s", "toolUseId": "old"}
+        recent = {"ts": self.now - 34 * 86400, "session_id": "s", "toolUseId": "recent"}
+        paths.guard_log_file().write_text(json.dumps(old) + "\n" + json.dumps(recent) + "\n")
         self.run_guard(tool_use_id="toolu_A")
-        self.assertEqual([e["toolUseId"] for e in self.entries()], ["toolu_A"])
+        self.assertEqual([e["toolUseId"] for e in self.entries()], ["recent", "toolu_A"])
+
+    def test_decision_none_is_logged(self) -> None:
+        self.run_guard(tool_use_id="toolu_A")
+        self.assertEqual(self.entries()[-1]["decision"], "none")
+
+    def test_decision_hint_is_logged(self) -> None:
+        self.budget(week=window("onpace", 93, 1.08, hint=True))
+        self.run_guard(tool_use_id="toolu_A")
+        self.assertEqual(self.entries()[-1]["decision"], "hint")
+
+    def test_decision_ask_is_logged(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        self.run_guard(model="opus", tool_use_id="toolu_A")
+        self.assertEqual(self.entries()[-1]["decision"], "ask")
+
+    def test_ask_without_dialog_is_logged_as_ask_unattended(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}):
+            result = self.run_guard(model="opus", tool_use_id="toolu_A")
+        self.assertEqual(self.decision(result), "hint")
+        self.assertEqual(self.entries()[-1]["decision"], "ask_unattended")
+
+    def test_one_line_per_start(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        self.run_guard(model="opus", tool_use_id="toolu_A")
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_parallel_start_decides_with_the_logged_sibling_and_logs_it(self) -> None:
+        """The third start counts the two before it (log); its own line carries the decision made with that count."""
+        self.budget(week=window("ease", 108, 0.9))
+        self.run_guard(model="sonnet", tool_use_id="toolu_A")
+        self.run_guard(model="sonnet", tool_use_id="toolu_B")
+        result = self.run_guard(model="sonnet", tool_use_id="toolu_C")
+        self.assertEqual(self.decision(result), "ask")  # 2 logged siblings reach the parallel threshold
+        self.assertEqual([e["decision"] for e in self.entries()], ["hint", "hint", "ask"])
 
     def test_pruning_runs_at_most_once_a_day(self) -> None:
         self.run_guard(tool_use_id="toolu_A")  # prunes, sets the marker
-        old = {"ts": self.now - 8 * 86400, "session_id": "s", "toolUseId": "old"}
+        old = {"ts": self.now - 36 * 86400, "session_id": "s", "toolUseId": "old"}
         with paths.guard_log_file().open("a") as handle:
             handle.write(json.dumps(old) + "\n")
         self.run_guard(tool_use_id="toolu_B", now=self.now + 3600)

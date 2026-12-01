@@ -1,0 +1,78 @@
+"""Evaluation of the guard log: how often the budget guard did nothing, hinted or asked at a subagent start.
+
+Own module, not part of ``guard``: the hook loads ``guard`` on every Agent start and must stay small and fast,
+the evaluation is only needed by the command, the MCP tool, ``tokentempo json`` and the detail view. Reads only
+the fields ``ts``, ``decision``, ``family`` and ``lage`` of each line, never the task text or the session.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, Optional
+
+from . import costs, guard, paths
+from .i18n import Translator
+from .jsonio import nonempty_str, read_jsonl, safe_text
+
+DEFAULT_DAYS = 7
+MAX_DAYS = guard.LOG_KEEP_DAYS  # the log keeps no more
+UNKNOWN = "unbekannt"           # lines from before the decision was logged, or fields that are missing
+DECISIONS = ("none", "hint", "ask", "ask_unattended", UNKNOWN)
+SCHEMA_VERSION = 1
+
+
+def _label(value: object) -> str:
+    return nonempty_str(value) or UNKNOWN
+
+
+def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str, Any]:
+    """Starts of the last ``days`` days per decision, requested family and lage, and decision by family.
+
+    Raises ValueError for an invalid window (checked here for every caller).
+    """
+    days = costs.check_days(days, MAX_DAYS)
+    current = now if now is not None else time.time()
+    decisions = {name: 0 for name in DECISIONS}
+    families: Dict[str, int] = {}
+    lagen: Dict[str, int] = {}
+    crossing: Dict[str, Dict[str, int]] = {}
+    starts = 0
+    for line in read_jsonl(paths.guard_log_file()):
+        ts = line.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= current - ts <= days * 86400:
+            continue
+        decision = line.get("decision")
+        decision = decision if decision in DECISIONS else UNKNOWN
+        family, lage = _label(line.get("family")), _label(line.get("lage"))
+        starts += 1
+        decisions[decision] += 1
+        families[family] = families.get(family, 0) + 1
+        lagen[lage] = lagen.get(lage, 0) + 1
+        row = crossing.setdefault(decision, {})
+        row[family] = row.get(family, 0) + 1
+    return {"version": SCHEMA_VERSION, "window_days": costs.whole_days(days), "max_days": MAX_DAYS, "starts": starts,
+            "decisions": decisions, "families": dict(sorted(families.items())), "lagen": dict(sorted(lagen.items())),
+            "decision_by_family": {d: dict(sorted(crossing[d].items())) for d in DECISIONS if d in crossing}}
+
+
+def decision_label(t: Translator, decision: str) -> str:
+    return t(f"gs.d.{decision}")
+
+
+def format_table(data: Dict[str, Any], t: Translator) -> str:
+    """Plain text of ``report``: decisions, family and lage lines, then the crossing decision by family."""
+    days = t.number(data["window_days"], 4, trim=True)
+    lines = [t("gs.title", starts=t.integer(data["starts"]), days=days)]
+    if not data["starts"]:
+        return "\n".join(lines + [t("gs.empty", days=days)])
+    lines.append("")
+    rows = [[decision_label(t, d), t.integer(n)] for d, n in data["decisions"].items() if n]
+    lines += costs.table_lines([t("gs.decision"), t("gs.starts")], rows, t)
+    for key, counts in (("gs.by_family", data["families"]), ("gs.by_lage", data["lagen"])):
+        lines.append(t(key, items=", ".join(f"{safe_text(k)} {t.integer(v)}" for k, v in counts.items())))
+    families = list(data["families"])
+    lines += ["", t("gs.crossing")]
+    rows = [[decision_label(t, d)] + [t.integer(by_family.get(f, 0)) for f in families]
+            for d, by_family in data["decision_by_family"].items()]
+    lines += costs.table_lines([t("gs.decision")] + families, rows, t)
+    return "\n".join(lines)

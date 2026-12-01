@@ -28,7 +28,7 @@ claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tok
 ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner ausführen
 ```
 
-In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status`, `costs`, `reserve` und `rhythm`.
+In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status`, `costs`, `reserve`, `rhythm` und `guard_stats`.
 Hinweis: `costs` und `reserve` geben jedem verbundenen Agenten Projektpfade und Branch-Namen aller Projekte im Fenster samt Token-Summen (kein Nachrichteninhalt). Mit `--scope user` gilt das für jede Sitzung; wer das nicht will, registriert mit `--scope project` oder `local` (siehe `datenschutz.md`).
 Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
 

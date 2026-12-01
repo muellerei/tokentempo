@@ -23,6 +23,17 @@ def call(name: str, arguments: "dict | None" = None, msg_id: int = 3) -> dict:
                        "params": {"name": name, "arguments": arguments or {}}})
 
 
+def cli_output(*argv: str) -> str:
+    import contextlib
+    import io
+    sys.path.insert(0, str(CLI.parent))
+    import cli
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cli.main(list(argv))
+    return out.getvalue()
+
+
 def tool_json(response: dict) -> object:
     result = response["result"]
     assert not result.get("isError"), result
@@ -56,7 +67,7 @@ class ProtocolTests(TempHomeTestCase):
 
     def test_tool_list(self) -> None:
         tools = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs", "reserve"})
+        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs", "reserve", "guard_stats"})
         for tool in tools:
             self.assertTrue(tool["description"])
             self.assertEqual(tool["inputSchema"]["type"], "object")
@@ -89,6 +100,24 @@ class ToolTests(TempHomeTestCase):
         expected = json.loads(app.export_json())["rhythm"]
         self.assertEqual(expected["source"], "logs")
         self.assertEqual(tool_json(call("rhythm")), expected)
+
+
+    def test_guard_stats_equals_command_json(self) -> None:
+        now = time.time()
+        with paths.guard_log_file().open("w") as handle:
+            for decision, family in (("none", "sonnet"), ("ask", "opus"), (None, "haiku")):
+                handle.write(json.dumps({"ts": now - 3600, "decision": decision, "family": family,
+                                         "lage": "onpace"}) + "\n")
+        expected = json.loads(cli_output("guard-stats", "--json"))
+        self.assertEqual(expected["starts"], 3)
+        self.assertEqual(tool_json(call("guard_stats")), expected)
+        self.assertEqual(tool_json(call("guard_stats", {"days": 35})),
+                         json.loads(cli_output("guard-stats", "--json", "--days", "35")))
+        self.assertEqual(tool_json(call("guard_stats", {"days": 1}))["window_days"], 1)
+
+    def test_guard_stats_rejects_invalid_days_like_the_command(self) -> None:
+        self.assertTrue(call("guard_stats", {"days": 36})["result"]["isError"])
+        self.assertTrue(call("guard_stats", {"days": 0})["result"]["isError"])
 
 
 class DeepNestingTests(TempHomeTestCase):

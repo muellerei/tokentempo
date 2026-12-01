@@ -13,7 +13,7 @@ import os
 import stat
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import budget, locking, paths
 from .config import Config, load_config
@@ -28,7 +28,8 @@ BUILTIN_MODELS = {"Explore": "haiku", "general-purpose": "inherit", "Plan": "inh
 TRANSCRIPT_TAIL_BYTES = 256 * 1024
 RUNNING_TRANSCRIPT_SECONDS = 600   # a subagent log untouched for longer belongs to a crashed agent
 LOGGED_START_SECONDS = 60          # a logged start without meta.json counts this long
-LOG_KEEP_SECONDS = 7 * 86400
+LOG_KEEP_DAYS = 35                 # long enough for a review after four weeks
+LOG_KEEP_SECONDS = LOG_KEEP_DAYS * 86400
 PRUNE_INTERVAL_SECONDS = 86400
 
 # An expensive start is any determined family but the two cheap ones (a new or foreign model is not cheap
@@ -155,7 +156,7 @@ def _subagent_state(transcript_path: Optional[str], now: float) -> Tuple[int, Se
 
 
 def _prune(log: Path, entries: List[Dict[str, Any]], now: float) -> None:
-    """Drop lines older than 7 days, at most once a day (marker file)."""
+    """Drop lines older than LOG_KEEP_DAYS, at most once a day (marker file)."""
     marker = log.with_name(log.name + ".pruned")
     try:
         if now - marker.stat().st_mtime < PRUNE_INTERVAL_SECONDS:
@@ -170,33 +171,48 @@ def _prune(log: Path, entries: List[Dict[str, Any]], now: float) -> None:
     os.utime(marker, (now, now))
 
 
-def record_start(entry: Dict[str, Any], transcript_path: Optional[str], now: float) -> int:
-    """Count the subagents running besides this start, append it to guard-log and prune old lines.
+Decision = Tuple[Optional[Dict[str, Any]], str]   # (hook output or None, label for the log)
 
-    All in one locked section: parallel hooks of one message run at the same time, and the lock lets
-    the second see the first. If the log cannot be used, the count from meta.json alone still decides.
+
+def record_start(entry: Dict[str, Any], transcript_path: Optional[str], now: float,
+                 decide: Callable[[int], Decision]) -> Optional[Dict[str, Any]]:
+    """Count the subagents running besides this start, decide, append the start with its decision and prune.
+
+    ``decide(running)`` returns (hook output, decision label); the label goes into the one log line of this start
+    as ``decision``. Counting, deciding and appending are one locked section: parallel hooks of one message run
+    at the same time, and the lock lets the second see the first. If the log cannot be used, the count from
+    meta.json alone still decides (and nothing is logged).
     """
     running, known = _subagent_state(transcript_path, now)
+    decided: List[Decision] = []
+
+    def once(count: int) -> Decision:
+        decided.append(decide(count))
+        return decided[-1]
+
     try:
-        return running + _count_logged_and_append(entry, known, now)
+        return _count_decide_append(entry, known, now, running, once)[0]
     except OSError:
-        return running
+        return decided[0][0] if decided else decide(running)[0]
 
 
-def _count_logged_and_append(entry: Dict[str, Any], known: Set[str], now: float) -> int:
+def _count_decide_append(entry: Dict[str, Any], known: Set[str], now: float, running: int,
+                         decide: Callable[[int], Decision]) -> Decision:
     log = paths.guard_log_file()
     with locking.exclusive(log.with_name(log.name + ".lock")) as held:
         if not held:
-            return 0
+            return decide(running)
         entries = read_jsonl(log)
         logged = sum(1 for e in entries
                        if e.get("session_id") == entry["session_id"]
                        and isinstance(e.get("ts"), (int, float)) and 0 <= now - e["ts"] <= LOGGED_START_SECONDS
                        and e.get("toolUseId") not in known and e.get("toolUseId") != entry["toolUseId"])
+        result, label = decide(running + logged)
+        entry["decision"] = label
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
         _prune(log, entries + [entry], now)
-    return logged
+    return result, label
 
 
 # ---------------------------------------------------------------- decision
@@ -283,11 +299,20 @@ def _run(raw: str, now: float, config: Config, user_agents: Path) -> str:
              "subagent_type": tool_input.get("subagent_type"), "model": model, "family": family,
              "lage": lage,
              "factor": tightest.get("factor") if tightest else None}
-    running = record_start(entry, transcript, now)
     t = Translator(detect_language(config.language))
-    result = decide(state, family, running, config, t)
-    if result and _unattended() and result["hookSpecificOutput"].get("permissionDecision") == "ask":
-        # Measured: without a dialog (`claude -p`) ask refuses the start, so it falls back to a hint
-        # (docs/entscheidungen.md, section "Gemessen für die Bremse").
-        result = _hint(f'{result["hookSpecificOutput"]["permissionDecisionReason"]} {t("guard.unattended")}')
+
+    def decide_start(running: int) -> Decision:
+        result = decide(state, family, running, config, t)
+        if not result:
+            return None, "none"
+        if result["hookSpecificOutput"].get("permissionDecision") != "ask":
+            return result, "hint"
+        if _unattended():
+            # Measured: without a dialog (`claude -p`) ask refuses the start, so it falls back to a hint
+            # (docs/entscheidungen.md, section "Gemessen für die Bremse").
+            return _hint(f'{result["hookSpecificOutput"]["permissionDecisionReason"]} {t("guard.unattended")}'), \
+                "ask_unattended"
+        return result, "ask"
+
+    result = record_start(entry, transcript, now, decide_start)
     return json.dumps(result, ensure_ascii=False) if result else ""

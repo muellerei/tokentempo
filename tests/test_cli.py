@@ -18,7 +18,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "mcp", "guard")
+COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "guard-stats", "mcp", "guard")
 
 
 def run(*argv: str) -> str:
@@ -56,3 +56,18 @@ class BudgetCommandTests(TempHomeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardStatsCommandTests(TempHomeTestCase):
+    def test_json_and_default_window(self) -> None:
+        data = json.loads(run("guard-stats", "--json"))
+        self.assertEqual((data["starts"], data["window_days"], data["max_days"]), (0, 7, 35))
+        self.assertEqual(json.loads(run("guard-stats", "--json", "--days", "35"))["window_days"], 35)
+
+    def test_days_above_the_retention_are_refused(self) -> None:
+        for bad in ("36", "0", "abc"):
+            with contextlib.redirect_stderr(io.StringIO()):  # argparse writes its error there
+                self.assertEqual(run("guard-stats", "--days", bad), "")
+
+    def test_table_without_json(self) -> None:
+        self.assertIn("tarts", run("guard-stats"))

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import budget, costs, paths
+from . import budget, costs, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, store
@@ -398,7 +398,8 @@ def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: 
     snapshot = load_snapshot() or Snapshot(observed_at=int(current), source="statusline")
     week, five, rhythm_data = build_forecasts(snapshot, current)
     target = paths.detail_file()
-    target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current), encoding="utf-8")
+    target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current,
+                                                   guardstats.report(current)), encoding="utf-8")
     if open_in_browser:
         subprocess.run(["open", str(target)], check=False)
     return str(target)
@@ -441,7 +442,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
     result: Dict[str, object] = {"version": 1, "now": int(current), "api_fallback": config.api_fallback,
-                                 "snapshot": None, "week": None, "five": None, "rhythm": None}
+                                 "snapshot": None, "week": None, "five": None, "rhythm": None,
+                                 "guard_stats": guardstats.report(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
     result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at", "last_probe_at",
                                                          "probe_error", "probe_disabled")}
@@ -471,6 +473,17 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
 def rhythm_json(now: Optional[float] = None) -> str:
     """Weekly rhythm as in `tokentempo json` ("rhythm"), also without a snapshot; `null` without data."""
     return json.dumps(current_rhythm(now if now is not None else time.time()), ensure_ascii=False)
+
+
+def guard_stats_json(days: object = guardstats.DEFAULT_DAYS, now: Optional[float] = None) -> str:
+    """Evaluation of the guard log as JSON (same output for `guard-stats --json` and the MCP tool)."""
+    return json.dumps(guardstats.report(now, days), ensure_ascii=False)
+
+
+def guard_stats_text(config: Optional[Config] = None, days: object = guardstats.DEFAULT_DAYS,
+                     now: Optional[float] = None) -> str:
+    return guardstats.format_table(guardstats.report(now, days),
+                                   Translator(detect_language((config or load_config()).language)))
 
 
 def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":
@@ -544,8 +557,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
         return result
     if not isinstance(like, str) or not like.strip():
         raise ValueError("branch must be a non-empty string")
-    if not isinstance(days, (int, float)) or isinstance(days, bool) or not 0 < days <= costs.MAX_DAYS:
-        raise ValueError(f"invalid number of days: {days!r}")
+    days = costs.check_days(days)
     result.update(budget.reserve_state(data, 0.0))
     result.update({"note": ESTIMATE_NOTE, "branch": like, "features_measured": None,
                    "min_features": costs.MIN_FEATURES, "feature_tokens": None, "typical_week_tokens": None,

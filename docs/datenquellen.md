@@ -71,7 +71,7 @@ Dieselbe Quelle wie der Kaltstart: die Session-Logs, über `sessionlogs.unique_u
 Cache-Lesen 0,1, ohne `<synthetic>`, Dedupe über `message.id` und `requestId`). `costs.report` summiert je `cwd` und
 `gitBranch`, getrennt nach Modellfamilie und Hauptsitzung gegen Subagent (`isSidechain` oder Pfad `subagents/`).
 Für die Rolle eines Subagenten kommen zwei weitere Quellen dazu: `agent-<id>.meta.json` neben seinem Transkript
-(`agentType`, `toolUseId`) und `guard-log.jsonl` (`subagent_type`, `family`, `lage`, `factor`, Verbindung über `toolUseId`; das Log hält 7 Tage). Nachrichten-
+(`agentType`, `toolUseId`) und `guard-log.jsonl` (`subagent_type`, `family`, `lage`, `factor`, Verbindung über `toolUseId`; das Log hält 35 Tage). Nachrichten-
 und Auftragstext bleiben ungelesen. Felder und Ausgabe: [cli.md](cli.md).
 
 `budget --reserve-like` nutzt denselben Bericht und zusätzlich `session_history.json` (stündliche Aktivität der

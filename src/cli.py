@@ -13,7 +13,8 @@ Subcommands:
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
   costs [--json]    token costs per feature (branch) and per agent role
   costs --baseline  record model family shares of the last 14 days before agent steering
-  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, reserve)
+  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, reserve, guard_stats)
+  guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
@@ -40,15 +41,18 @@ def _guard() -> int:
     return 0
 
 
-def _positive_days(text: str) -> float:
-    from tokentempo import costs
-    try:
-        value = float(text)
-    except ValueError:
-        value = 0.0
-    if not 0 < value <= costs.MAX_DAYS:
-        raise argparse.ArgumentTypeError(f"invalid number of days: {text}")
-    return value
+def _days_up_to(maximum: "float | None" = None):
+    """argparse type for a window length in days; the check itself is costs.check_days."""
+    def parse(text: str) -> float:
+        from tokentempo import costs
+        try:
+            return costs.check_days(float(text), costs.MAX_DAYS if maximum is None else maximum)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"invalid number of days: {text}") from None
+    return parse
+
+
+_positive_days = _days_up_to()
 
 
 def _share(text: str) -> float:
@@ -63,7 +67,7 @@ def main(argv: "list[str] | None" = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments == ["guard"]:
         return _guard()
-    from tokentempo import app, costs, mcp
+    from tokentempo import app, costs, guardstats, mcp
 
     parser = argparse.ArgumentParser(prog="tokentempo", description="Claude subscription usage and forecast.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -113,6 +117,12 @@ def main(argv: "list[str] | None" = None) -> int:
     costs_cmd.add_argument("--baseline", action="store_true",
                            help="record model family shares (main session, subagents) of the last 14 days")
     costs_cmd.add_argument("--force", action="store_true", help="with --baseline: overwrite an existing baseline")
+    stats = command("guard-stats", "How often the budget guard did nothing, hinted or asked at subagent starts, "
+                                   "per requested model family and level (from guard-log.jsonl, no task text).")
+    stats.add_argument("--json", action="store_true", help="JSON output instead of the table")
+    stats.add_argument("--days", type=_days_up_to(guardstats.MAX_DAYS), default=None, metavar="N",
+                       help=f"length of the window in days (default {guardstats.DEFAULT_DAYS}, "
+                            f"at most {guardstats.MAX_DAYS})")
     command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
     command("guard", "PreToolUse hook for Agent: reads the hook JSON from stdin, prints a hint or a question when "
                      "the budget is tight (see docs/installation.md). Always exits 0.")
@@ -143,6 +153,9 @@ def main(argv: "list[str] | None" = None) -> int:
             except ValueError as exc:
                 parser.error(f"budget: {exc}")
             print(json.dumps(result, ensure_ascii=False) if args.json else app.reserve_text(result))
+    elif args.command == "guard-stats":
+        days = args.days if args.days is not None else guardstats.DEFAULT_DAYS
+        print(app.guard_stats_json(days) if args.json else app.guard_stats_text(days=days))
     elif args.command == "mcp":
         mcp.serve()
     elif args.command == "costs":

@@ -37,7 +37,8 @@ messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln).
 7. **5-Stunden-Fenster:** nur wenn die Daten es enthalten (bei Ultra in der Regel nicht).
 8. **Frühere Wochen:** Endstände; geschätzte Wochen schraffiert mit „~“.
 9. **Dein Rhythmus:** Heatmap Wochentag × Uhrzeit.
-10. **Fuß:** Quelle und Alter der Daten, Zeitpunkt der letzten Abfrage, „Aktualisieren“.
+10. **Bremse:** wie oft die Bremse bei Subagent-Starts der letzten 7 Tage nichts tat, einen Hinweis gab oder nachfragte, je Entscheidung und je angeforderter Familie; ohne Starts ein kurzer Hinweis.
+11. **Fuß:** Quelle und Alter der Daten, Zeitpunkt der letzten Abfrage, „Aktualisieren“.
 
 ## Dock
 

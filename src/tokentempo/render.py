@@ -9,6 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 import math
 
 from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, Forecast
+from .guardstats import decision_label
 from .i18n import STATUS_SYMBOLS, Translator
 from .model import Snapshot
 
@@ -62,6 +63,10 @@ svg text { fill: var(--muted); font: 10px var(--font-ui); }
 .kpi { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; }
 .kpi .l, .kpi .s { font-size: 11px; color: var(--muted); }
 .kpi .v { font-family: var(--font-num); font-weight: 600; font-size: 15px; }
+.gs { width: 100%; border-collapse: collapse; font-size: 12px; }
+.gs th { text-align: left; color: var(--muted); font-weight: 600; }
+.gs th:last-child, .gs td:last-child { text-align: right; }
+.gs th, .gs td { padding: 3px 0; border-bottom: 1px solid var(--hair); }
 .empty { font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 10px; }
 footer { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px;
   color: var(--muted); border-top: 1px solid var(--hair); padding-top: 10px; }
@@ -292,13 +297,26 @@ def rhythm_chart(t: Translator, data: Optional[dict]) -> str:
             f'<p class="note">{_e(t("rhythm.logs") if from_logs else t("rhythm.note"))}</p>')
 
 
+def guard_section(t: Translator, data: dict) -> str:
+    """Subagent starts of the budget guard per decision; a short note instead of an empty table."""
+    days = t.number(data["window_days"], 4, trim=True)
+    if not data["starts"]:
+        return f'<div class="empty">{_e(t("gs.empty", days=days))}</div>'
+    rows = "".join(f'<tr><td>{_e(decision_label(t, d))}</td><td class="num">{_e(t.integer(n))}</td></tr>'
+                   for d, n in data["decisions"].items() if n)
+    items = ", ".join(f"{k} {t.integer(v)}" for k, v in data["families"].items())
+    return (f'<p class="note">{_e(t("gs.title", starts=t.integer(data["starts"]), days=days))}</p>'
+            f'<table class="gs"><tr><th>{_e(t("gs.decision"))}</th><th>{_e(t("gs.starts"))}</th></tr>{rows}</table>'
+            f'<p class="note">{_e(t("gs.by_family", items=items))}</p>')
+
+
 def source_text(t: Translator, snapshot: Snapshot, now: float) -> str:
     name = t({"statusline": "source.statusline", "usage-probe": "source.probe", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
     return f"{name} · {t('source.age', age=t.duration(now - snapshot.observed_at))}"
 
 
 def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], five: Optional[Forecast],
-                  rhythm_data: Optional[dict], now: float) -> str:
+                  rhythm_data: Optional[dict], now: float, guard_stats: Optional[dict] = None) -> str:
     body: List[str] = []
     title = t("week")
     plan = f'<span class="muted">{_e(t("plan"))}: {_e(snapshot.plan)}</span>' if snapshot.plan else ""
@@ -362,6 +380,9 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
     if week:
         body.append(f'<section><h2>{_e(t("history"))}</h2>{weeks_chart(t, week)}</section>')
         body.append(f'<section><h2>{_e(t("rhythm"))}</h2>{rhythm_chart(t, rhythm_data)}</section>')
+
+    if guard_stats is not None:
+        body.append(f'<section><h2>{_e(t("gs.heading"))}</h2>{guard_section(t, guard_stats)}</section>')
 
     body.append(f'<footer><span>{_e(source_text(t, snapshot, now))}</span><span>{_e(t("local_only"))}</span></footer>')
     return (f'<!doctype html><html lang="{t.language}"><head><meta charset="utf-8">'

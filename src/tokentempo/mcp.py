@@ -11,7 +11,7 @@ import json
 import sys
 from typing import Any, Callable, Dict, Optional, TextIO
 
-from . import __version__, app, costs
+from . import __version__, app, costs, guardstats
 
 # Newest first; an unknown requested version gets the newest.
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -20,7 +20,8 @@ INSTRUCTIONS = (
     "tokentempo reports the Claude subscription budget. Read the factor, not the percentage: factor > 1 means "
     "the window has room left at the current pace, < 1 means it gets tight. Let the budget influence a model "
     "choice only if decision_allowed is true (enough confidence). With status unknown, decide nothing from the "
-    "budget. Call estimates estimates. The skill 'tokentempo' explains every field."
+    "budget. Call estimates estimates. guard_stats looks back: how often the budget guard "
+    "held back subagent starts. The skill 'tokentempo' explains every field."
 )
 
 _NO_ARGS = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -49,6 +50,15 @@ _COSTS_ARGS = {
         "project": {"type": "string", "description": "Only entries of this project directory (including "
                                                       "subdirectories and worktrees)."},
         "branch": {"type": "string", "description": "Only entries of this git branch."},
+    },
+    "additionalProperties": False,
+}
+
+_GUARD_STATS_ARGS = {
+    "type": "object",
+    "properties": {
+        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": guardstats.MAX_DAYS,
+                 "default": guardstats.DEFAULT_DAYS, "description": "Window in days (default 7, at most 35)."},
     },
     "additionalProperties": False,
 }
@@ -84,6 +94,14 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "schema": _RESERVE_ARGS,
         "run": lambda args: app.reserve_json(args.get("reserve"), args.get("branch"), args.get("project"),
                                              args.get("days")),
+    },
+    "guard_stats": {
+        "description": ("How often the budget guard did nothing, hinted or asked at subagent starts, same JSON as "
+                        "`tokentempo guard-stats --json`: starts per decision (none, hint, ask, ask_unattended, "
+                        "unbekannt for old lines), per requested model family and per lage, and decision by family. "
+                        "Window days (default 7, at most 35). No task text."),
+        "schema": _GUARD_STATS_ARGS,
+        "run": lambda args: app.guard_stats_json(args.get("days", guardstats.DEFAULT_DAYS)),
     },
 }
 

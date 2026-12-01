@@ -496,6 +496,35 @@ def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[i
     return 0, json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)
 
 
+def costs_compare(days: object = None, now: Optional[float] = None) -> Dict[str, object]:
+    """Current model shares next to ``baseline.json``; ``status`` is ok, no_baseline or invalid_baseline.
+
+    The window defaults to the baseline's own length. Raises ValueError for an invalid ``days``.
+    """
+    if days is not None:
+        costs.check_days(days)
+    target = paths.baseline_file()
+    if not target.exists():
+        return {"status": "no_baseline"}
+    saved = read_json(target)
+    if not costs.valid_baseline(saved):
+        return {"status": "invalid_baseline"}
+    window = days if days is not None else saved["window_days"]
+    return costs.compare_baseline(saved, costs.baseline(now=now, days=window))
+
+
+def costs_compare_json(days: object = None, now: Optional[float] = None) -> str:
+    """Comparison as JSON (same output for `costs --compare-baseline --json` and the MCP tool)."""
+    return json.dumps(costs_compare(days, now), ensure_ascii=False)
+
+
+def costs_compare_text(days: object = None, now: Optional[float] = None, config: Optional[Config] = None) -> str:
+    data = costs_compare(days, now)
+    t = Translator(detect_language((config or load_config()).language))
+    return {"no_baseline": lambda: t("costs.cmp_none"),
+            "invalid_baseline": lambda: t("costs.cmp_invalid")}.get(data["status"], lambda: costs.format_compare(data, t))()
+
+
 def costs_report(days: float = costs.REPORT_DAYS, limit: object = costs.DEFAULT_LIMIT,
                  project: object = None, branch: object = None, now: Optional[float] = None) -> Dict[str, object]:
     """Compact costs report; raises ValueError for invalid options (checked here for every caller)."""

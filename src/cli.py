@@ -13,7 +13,8 @@ Subcommands:
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
   costs [--json]    token costs per feature (branch) and per agent role
   costs --baseline  record model family shares of the last 14 days before agent steering
-  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, reserve, guard_stats)
+  costs --compare-baseline  current model family shares next to the baseline
+  mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
   guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
@@ -117,6 +118,9 @@ def main(argv: "list[str] | None" = None) -> int:
     costs_cmd.add_argument("--baseline", action="store_true",
                            help="record model family shares (main session, subagents) of the last 14 days")
     costs_cmd.add_argument("--force", action="store_true", help="with --baseline: overwrite an existing baseline")
+    costs_cmd.add_argument("--compare-baseline", action="store_true",
+                           help="show the current model family shares next to the baseline (window: the baseline's "
+                                "own length unless --days; only with --days and --json)")
     stats = command("guard-stats", "How often the budget guard did nothing, hinted or asked at subagent starts, "
                                    "per requested model family and level (from guard-log.jsonl, no task text).")
     stats.add_argument("--json", action="store_true", help="JSON output instead of the table")
@@ -159,6 +163,13 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "mcp":
         mcp.serve()
     elif args.command == "costs":
+        if args.compare_baseline:
+            if args.baseline or args.force or (args.limit, args.project, args.branch) != (None, None, None):
+                parser.error("costs: --compare-baseline compares everything with the baseline, only --days and "
+                             "--json go with it")
+            result = app.costs_compare(args.days)
+            print(app.costs_compare_json(args.days) if args.json else app.costs_compare_text(args.days))
+            return 0 if result["status"] == "ok" else 1
         if args.baseline:
             if args.days is not None or args.json or (args.limit, args.project, args.branch) != (None, None, None):
                 parser.error("costs: --baseline has a fixed window and its own output, no --days, --json, "

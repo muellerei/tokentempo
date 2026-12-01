@@ -102,6 +102,81 @@ def baseline(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     }
 
 
+ROLES = ("main", "subagent")
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def valid_baseline(saved: object) -> bool:
+    """Whether a loaded ``baseline.json`` has the fields the comparison reads (shares are numbers)."""
+    if not isinstance(saved, dict) or not _number(saved.get("since")) or not _number(saved.get("generated_at")):
+        return False
+    try:
+        check_days(saved.get("window_days"))
+    except ValueError:
+        return False
+    roles = saved.get("roles")
+    if not isinstance(roles, dict):
+        return False
+    for name in ROLES:
+        role = roles.get(name)
+        if not isinstance(role, dict) or not _number(role.get("share")) or not isinstance(role.get("families"), dict):
+            return False
+        if not all(isinstance(f, dict) and _number(f.get("share")) for f in role["families"].values()):
+            return False
+    return True
+
+
+def _pair(before: float, now: float) -> Dict[str, float]:
+    return {"before": before, "now": now, "diff_pp": round((now - before) * 100, 2)}
+
+
+def _window(data: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: data[key] for key in ("generated_at", "since", "window_days")}
+
+
+def compare_baseline(saved: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+    """Shares before (``saved``) and now (``current``, both as from ``baseline``) per role and family.
+
+    A family on one side only counts as 0 on the other; the difference is in percentage points.
+    """
+    roles: Dict[str, Any] = {}
+    for name in ROLES:
+        before, now = saved["roles"][name], current["roles"][name]
+        families = {family: _pair(before["families"].get(family, {}).get("share", 0.0),
+                                  now["families"].get(family, {}).get("share", 0.0))
+                    for family in sorted(set(before["families"]) | set(now["families"]))}
+        roles[name] = {**_pair(before["share"], now["share"]), "families": families}
+    return {"status": "ok", "baseline": _window(saved), "current": _window(current), "roles": roles}
+
+
+def format_compare(data: Dict[str, Any], t: Translator) -> str:
+    """Plain text table of ``compare_baseline``: share before, now and difference in points."""
+    def day(epoch: float) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(epoch))
+
+    def window(key: str) -> str:
+        w = data[key]
+        return t("costs.cmp_window", since=day(w["since"]), days=t.number(w["window_days"], 4, trim=True))
+
+    def diff(value: float) -> str:
+        value = round(value, 1) + 0.0  # a tiny negative difference shows as 0,0, not -0,0
+        return ("+" if value > 0 else "") + t.number(value, 1)
+
+    lines = [t("costs.cmp_title"), t("costs.cmp_baseline", window=window("baseline")),
+             t("costs.cmp_current", window=window("current")), ""]
+    rows = []
+    for name, label in (("main", "costs.main"), ("subagent", "costs.subagents")):
+        role = data["roles"][name]
+        entries = [(t("costs.total"), role)] + list(role["families"].items())
+        rows += [[t(label), family, t.pct(v["before"] * 100, 1), t.pct(v["now"] * 100, 1), diff(v["diff_pp"])]
+                 for family, v in entries]
+    header = [t("costs.role"), t("costs.model"), t("costs.cmp_before"), t("costs.cmp_now"), t("costs.cmp_diff")]
+    return "\n".join(lines + table_lines(header, rows, t))
+
+
 # ---------------------------------------------------------------- costs per feature and role
 
 def _zero_raw() -> Dict[str, int]:

@@ -67,7 +67,7 @@ class ProtocolTests(TempHomeTestCase):
 
     def test_tool_list(self) -> None:
         tools = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs", "reserve", "guard_stats"})
+        self.assertEqual({t["name"] for t in tools}, {"budget_status", "rhythm", "costs", "reserve", "guard_stats", "baseline_compare"})
         for tool in tools:
             self.assertTrue(tool["description"])
             self.assertEqual(tool["inputSchema"]["type"], "object")

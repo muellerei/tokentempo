@@ -17,6 +17,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
 | `costs [--json] [--days N] [--limit N] [--project PFAD] [--branch BRANCH]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle, kompakt (unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
+| `costs --compare-baseline [--days N] [--json]` | von Hand, Agenten über MCP | Modellanteile jetzt neben der Baseline (unten) |
 | `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
@@ -209,6 +210,24 @@ ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
 | `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `fable`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
 | `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
 
+## `costs --compare-baseline`: Vergleich mit der Baseline
+
+Stellt die Modellanteile des aktuellen Fensters neben `baseline.json`. Die Rechnung ist dieselbe Funktion wie bei
+`--baseline`, also gleiche Gewichtung, Dedupe und Subagent-Erkennung. Das Fenster ist standardmäßig so lang wie das der
+Baseline (`window_days`, 14), damit gleich lange Zeiträume verglichen werden; `--days N` ändert das (gleiche Prüfung
+wie bei den anderen Kommandos). `--limit`, `--project`, `--branch`, `--baseline` und `--force` gehen nicht dazu
+(Parserfehler, Exit 2): Die Baseline umfasst alle Projekte, ein gefilterter Vergleich wäre schief.
+
+Ohne `--json` eine Tabelle je Rolle (Hauptsitzung, Subagenten) mit einer Zeile „gesamt“ und einer je Modellfamilie.
+JSON, dasselbe liefert das MCP-Werkzeug `baseline_compare` (Eingabe `days`):
+
+| Feld | Bedeutung |
+|---|---|
+| `status` | `ok`, `no_baseline` (keine `baseline.json`) oder `invalid_baseline` (Datei unlesbar oder unvollständig); dann steht nur dieses Feld da, das Kommando endet mit Exit 1 |
+| `baseline`, `current` | `generated_at`, `since`, `window_days` der beiden Fenster |
+| `roles.main`, `roles.subagent` | `before`, `now` (Anteil an allen gewichteten Tokens, 0 bis 1, wie in der Baseline), `diff_pp` (Differenz in Prozentpunkten, auf 2 Stellen gerundet) und `families` |
+| `families.<familie>` | `before`, `now`, `diff_pp` je Familie; eine Familie, die nur auf einer Seite vorkommt, steht auf der anderen mit 0 |
+
 ## `mcp`: Server für Agenten
 
 Nur lesender MCP-Server auf stdio, JSON-RPC 2.0 je Zeile, handgeschrieben mit der Standardbibliothek (ein MCP-SDK
@@ -220,6 +239,7 @@ Kommando:
 | `budget_status` | Budgetlage für Agenten | `budget --json` |
 | `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
 | `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage, kompakt; Eingabe `limit`, `project`, `branch` (alle optional) | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
+| `baseline_compare` | Modellanteile jetzt neben der Baseline (Eingabe `days`, Standard: Fenster der Baseline); ohne brauchbare Baseline `status` `no_baseline` oder `invalid_baseline` | `costs --compare-baseline --json [--days N]` |
 | `guard_stats` | Rückblick auf die Bremse der letzten 7 Tage (Eingabe `days`, höchstens 35); ohne Starts steht überall 0 | `guard-stats --json [--days N]` |
 | `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 

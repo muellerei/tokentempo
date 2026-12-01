@@ -18,7 +18,7 @@ launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage �
                                                                                  │
                       ┌──────────────── Ausgänge ────────────────┐               ▼
 Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
-Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, reserve, guard_stats)
+Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
 Subagenten-Start (PreToolUse)  ◀── tokentempo guard (Hinweis oder Rückfrage, liest budget.json)
 Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
 SwiftBar-Plugin                ◀── tokentempo menu | detail

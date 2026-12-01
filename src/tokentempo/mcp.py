@@ -63,6 +63,15 @@ _GUARD_STATS_ARGS = {
     "additionalProperties": False,
 }
 
+_COMPARE_ARGS = {
+    "type": "object",
+    "properties": {
+        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": costs.MAX_DAYS,
+                 "description": "Window in days (default: the length of the baseline's window)."},
+    },
+    "additionalProperties": False,
+}
+
 TOOLS: Dict[str, Dict[str, Any]] = {
     "budget_status": {
         "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: lage and factor per "
@@ -85,6 +94,15 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "schema": _COSTS_ARGS,
         "run": lambda args: app.costs_json(limit=args.get("limit", costs.DEFAULT_LIMIT),
                                            project=args.get("project"), branch=args.get("branch")),
+    },
+    "baseline_compare": {
+        "description": ("Model family shares now next to the baseline recorded before agent steering, same JSON as "
+                        "`tokentempo costs --compare-baseline --json`: per role (main, subagent) and family the "
+                        "share before, now and diff_pp (percentage points), plus both windows. Families on one "
+                        "side only count as 0 on the other. status no_baseline or invalid_baseline without a "
+                        "usable baseline."),
+        "schema": _COMPARE_ARGS,
+        "run": lambda args: app.costs_compare_json(args.get("days")),
     },
     "reserve": {
         "description": ("Week factor after a planned consumption, same JSON as `tokentempo budget --reserve N "

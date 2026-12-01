@@ -88,6 +88,14 @@ def _previous_window(previous: Optional[Dict[str, Any]], key: str, reset_at: int
     return entry
 
 
+def _limit_at(forecast: Forecast, reset_at: int) -> Optional[int]:
+    """Expected time the limit is reached (estimate), only when that happens before the reset."""
+    limit_at = forecast.limit_at
+    if forecast.status == STATUS_EARLY or limit_at is None or limit_at > reset_at:
+        return None
+    return limit_at
+
+
 def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     factor = _finite(forecast.factor)
     return {
@@ -100,6 +108,7 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
         "elapsed_pct": round(forecast.elapsed, 1),
         "confidence": round(forecast.confidence, 2),
         "accuracy": _finite(forecast.accuracy),
+        "limit_at": _limit_at(forecast, reset_at),
     }
 
 

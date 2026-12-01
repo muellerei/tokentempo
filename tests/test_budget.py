@@ -92,6 +92,40 @@ class LageTests(unittest.TestCase):
         json.dumps(result, allow_nan=False)
 
 
+class LimitAtTests(unittest.TestCase):
+    def test_limit_at_is_taken_from_the_forecast(self) -> None:
+        forecast = fc(status=STATUS_EASE, factor=0.8)
+        forecast.limit_at = WEEK_RESET - 3600
+        self.assertEqual(compute(week=forecast)["windows"]["week"]["limit_at"], WEEK_RESET - 3600)
+
+    def test_limit_at_null_without_expected_limit(self) -> None:
+        self.assertIsNone(compute(week=fc())["windows"]["week"]["limit_at"])
+
+    def test_limit_at_null_when_early(self) -> None:
+        forecast = fc(status=STATUS_EARLY)
+        forecast.limit_at = WEEK_RESET - 3600
+        self.assertIsNone(compute(week=forecast)["windows"]["week"]["limit_at"])
+
+    def test_limit_at_after_reset_is_null(self) -> None:
+        forecast = fc(status=STATUS_EASE, factor=0.9)
+        forecast.limit_at = WEEK_RESET + 60
+        self.assertIsNone(compute(week=forecast)["windows"]["week"]["limit_at"])
+
+    def test_limit_at_per_window(self) -> None:
+        five = fc("five_hour", status=STATUS_EASE, factor=0.5)
+        five.limit_at = FIVE_RESET - 600
+        result = compute(week=fc(), five=five)["windows"]
+        self.assertEqual(result["five"]["limit_at"], FIVE_RESET - 600)
+        self.assertIsNone(result["week"]["limit_at"])
+
+    def test_limit_at_alone_does_not_force_a_write(self) -> None:
+        a = compute(week=fc())
+        forecast = fc()
+        forecast.limit_at = WEEK_RESET - 60
+        b = compute(week=forecast)
+        self.assertEqual(budget._significant(a), budget._significant(b))
+
+
 class FlagTests(unittest.TestCase):
     def test_early_week_blocks_decisions(self) -> None:
         result = compute(week=fc(status=STATUS_EARLY, elapsed=5))
@@ -134,7 +168,7 @@ class FlagTests(unittest.TestCase):
             self.assertIn(key, result)
         week = result["windows"]["week"]
         for key in ("used_pct", "forecast_pct", "factor", "lage", "hint", "reset_at", "elapsed_pct",
-                    "confidence", "accuracy"):
+                    "confidence", "accuracy", "limit_at"):
             self.assertIn(key, week)
         self.assertIsNone(result["windows"]["five"])
         self.assertEqual(result["plan"], "Max 20x")

@@ -47,7 +47,7 @@ Mit Daten:
   "upgrade_allowed": false,
   "windows": {
     "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "lage": "onpace", "hint": true,
-             "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null},
+             "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null, "limit_at": null},
     "five": null
   }
 }
@@ -73,11 +73,12 @@ Mit Daten:
 | `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
 | `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
 | `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst ab 5 beobachteten Wochen, sonst `null` |
+| `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, gleicher Wert wie `limit_at` in `json`); `null`, wenn das Limit vor `reset_at` nicht erwartet wird und bei `early` |
 
 Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
 und den MCP-Werkzeugen `budget_status` und `reserve`, unter einer Dateisperre und
 atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
-(ganze Prozent) ändert, sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
+(ganze Prozent) ändert (`limit_at` löst kein Schreiben aus), sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
 
 ## `budget --reserve` und `--reserve-like`: Faktor nach einem Verbrauch

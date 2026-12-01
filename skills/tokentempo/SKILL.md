@@ -38,6 +38,9 @@ Apply every rule, in this order:
 6. **`upgrade_allowed`**: only when `true` may the budget be a reason to pick a stronger model. It requires
    `decision_allowed`, week `lage` `room` and measured forecast accuracy, so it stays `false` for the first weeks.
 7. **`hint`** per window: its forecast is at or above 90 % of the limit.
+8. **`limit_at`** per window (Unix seconds or `null`): the estimated time the limit is reached at the usual
+   pace. It is an estimate; compare it with `reset_at` when you quote it ("limit around Thu 14:00, reset Fri
+   09:00"). `null` means no limit is expected before the reset.
 
 ## Reading `reserve`
 

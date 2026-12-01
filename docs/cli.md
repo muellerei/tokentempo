@@ -15,7 +15,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
 | `budget --reserve PROZENT [--json]` | Agenten über MCP, von Hand | Wochenfaktor nach einem geplanten Verbrauch (unten) |
 | `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
-| `costs [--json] [--days N]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle (unten) |
+| `costs [--json] [--days N] [--limit N] [--project PFAD] [--branch BRANCH]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle, kompakt (unten) |
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
@@ -138,6 +138,11 @@ tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 |---|---|
 | `generated_at`, `since`, `window_days`, `files` | wie bei `--baseline` |
 | `total_weighted`, `raw` | Summen über alles: gewichtet und roh je Token-Art |
+| `families.<familie>` | Summe je Modellfamilie (`weighted`, `raw`), über alle Posten |
+| `main`, `subagent` | Summe je Hauptsitzung und Subagenten (`weighted`, `raw`), über alle Posten |
+| `limit`, `filter` | die angewendete Kürzung und die Filter (`project`, `branch`, je `null` ohne Filter) |
+| `features_total`, `features_omitted` | Zahl aller Feature-Posten und wie viele wegen `limit` fehlen |
+| `roles_total`, `roles_omitted` | dasselbe für `roles[]` |
 | `features[]` | je Projekt und Branch, absteigend nach `weighted` |
 | `features[].project` | Arbeitsverzeichnis der Sitzung (`cwd`), `null` wenn unbekannt |
 | `features[].feature` | Branchname, „ohne Feature“ oder „ohne Branch“ |
@@ -151,6 +156,24 @@ tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 | `roles[].lagen` | Zahl der Läufe je Lage beim Start (`lage` aus dem `guard-log`), leer ohne Eintrag |
 | `roles[].requested` | Zahl der Läufe je angeforderter Modellfamilie (`family` aus dem `guard-log`), zum Vergleich mit `family` (gelaufen); leer ohne Eintrag |
 | `roles[].factor_median` | Median von `factor` (Verbrauchsfaktor der engsten Grenze beim Start) über die Starts mit Zahl, `null` ohne Wert |
+
+### Kompakte Ausgabe
+
+Ohne Angabe zeigt `costs` die größten `--limit` (Standard 10, `0` = alle) Posten je Liste (`features[]` und
+`roles[]`, nach `weighted`). Die Summen (`total_weighted`, `raw`, `families`, `main`, `subagent`) bleiben die über
+alle Posten; `features_omitted` und `roles_omitted` sagen, wie viele fehlen. Die Tabelle schreibt dann
+„+N weitere“ unter die Liste. Anlass: Mit 263 Features und 29 Rollen waren es 217.594 Zeichen, mehr als Claude
+Code von einem MCP-Werkzeug anhängt. Mit Standardwerten gegen echte Logs sind es jetzt rund 16.000 Zeichen.
+
+- `--project PFAD`: nur Posten dieses Projekts. Der Abgleich trifft in beide Richtungen: Posten in Unterordnern und
+  Worktrees des Pfads, aber auch in Elternordnern (derselbe Abgleich wie bei `--reserve-like`). `~` wird
+  aufgelöst, ein relativer Pfad (`.`) gilt ab dem Arbeitsverzeichnis. Summen und `roles[]` gelten dann nur für diese
+  Posten. Die Tabelle nennt einen aktiven Filter in einer Zeile unter dem Titel.
+- `--branch BRANCH`: nur Posten dieses Branches (der echte Branchname, auch `main`).
+- Ungültige Werte (`limit` keine ganze Zahl von 0 bis 100000, leeres `project` oder `branch`) lehnt eine zentrale
+  Prüfung ab: Parserfehler mit Exit 2, im MCP-Werkzeug eine Fehlerantwort. `--baseline` kennt die Optionen nicht.
+
+`budget --reserve-like` rechnet mit dem vollen Bericht, nicht mit der gekürzten Ausgabe.
 
 Der Spielraum steht nicht im `guard-log` und fehlt deshalb im Bericht. Die Tabelle zeigt `requested` (Spalte
 „angefordert“) und `factor_median` (Spalte „Faktor“).
@@ -194,7 +217,7 @@ Kommando:
 |---|---|---|
 | `budget_status` | Budgetlage für Agenten | `budget --json` |
 | `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
-| `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage | `costs --json` |
+| `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage, kompakt; Eingabe `limit`, `project`, `branch` (alle optional) | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
 | `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 
 `reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück.

@@ -88,6 +88,17 @@ Liste teurer Familien (früher nur `opus`) übersieht jedes neue Modell, etwa `f
 Liste der billigen ist kurz und stabil. Eine fremde ID (`other`) fragt daher lieber einmal zu viel. `unknown`
 (Familie nicht ermittelbar) zählt nicht als teuer, dort entscheiden nur Limit und Zahl paralleler Läufe.
 
+## Kompakte Ausgabe von `costs`
+
+Anlass: In einer echten Sitzung (01.12.2026) lieferte das MCP-Werkzeug `costs` 217.594 Zeichen in einer Zeile
+(263 Features, 29 Rollen, 14 Tage). Claude Code hängt eine so große Antwort nicht an („result … exceeds maximum
+allowed tokens“); `budget_status` kam an. Gewählt: kompakte Standardausgabe statt einer zweiten Ausgabeform, damit
+Kommando und Werkzeug dasselbe JSON behalten. Summen über alle Posten, nur die größten Posten je Liste, dazu
+`limit`, `project` und `branch` für Details. Gemessen gegen eine Kopie des echten Datenordners (nur lesend): vorher
+218.519 Zeichen, mit 20 Posten je Liste 28.184 (zu viel für das Ziel unter 20.000), mit 10 Posten 15.937 Zeichen
+(MCP-Antwort samt Hülle 17.465). Deshalb Standard 10. Der Bericht selbst bleibt vollständig, `reserve-like` liest ihn
+ungekürzt, die Kürzung geschieht erst bei der Ausgabe.
+
 ## Bekannte Grenzen
 
 - `costs` und `reserve` mit großem `days` (bis 3650) lesen alle Transkripte: gemessen 26,6 s für 3650 Tage gegenüber

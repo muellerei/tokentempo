@@ -22,6 +22,10 @@ from .jsonio import nonempty_str, safe_text, read_json, read_jsonl
 BASELINE_DAYS = 14
 REPORT_DAYS = 14
 MAX_DAYS = 3650  # longest window any command or tool accepts
+# List length of the compact output (`limit`; 0 = all). 10 features and roles keep the MCP answer well below
+# the size Claude Code refuses to attach.
+DEFAULT_LIMIT = 10
+MAX_LIMIT = 100000
 # Branches that carry no feature work; their costs go to one line.
 NO_FEATURE_BRANCHES = ("main", "master", "HEAD")
 NO_FEATURE = "ohne Feature"
@@ -149,9 +153,34 @@ def _agent_role(path: Optional[Path], log: Dict[str, Dict[str, Any]],
     return cache[path]
 
 
+def check_options(limit: object = DEFAULT_LIMIT, project: object = None, branch: object = None) -> int:
+    """The one place that validates ``limit``, ``project`` and ``branch``; raises ValueError.
+
+    Returns the limit as ``int`` (JSON clients may send a whole number as ``5.0``).
+    """
+    if isinstance(limit, float) and limit.is_integer():
+        limit = int(limit)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 0 <= limit <= MAX_LIMIT:
+        raise ValueError(f"invalid limit: {limit!r} (whole number from 0 to {MAX_LIMIT}, 0 = all)")
+    for name, value in (("project", project), ("branch", branch)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ValueError(f"{name} must be a non-empty string")
+    return limit
+
+
+def resolve_project(project: str) -> str:
+    """A project filter as an absolute path: ``~`` expanded, relative paths taken from the working directory."""
+    return os.path.abspath(os.path.expanduser(project))
+
+
 def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
-           days: float = REPORT_DAYS) -> Dict[str, Any]:
-    """Weighted and raw tokens per project and branch (split by main/subagent and model family) and per role."""
+           days: float = REPORT_DAYS, project: Optional[str] = None,
+           branch: Optional[str] = None) -> Dict[str, Any]:
+    """Weighted and raw tokens per project and branch (split by main/subagent and model family) and per role.
+
+    ``project`` (the directory or anything inside or around it, as for the estimate) and ``branch`` keep only
+    the matching entries; every sum, including the totals, is over those.
+    """
     current = now if now is not None else time.time()
     since = current - days * 86400
     log = _guard_log()
@@ -159,8 +188,15 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     features: Dict[Tuple[Optional[str], str], Dict[str, Any]] = {}
     roles: Dict[Tuple[str, str], Dict[str, Any]] = {}
     whole = _bucket()
+    by_family: Dict[str, Dict[str, Any]] = {}
+    by_part = {"main": _bucket(), "subagent": _bucket()}
+    base = resolve_project(project) if project else None
     log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
     for entry in sessionlogs.unique_usage(log_files, since, current):
+        if base is not None and not _related(entry.project, base):
+            continue
+        if branch is not None and entry.branch != branch:
+            continue
         family = model_family(entry.model)
         kind, label = _feature_label(entry.branch)
         feature = features.setdefault((entry.project, label), {
@@ -184,6 +220,8 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                 if start.get("factor") is not None:
                     slot["factors"].append(start["factor"])
         _add(whole, entry)
+        _add(by_family.setdefault(family, _bucket()), entry)
+        _add(by_part["subagent" if entry.sidechain else "main"], entry)
     feature_list = []
     for feature in sorted(features.values(), key=lambda f: -f["total"]["weighted"]):
         item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
@@ -200,7 +238,28 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                           "requested": dict(sorted(slot["requested"].items())),
                           "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
     return {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
-            "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"], "features": feature_list, "roles": role_list}
+            "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"],
+            "families": {fam: _rounded(b) for fam, b in sorted(by_family.items())},
+            "main": _rounded(by_part["main"]), "subagent": _rounded(by_part["subagent"]),
+            "features": feature_list, "roles": role_list}
+
+
+def limited(data: Dict[str, Any], limit: int = DEFAULT_LIMIT, project: Optional[str] = None,
+            branch: Optional[str] = None) -> Dict[str, Any]:
+    """The compact form of a ``report``: the biggest ``limit`` features and roles (0 = all), with the counts.
+
+    Both lists are already sorted by weighted tokens. The sums stay those of all items;
+    ``*_total`` and ``*_omitted`` say how many items exist and how many were left out.
+    """
+    cut = limit or None
+    result = dict(data)
+    for name in ("features", "roles"):
+        result[name] = data[name][:cut]
+        result[f"{name}_total"] = len(data[name])
+        result[f"{name}_omitted"] = len(data[name]) - len(result[name])
+    result["limit"] = limit
+    result["filter"] = {"project": project, "branch": branch}
+    return result
 
 
 def _related(project: Optional[str], base: str) -> bool:
@@ -227,7 +286,7 @@ def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = No
         return result
     found = [f for f in items if f["feature"] == branch]
     if project:
-        found = [f for f in found if _related(f["project"], os.path.expanduser(project))]
+        found = [f for f in found if _related(f["project"], resolve_project(project))]
     elif len({f["project"] for f in found}) > 1:
         here = [f for f in found if _related(f["project"], cwd if cwd is not None else os.getcwd())]
         if not here:
@@ -246,12 +305,23 @@ def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = No
 def format_table(data: Dict[str, Any], t: Translator) -> str:
     """Plain text tables of ``report``: per project and feature, then per role and model family."""
     lines = [t("costs.title", days=t.number(data["window_days"], 4, trim=True),
-               cache=t.number(sessionlogs.CACHE_READ_WEIGHT, 1), total=t.integer(data["total_weighted"])), ""]
+               cache=t.number(sessionlogs.CACHE_READ_WEIGHT, 1), total=t.integer(data["total_weighted"]))]
+    if "families" in data:
+        lines.append(t("costs.summary", families=", ".join(f"{fam} {t.integer(v['weighted'])}"
+                                                           for fam, v in data["families"].items()) or "-",
+                       main=t.integer(data["main"]["weighted"]), subagents=t.integer(data["subagent"]["weighted"])))
+    active = [t(key, value=safe_text(value)) for key, value in
+              (("costs.filter_project", (data.get("filter") or {}).get("project")),
+               ("costs.filter_branch", (data.get("filter") or {}).get("branch"))) if value]
+    if active:
+        lines.append(t("costs.filter", filters=", ".join(active)))
+    lines.append("")
     header = [t(key) for key in ("costs.project", "costs.feature", "costs.total", "costs.main", "costs.subagents")]
     home = str(Path.home())
     rows = [[_short(f["project"], home), _feature_name(f, t), t.integer(f["weighted"]),
              _split(f["main"], t), _split(f["subagent"], t)] for f in data["features"]]
     lines += _table(header, rows, t)
+    lines += _more(data.get("features_omitted", 0), t)
     lines += ["", t("costs.roles_title")]
     rows = [[t("costs.unknown_role") if r["role"] == UNKNOWN_ROLE else r["role"], r["family"], str(r["agents"]),
              t.integer(r["weighted"]),
@@ -262,7 +332,12 @@ def format_table(data: Dict[str, Any], t: Translator) -> str:
     header = [t(key) for key in ("costs.role", "costs.model", "costs.runs", "costs.weighted", "costs.lage",
                                  "costs.requested", "costs.factor")]
     lines += _table(header, rows, t)
+    lines += _more(data.get("roles_omitted", 0), t)
     return "\n".join(lines)
+
+
+def _more(omitted: int, t: Translator) -> List[str]:
+    return [t("costs.more", n=t.integer(omitted))] if omitted else []
 
 
 def _feature_name(feature: Dict[str, Any], t: Translator) -> str:

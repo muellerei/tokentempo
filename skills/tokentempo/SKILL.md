@@ -14,7 +14,7 @@ tool returns the same JSON as the matching command.
 |---|---|---|
 | `budget_status` | budget state per window and the decision flags | `tokentempo budget --json` |
 | `rhythm` | usual weekly rhythm as heatmap data, `null` without data | field `rhythm` of `tokentempo json` |
-| `costs` | weighted and raw tokens of the last 14 days per project and branch (shared branches as "ohne Feature", no branch as "ohne Branch"), split by model family and main session vs. subagent, plus per agent role | `tokentempo costs --json` |
+| `costs` | weighted and raw tokens of the last 14 days per project and branch (shared branches as "ohne Feature", no branch as "ohne Branch"), split by model family and main session vs. subagent, plus per agent role. Compact: sums over everything, the biggest 10 features and roles (`features_total`, `features_omitted`, `roles_omitted` say what is left out). For details pass `project`, `branch` or `limit` (0 = all); the answer for everything can exceed what Claude Code attaches | `tokentempo costs --json [--limit N] [--project PATH] [--branch BRANCH]` |
 | `reserve` | week factor after using a planned share of the weekly limit: input `reserve` (percentage points) or `branch` (share estimated from that feature branch's tokens, optional `project`, `days`) | `tokentempo budget --reserve N --json` or `--reserve-like BRANCH --json` |
 
 ## Reading `budget_status`

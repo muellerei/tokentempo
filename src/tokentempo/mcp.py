@@ -40,6 +40,19 @@ _RESERVE_ARGS = {
     "additionalProperties": False,
 }
 
+_COSTS_ARGS = {
+    "type": "object",
+    "properties": {
+        "limit": {"type": "integer", "minimum": 0, "maximum": costs.MAX_LIMIT, "default": costs.DEFAULT_LIMIT,
+                  "description": "Most features and roles listed, biggest first (0 = all). Sums are always "
+                                 "over everything."},
+        "project": {"type": "string", "description": "Only entries of this project directory (including "
+                                                      "subdirectories and worktrees)."},
+        "branch": {"type": "string", "description": "Only entries of this git branch."},
+    },
+    "additionalProperties": False,
+}
+
 TOOLS: Dict[str, Dict[str, Any]] = {
     "budget_status": {
         "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: lage and factor per "
@@ -56,8 +69,12 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
                         "tokens per project and branch (main and shared branches as \"ohne Feature\", no branch as "
                         "\"ohne Branch\"), split by model family and main session vs. subagent, plus per role and "
-                        "model family. No message content."),
-        "run": lambda _args: app.costs_json(),
+                        "model family. No message content. Compact by default: sums over everything, the biggest "
+                        "10 features and roles (features_total / features_omitted say what is left out); use "
+                        "project, branch and limit for details."),
+        "schema": _COSTS_ARGS,
+        "run": lambda args: app.costs_json(limit=args.get("limit", costs.DEFAULT_LIMIT),
+                                           project=args.get("project"), branch=args.get("branch")),
     },
     "reserve": {
         "description": ("Week factor after a planned consumption, same JSON as `tokentempo budget --reserve N "

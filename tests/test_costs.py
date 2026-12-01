@@ -283,6 +283,193 @@ class OutputTests(Fixture):
         self.assertEqual(mcp_data, cli_data)
 
 
+class CompactTests(Fixture):
+    """Compact default output: summaries from all items, top lists with a limit, filters."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from unittest import mock
+        for target, kwargs in (("tokentempo.sessionlogs.log_roots", {"return_value": [self.root]}),
+                               ("tokentempo.app.detect_language", {"return_value": "de"})):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_cli(self, *args: str) -> str:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(cli.main(["costs", *args]), 0)
+        return buffer.getvalue()
+
+    def many(self, count: int, cwd: str = "/work/many") -> None:
+        records = []
+        for i in range(count):
+            records.append(response(self.now - DAY, f"many-{i}", "claude-opus-5-5", branch=f"b{i:03d}", cwd=cwd))
+            records.append(response(self.now - DAY, f"many-s{i}", "claude-sonnet-5-5", branch=f"b{i:03d}", cwd=cwd,
+                                    sidechain=True))
+        write_lines(self.root / "many" / "m1.jsonl", records)
+
+    def test_report_has_summaries_over_all_items(self) -> None:
+        data = costs.report(now=self.now, roots=[self.root])
+        self.assertEqual(data["families"]["opus"]["weighted"] + data["families"]["sonnet"]["weighted"]
+                         + data["families"]["haiku"]["weighted"], data["total_weighted"])
+        self.assertEqual(round(data["main"]["weighted"] + data["subagent"]["weighted"], 1), data["total_weighted"])
+        self.assertEqual(data["subagent"]["weighted"], 4 * 45)
+
+    def test_default_limit_is_10_and_counts_are_given(self) -> None:
+        self.many(25)
+        data = json.loads(self.run_cli("--json"))
+        self.assertEqual(len(data["features"]), 10)
+        self.assertEqual(data["features_total"], 25 + len(self.report["features"]))
+        self.assertEqual(data["features_omitted"], data["features_total"] - 10)
+        self.assertEqual(data["limit"], 10)
+        full = costs.report(now=self.now, roots=[self.root])
+        self.assertEqual(data["roles_total"], len(full["roles"]))
+        self.assertEqual(data["roles_omitted"], 0)
+        self.assertEqual(data["total_weighted"], full["total_weighted"])  # the sums come from all items
+        self.assertEqual(data["families"], full["families"])
+        weights = [f["weighted"] for f in data["features"]]
+        self.assertEqual(weights, sorted(weights, reverse=True))
+
+    def test_limit_zero_is_everything(self) -> None:
+        self.many(25)
+        data = json.loads(self.run_cli("--json", "--limit", "0"))
+        self.assertEqual(len(data["features"]), data["features_total"])
+        self.assertEqual(data["features_omitted"], 0)
+        self.assertEqual(json.loads(self.run_cli("--json", "--limit", "3"))["features"],
+                         data["features"][:3])
+
+    def test_roles_are_limited_too(self) -> None:
+        data = json.loads(self.run_cli("--json", "--limit", "1"))
+        self.assertEqual(len(data["roles"]), 1)
+        self.assertEqual(data["roles_omitted"], data["roles_total"] - 1)
+        self.assertGreater(data["roles_omitted"], 0)
+
+    def test_branch_filter(self) -> None:
+        data = json.loads(self.run_cli("--json", "--branch", "feat-a"))
+        self.assertEqual([f["feature"] for f in data["features"]], ["feat-a"])
+        self.assertEqual(data["features_total"], 1)
+        self.assertEqual(data["total_weighted"], self.feature("feat-a")["weighted"])
+        self.assertEqual(data["filter"], {"project": None, "branch": "feat-a"})
+        self.assertEqual({r["role"] for r in data["roles"]}, {"bauer", "pruefer", "unbekannt"})
+
+    def test_project_filter_includes_subdirectories(self) -> None:
+        self.many(2, cwd="/work/many/sub")
+        for given in ("/work/many", "/work/many/sub"):
+            data = json.loads(self.run_cli("--json", "--project", given))
+            self.assertEqual({f["project"] for f in data["features"]}, {"/work/many/sub"}, given)
+        data = json.loads(self.run_cli("--json", "--project", "/work/app"))
+        self.assertEqual({f["project"] for f in data["features"]}, {"/work/app"})
+        self.assertEqual(json.loads(self.run_cli("--json", "--project", "/nowhere"))["features"], [])
+        self.assertEqual(json.loads(self.run_cli("--json", "--project", "/work/ap"))["features"], [])
+
+    def test_filters_narrow_the_summaries_and_roles(self) -> None:
+        self.many(2, cwd="/work/many")
+        data = json.loads(self.run_cli("--json", "--project", "/work/many"))
+        self.assertEqual(data["total_weighted"], 4 * 45)
+        self.assertEqual(data["subagent"]["weighted"], 2 * 45)
+        self.assertEqual([(r["role"], r["family"]) for r in data["roles"]], [("unbekannt", "sonnet")])
+
+    def test_table_shows_the_cut_and_the_summary(self) -> None:
+        self.many(25)
+        text = self.run_cli("--limit", "5")
+        omitted = json.loads(self.run_cli("--json", "--limit", "5"))["features_omitted"]
+        self.assertIn(f"+{omitted} weitere", text)
+        self.assertNotIn("weitere", self.run_cli("--limit", "0"))
+        from unittest import mock
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            self.assertIn(f"+{omitted} more", self.run_cli("--limit", "5"))
+
+    def test_table_without_cut_has_no_more_line(self) -> None:
+        self.assertNotIn("weitere", self.run_cli())
+
+    def test_invalid_options_are_parser_errors(self) -> None:
+        for args in (["--limit", "-1"], ["--limit", "x"], ["--limit", "1.5"], ["--limit", "100001"],
+                     ["--project", ""], ["--branch", ""], ["--baseline", "--limit", "5"],
+                     ["--baseline", "--branch", "x"], ["--baseline", "--project", "/p"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                cli.main(["costs", *args])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_table_names_an_active_filter(self) -> None:
+        self.many(2, cwd="/work/many")
+        self.assertNotIn("Filter", self.run_cli())
+        text = self.run_cli("--project", "/work/many", "--branch", "b000")
+        self.assertIn("Filter: Projekt /work/many, Branch b000", text)
+        self.assertIn("Filter: Projekt /work/many", self.run_cli("--project", "/work/many"))
+        self.assertNotIn("Branch b000", self.run_cli("--project", "/work/many"))
+        from unittest import mock
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            self.assertIn("Filter: project /work/many, branch b000",
+                          self.run_cli("--project", "/work/many", "--branch", "b000"))
+
+    def test_filter_line_is_sanitized(self) -> None:
+        self.many(1)
+        data = costs.limited(costs.report(now=self.now, roots=[self.root]), 10, "/p\x1b[31m\u202e", None)
+        text = costs.format_table(data, Translator("de"))
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\u202e", text)
+
+    def test_whole_valued_float_limit_is_accepted(self) -> None:
+        costs.check_options(5.0)
+        limit = json.loads(app.costs_json(limit=5.0))["limit"]
+        self.assertEqual(limit, 5)
+        self.assertIsInstance(limit, int)
+        for bad in (5.5, True, float("nan"), float("inf"), -1.0, 100001.0):
+            with self.subTest(limit=bad), self.assertRaises(ValueError):
+                costs.check_options(bad)
+
+    def test_relative_project_is_resolved_against_the_working_directory(self) -> None:
+        import os
+        here = os.getcwd()
+        write_lines(self.root / "here" / "h1.jsonl",
+                    [response(self.now - DAY, "here-1", "claude-opus-5-5", branch="b-here", cwd=here)])
+        self.assertEqual(costs.resolve_project("."), here)
+        data = costs.report(now=self.now, roots=[self.root], project=".")
+        self.assertEqual([f["feature"] for f in data["features"]], ["b-here"])
+
+    def test_central_validation(self) -> None:
+        for kwargs in ({"limit": -1}, {"limit": True}, {"limit": 1.5}, {"limit": "5"}, {"limit": 100001},
+                       {"project": ""}, {"project": 3}, {"branch": ""}, {"branch": 3}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                app.costs_json(**kwargs)
+
+    def test_mcp_costs_equals_command_json_with_options(self) -> None:
+        self.many(25)
+        for arguments, args in (({"limit": 3}, ["--limit", "3"]),
+                                ({"limit": 0}, ["--limit", "0"]),
+                                ({"branch": "feat-a"}, ["--branch", "feat-a"]),
+                                ({"project": "/work/many", "limit": 4}, ["--project", "/work/many", "--limit", "4"])):
+            with self.subTest(arguments=arguments):
+                result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                     "params": {"name": "costs", "arguments": arguments}})["result"]
+                self.assertFalse(result["isError"])
+                mcp_data, cli_data = json.loads(result["content"][0]["text"]), json.loads(self.run_cli("--json", *args))
+                for data in (mcp_data, cli_data):
+                    data.pop("generated_at"), data.pop("since")
+                self.assertEqual(mcp_data, cli_data)
+
+    def test_mcp_costs_rejects_invalid_arguments_and_has_a_closed_schema(self) -> None:
+        for arguments in ({"limit": -1}, {"limit": "x"}, {"limit": 1.5}, {"limit": True}, {"project": ""},
+                          {"branch": ""}, {"branch": 5}):
+            with self.subTest(arguments=arguments):
+                result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                     "params": {"name": "costs", "arguments": arguments}})["result"]
+                self.assertTrue(result["isError"])
+        schema = mcp.TOOLS["costs"]["schema"]
+        self.assertEqual(set(schema["properties"]), {"limit", "project", "branch"})
+        self.assertIs(schema["additionalProperties"], False)
+        self.assertEqual(schema["properties"]["limit"]["type"], "integer")
+        self.assertEqual(schema["properties"]["limit"]["minimum"], 0)
+        self.assertEqual(schema["properties"]["limit"]["maximum"], costs.MAX_LIMIT)
+        self.assertEqual(schema["properties"]["limit"]["default"], costs.DEFAULT_LIMIT)
+
+    def test_default_output_is_small(self) -> None:
+        self.many(300)
+        self.assertLess(len(self.run_cli("--json")), 40000)
+
+
 class ReserveTests(TempHomeTestCase):
     """Week factor after a planned consumption (`budget --reserve`, `--reserve-like`, MCP tool `reserve`)."""
 
@@ -568,3 +755,15 @@ class ReserveTests(TempHomeTestCase):
                 result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                      "params": {"name": "reserve", "arguments": arguments}})["result"]
                 self.assertTrue(result["isError"])
+
+    def test_estimate_does_not_depend_on_the_costs_limit(self) -> None:
+        self.state(used=40, forecast=80)
+        names = [f"f{i:02d}" for i in range(costs.DEFAULT_LIMIT + 5)]
+        self.features(names)
+        shown = {f["feature"] for f in json.loads(app.costs_json(now=self.now))["features"]}
+        self.assertEqual(len(shown), costs.DEFAULT_LIMIT)
+        omitted = names[-1] if names[-1] not in shown else next(n for n in names if n not in shown)
+        data = json.loads(self.run_cli("--reserve-like", omitted, "--json"))
+        self.assertEqual(data["features_measured"], costs.DEFAULT_LIMIT + 5)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["feature_tokens"], 100 * 45.0)

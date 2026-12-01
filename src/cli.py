@@ -104,6 +104,12 @@ def main(argv: "list[str] | None" = None) -> int:
     costs_cmd.add_argument("--json", action="store_true", help="JSON output instead of the tables")
     costs_cmd.add_argument("--days", type=_positive_days, default=None, metavar="N",
                            help="length of the window in days (default 14; not with --baseline)")
+    costs_cmd.add_argument("--limit", type=int, default=None, metavar="N",
+                           help=f"most features and roles listed, biggest first (default {costs.DEFAULT_LIMIT}, "
+                                "0 = all); sums are always over everything")
+    costs_cmd.add_argument("--project", default=None, metavar="PATH",
+                           help="only this project directory (including subdirectories and worktrees)")
+    costs_cmd.add_argument("--branch", default=None, metavar="BRANCH", help="only this git branch")
     costs_cmd.add_argument("--baseline", action="store_true",
                            help="record model family shares (main session, subagents) of the last 14 days")
     costs_cmd.add_argument("--force", action="store_true", help="with --baseline: overwrite an existing baseline")
@@ -141,15 +147,21 @@ def main(argv: "list[str] | None" = None) -> int:
         mcp.serve()
     elif args.command == "costs":
         if args.baseline:
-            if args.days is not None or args.json:
-                parser.error("costs: --baseline has a fixed window and its own output, no --days or --json")
+            if args.days is not None or args.json or (args.limit, args.project, args.branch) != (None, None, None):
+                parser.error("costs: --baseline has a fixed window and its own output, no --days, --json, "
+                             "--limit, --project or --branch")
             code, text = app.costs_baseline(force=args.force)
             print(text)
             return code
         if args.force:
             parser.error("costs: --force only goes with --baseline")
         days = args.days if args.days is not None else costs.REPORT_DAYS
-        print(app.costs_json(days=days) if args.json else app.costs_text(days=days))
+        options = {"limit": args.limit if args.limit is not None else costs.DEFAULT_LIMIT,
+                   "project": args.project, "branch": args.branch}
+        try:
+            print(app.costs_json(days=days, **options) if args.json else app.costs_text(days=days, **options))
+        except ValueError as exc:
+            parser.error(f"costs: {exc}")
     return 0
 
 

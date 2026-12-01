@@ -483,15 +483,23 @@ def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[i
     return 0, json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)
 
 
-def costs_json(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> str:
+def costs_report(days: float = costs.REPORT_DAYS, limit: object = costs.DEFAULT_LIMIT,
+                 project: object = None, branch: object = None, now: Optional[float] = None) -> Dict[str, object]:
+    """Compact costs report; raises ValueError for invalid options (checked here for every caller)."""
+    limit = costs.check_options(limit, project, branch)
+    return costs.limited(costs.report(now=now, days=days, project=project, branch=branch), limit, project, branch)
+
+
+def costs_json(days: float = costs.REPORT_DAYS, limit: object = costs.DEFAULT_LIMIT, project: object = None,
+               branch: object = None, now: Optional[float] = None) -> str:
     """Costs per feature and role as JSON (same output for `costs --json` and the MCP tool)."""
-    return json.dumps(costs.report(now=now, days=days), ensure_ascii=False)
+    return json.dumps(costs_report(days, limit, project, branch, now), ensure_ascii=False)
 
 
-def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None,
-               config: Optional[Config] = None) -> str:
-    t = Translator(detect_language((config or load_config()).language))
-    return costs.format_table(costs.report(now=now, days=days), t)
+def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None, config: Optional[Config] = None,
+               limit: object = costs.DEFAULT_LIMIT, project: object = None, branch: object = None) -> str:
+    data = costs_report(days, limit, project, branch, now)
+    return costs.format_table(data, Translator(detect_language((config or load_config()).language)))
 
 
 # ---------------------------------------------------------------- reserve

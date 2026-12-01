@@ -226,6 +226,39 @@ wie `budget --json` den Cache `budget.json`, wenn er veraltet ist; sonst ändert
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
 (`instructions`). Registrierung: [installation.md](installation.md).
 
+### Wozu die Werkzeuge dienen
+
+Der Server beantwortet einem Agenten Fragen, die er sonst nur schätzen könnte. Jede Antwort ist ein Hinweis, keine
+Vorschrift. Ob die Budgetlage eine Entscheidung ändern darf, sagt `decision_allowed`.
+
+- **`budget_status`:** vor einer Modellwahl oder dem Start weiterer Subagenten. Beispiel: Ein Auftrag erlaubt
+  `Stufe: sonnet|opus`. Der Director nimmt `opus` nur, wenn die Woche `room` meldet und `upgrade_allowed` gesetzt
+  ist, und bei `ease` den günstigeren Wert.
+- **`reserve`:** bevor eine große Arbeit beginnt. Beispiel: „Passt ein Feature wie `feature/x` noch in diese
+  Woche?“ `branch` schätzt den Anteil aus dem Verbrauch dieses Branches. `reserve` mit festen Prozentpunkten
+  prüft eine eigene Annahme.
+- **`costs`:** nach einer Arbeit oder für einen Rückblick. Beispiel: „Welche Rolle und welche Modellfamilie haben
+  in `feature/x` die meisten Tokens verbraucht?“ Mit `project` und `branch` eingegrenzt, ohne Eingabe die größten
+  Posten der letzten 14 Tage.
+- **`rhythm`:** um Arbeit zeitlich zu planen. Beispiel: „Wann bin ich in der Woche gewöhnlich wenig aktiv?“ Ein
+  langer Lauf passt dann in eine ruhige Stunde, statt mit der eigenen Spitze zusammenzufallen.
+
+### `rhythm`: Felder
+
+`null`, solange es weder eigene Messwerte noch Session-Logs gibt. Sonst ein Objekt:
+
+| Feld | Bedeutung |
+|---|---|
+| `matrix` | 7 × 24 Zahlen, `matrix[wochentag][stunde]`, Montag = 0, Stunden in Ortszeit |
+| `days` | Zahl der Kalendertage mit Daten, auf denen die Matrix beruht |
+| `source` | fehlt bei eigenen Messwerten; `"logs"`, wenn der Rhythmus aus den Session-Logs geschätzt ist |
+
+Ohne `source` ist eine Zelle der mittlere Anstieg des Wochenverbrauchs in Prozentpunkten in dieser Stunde, je
+Woche gemittelt über die gespeicherten Messwerte (bis zu 70 Tage). Diese Quelle gilt, sobald sie 14 Tage
+abdeckt; vorher nimmt tokentempo die Schätzung aus den Logs, falls es welche gibt. Mit `source: "logs"` ist eine
+Zelle die summierte Aktivität dieser Stunde in relativen Einheiten. Dann sind nur Zellen untereinander
+vergleichbar, nicht mit Prozentpunkten.
+
 ## `guard`: Bremse für Subagenten
 
 Liest das Hook-JSON von Claude Code (PreToolUse, Werkzeug `Agent`) von stdin und gibt nichts, einen Hinweis

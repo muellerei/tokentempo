@@ -1,8 +1,8 @@
-# TokenTempo – Dokumentation
+# TokenTempo: Dokumentation
 
 TokenTempo zeigt auf dem Mac, wie viel von deinem Claude-Wochenlimit (und, falls vorhanden, vom 5-Stunden-Fenster) verbraucht ist, im Verhältnis zur verstrichenen Zeit. Es sagt voraus, wo du beim Reset landest, und gibt eine Richtung vor: Luft nach oben, im Plan oder bremsen.
 
-Stand: 29.11.2026 · App-Version 11 (Artefakt-App) · Kern in Python (nur Standardbibliothek)
+Stand: 01.12.2026 · App-Version 11 (Artefakt-App) · Kern in Python (nur Standardbibliothek)
 
 ## Inhalt
 

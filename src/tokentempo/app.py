@@ -15,7 +15,7 @@ from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, store
 from .i18n import STATUS_SYMBOLS, Translator, detect_language
-from .jsonio import read_json, write_json_atomic
+from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .render import explain, factor_text, render_detail
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
@@ -406,7 +406,7 @@ def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: 
 
 # ---------------------------------------------------------------- machine-readable output
 
-def _finite(value: Optional[float]) -> Optional[float]:
+def _json_number(value: Optional[float]) -> Optional[float]:
     if value is None or value != value or value in (float("inf"), float("-inf")):
         return None
     return round(value, 3)
@@ -415,20 +415,20 @@ def _finite(value: Optional[float]) -> Optional[float]:
 def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -> Dict[str, object]:
     return {
         "window": fc.window, "status": fc.status, "stage": fc.stage,
-        "used": _finite(fc.used), "elapsed": _finite(fc.elapsed), "point": _finite(fc.point),
-        "low": _finite(fc.low), "high": _finite(fc.high), "factor": _finite(fc.factor),
-        "target_now": _finite(fc.target_now), "limit_at": fc.limit_at,
-        "daily_budget": _finite(fc.daily_budget), "pace_24h": _finite(fc.pace_24h),
-        "pace_avg_24h": _finite(fc.pace_avg_24h), "typical_now": _finite(fc.typical_now),
-        "accuracy": _finite(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
-        "confidence": _finite(fc.confidence), "log_weeks": fc.log_weeks,
+        "used": _json_number(fc.used), "elapsed": _json_number(fc.elapsed), "point": _json_number(fc.point),
+        "low": _json_number(fc.low), "high": _json_number(fc.high), "factor": _json_number(fc.factor),
+        "target_now": _json_number(fc.target_now), "limit_at": fc.limit_at,
+        "daily_budget": _json_number(fc.daily_budget), "pace_24h": _json_number(fc.pace_24h),
+        "pace_avg_24h": _json_number(fc.pace_avg_24h), "typical_now": _json_number(fc.typical_now),
+        "accuracy": _json_number(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
+        "confidence": _json_number(fc.confidence), "log_weeks": fc.log_weeks,
         "resets_at": window_resets_at, "starts_at": window_starts_at,
         "curve": [[round(h, 2), round(v, 2)] for h, v in fc.curve],
         "band": [[round(h, 2), round(lo, 2), round(hi, 2)] for h, lo, hi in fc.band],
         "fair_curve": [[h, round(v, 2)] for h, v in fc.fair_curve],
         "current_hourly": [round(v, 2) for v in fc.current_hourly],
-        "reconstructed_until": _finite(fc.reconstructed_until),
-        "reconstructed_value": _finite(fc.reconstructed_value),
+        "reconstructed_until": _json_number(fc.reconstructed_until),
+        "reconstructed_value": _json_number(fc.reconstructed_value),
         "pace_24h_estimated": fc.pace_24h_estimated,
         "past_weeks": [[r, round(v, 1)] for r, v in fc.past_weeks],
         "estimated_weeks": [[r, round(v, 1)] for r, v in fc.estimated_weeks],
@@ -488,8 +488,10 @@ def costs_json(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> 
     return json.dumps(costs.report(now=now, days=days), ensure_ascii=False)
 
 
-def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> str:
-    return costs.format_table(costs.report(now=now, days=days))
+def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None,
+               config: Optional[Config] = None) -> str:
+    t = Translator(detect_language((config or load_config()).language))
+    return costs.format_table(costs.report(now=now, days=days), t)
 
 
 # ---------------------------------------------------------------- reserve
@@ -497,6 +499,7 @@ def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None) -> 
 ESTIMATE_NOTE = "grobe Schätzung"
 NO_BASIS_NOTE = "keine Grundlage"
 
+# `note` in the JSON is always German; the text output translates it from the status.
 _LIKE_NOTES = {
     "no_basis": NO_BASIS_NOTE,
     "branch_not_found": "Branch im Fenster nicht gefunden",
@@ -522,7 +525,8 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
         days = costs.REPORT_DAYS
     config = config or load_config()
     current = now if now is not None else time.time()
-    data = budget.current_budget(load_snapshot(), current, config)
+    snapshot = load_snapshot()
+    data = budget.current_budget(snapshot, current, config)
     result: Dict[str, object] = {"version": budget.SCHEMA_VERSION, "estimate": like is not None,
                                  "reserve_pct": None, "factor": None}
     if like is None:
@@ -532,12 +536,12 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
         return result
     if not isinstance(like, str) or not like.strip():
         raise ValueError("branch must be a non-empty string")
-    if not isinstance(days, (int, float)) or isinstance(days, bool) or not 0 < days <= 3650:
+    if not isinstance(days, (int, float)) or isinstance(days, bool) or not 0 < days <= costs.MAX_DAYS:
         raise ValueError(f"invalid number of days: {days!r}")
     result.update(budget.reserve_state(data, 0.0))
     result.update({"note": ESTIMATE_NOTE, "branch": like, "features_measured": None,
                    "min_features": costs.MIN_FEATURES, "feature_tokens": None, "typical_week_tokens": None,
-                   "typical_week_pct": None, "window_days": days, "projects": []})
+                   "typical_week_pct": None, "window_days": costs.whole_days(days), "projects": []})
     result["factor"] = None
 
     def stop(status: str) -> Dict[str, object]:
@@ -547,7 +551,6 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
 
     if result["status"] != "ok":
         return stop("unknown")
-    snapshot = load_snapshot()
     week = build_forecasts(snapshot, current)[0] if snapshot else None
     typical = budget.typical_week(read_json(paths.session_history_file()), snapshot, week, current)
     if typical is None:
@@ -571,34 +574,31 @@ def reserve_json(reserve_pct: object = None, like: Optional[str] = None, project
     return json.dumps(reserve(reserve_pct, like, project, days, now=now), ensure_ascii=False)
 
 
-def _number(value: object, digits: int = 2) -> str:
-    return f"{value:.{digits}f}".replace(".", ",").rstrip("0").rstrip(",") if isinstance(value, (int, float)) else "-"
-
-
-def reserve_text(data: Dict[str, object]) -> str:
+def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> str:
     """Plain text for a `reserve` result."""
+    t = Translator(detect_language((config or load_config()).language))
     lines = []
     if data["estimate"]:
-        tokens = data["feature_tokens"]
-        lines.append(f"Branch {data['branch']}: {costs._tokens(tokens) if tokens is not None else '-'} "
-                     f"gewichtete Tokens in {data['window_days']:g} Tagen, {data['features_measured'] or 0} "
-                     f"gemessene Features (mindestens {data['min_features']})")
+        lines.append(t("reserve.branch", branch=safe_text(data["branch"]), tokens=t.integer(data["feature_tokens"]),
+                       days=t.number(data["window_days"], 4, trim=True), measured=data["features_measured"] or 0,
+                       minimum=data["min_features"]))
     if data["status"] == "unknown":
-        lines.append("Budget unbekannt: kein Zahlenwert.")
+        lines.append(t("reserve.unknown"))
         return "\n".join(lines)
     if data["reserve_pct"] is None:
-        lines.append(f"{data['note']}: kein Zahlenwert.")
+        note = f"reserve.{data['status']}" if data["status"] in _LIKE_NOTES else "reserve.estimate"
+        lines.append(t("reserve.no_value", note=t(note)))
         return "\n".join(lines)
-    suffix = f" ({data['note']})" if data["estimate"] else ""
-    lines.append(f"Reserve {_number(data['reserve_pct'], 1)} % des Wochenlimits{suffix}")
+    suffix = f" ({t('reserve.estimate')})" if data["estimate"] else ""
+    lines.append(t("reserve.line", pct=t.number(data["reserve_pct"], 1, trim=True), suffix=suffix))
     if data["factor"] is None:
-        lines.append(f"Wochenfaktor danach: kein Wert (Lage jetzt: {data['lage']})")
+        lines.append(t("reserve.factor_none", lage=data["lage"]))
     else:
-        lines.append(f"Wochenfaktor danach: {_number(data['factor'])}, jetzt {_number(data['factor_now'])} "
-                     f"(Lage jetzt: {data['lage']})")
+        lines.append(t("reserve.factor", factor=t.number(data["factor"], 2, trim=True),
+                       now=t.number(data["factor_now"], 2, trim=True), lage=data["lage"]))
     if data["estimate"]:
-        lines.append(f"Anteil: Branch-Tokens ÷ typische Woche ({costs._tokens(data['typical_week_tokens'])} "
-                     f"Tokens ≈ {_number(data['typical_week_pct'], 1)} % des Limits)")
+        lines.append(t("reserve.share", tokens=t.integer(data["typical_week_tokens"]),
+                       pct=t.number(data["typical_week_pct"], 1, trim=True)))
     return "\n".join(lines)
 
 

@@ -161,7 +161,7 @@ def direction_block(t: Translator, fc: Forecast, extra: str = "") -> str:
 
 def forecast_text(t: Translator, fc: Forecast) -> str:
     if fc.status == "early":
-        return "–"
+        return "-"
     if fc.low is not None and fc.high is not None:
         return f"{round(fc.low)}–{round(fc.high)} %"
     return t.pct(fc.point)
@@ -324,7 +324,7 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
         if week.status == STATUS_EASE and week.limit_at:
             reserve_label, reserve_value = t("limit_at"), t.when(week.limit_at)
         elif week.status == "early":
-            reserve_label, reserve_value = t("reserve"), "–"
+            reserve_label, reserve_value = t("reserve"), "-"
         else:
             reserve_label, reserve_value = t("reserve"), f"{max(0, round(100 - week.point))} {t('points')}"
         pace_note = ""
@@ -338,7 +338,7 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
             diff_text = t("compare.same") if diff == 0 else f"{'▲ +' if diff > 0 else '▼ '}{diff} {t('points')}"
             compare, compare_note = t.pct(week.typical_now), t("compare.diff", diff=diff_text)
         else:
-            compare, compare_note = "–", t("compare.later")
+            compare, compare_note = "-", t("compare.later")
         kpis = [
             (t("daily_budget"), f"{t.number(week.daily_budget or 0)} % {t('per_day')}", ""),
             (reserve_label, reserve_value, ""),

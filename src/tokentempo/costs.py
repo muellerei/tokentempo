@@ -16,16 +16,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import paths, sessionlogs
-from .jsonio import read_json
+from .i18n import Translator
+from .jsonio import nonempty_str, safe_text, read_json, read_jsonl
 
 BASELINE_DAYS = 14
 REPORT_DAYS = 14
+MAX_DAYS = 3650  # longest window any command or tool accepts
 # Branches that carry no feature work; their costs go to one line.
 NO_FEATURE_BRANCHES = ("main", "master", "HEAD")
 NO_FEATURE = "ohne Feature"
 NO_BRANCH = "ohne Branch"
 UNKNOWN_ROLE = "unbekannt"
-FAMILIES = ("opus", "sonnet", "haiku")
+FAMILIES = ("opus", "sonnet", "haiku", "fable")
 # Fewer measured features are no basis for estimating the share of another one.
 MIN_FEATURES = 5
 
@@ -39,6 +41,11 @@ def model_family(model: Optional[str]) -> str:
         if family in lowered:
             return family
     return "other"
+
+
+def whole_days(days: float) -> float:
+    """A whole number of days as int (7, not 7.0), a fraction as it is."""
+    return int(days) if float(days).is_integer() else days
 
 
 def _share(part: float, total: float) -> float:
@@ -55,9 +62,9 @@ def baseline(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     current = now if now is not None else time.time()
     since = current - days * 86400
     weights: Dict[str, Dict[str, float]] = {"main": {}, "subagent": {}}
-    raw = {key: 0 for key in sessionlogs.TOKEN_FIELDS}
-    paths = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
-    for entry in sessionlogs.unique_usage(paths, since, current):
+    raw = _zero_raw()
+    log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
+    for entry in sessionlogs.unique_usage(log_files, since, current):
         role = weights["subagent" if entry.sidechain else "main"]
         family = model_family(entry.model)
         role[family] = role.get(family, 0.0) + entry.weight
@@ -77,7 +84,7 @@ def baseline(now: Optional[float] = None, roots: Optional[List[Path]] = None,
         "generated_at": int(current),
         "since": int(since),
         "window_days": days,
-        "files": len(paths),
+        "files": len(log_files),
         "total_weighted": round(total, 1),
         "roles": roles,
         "raw": raw,
@@ -114,13 +121,8 @@ def _rounded(bucket: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _guard_log() -> Dict[str, Dict[str, Any]]:
-    """guard-log lines by toolUseId (shared reader of the guard); only ids and start fields are used."""
-    from .guard import read_log  # lazy: guard imports model_family from here
-    return {e["toolUseId"]: e for e in read_log(paths.guard_log_file()) if isinstance(e.get("toolUseId"), str)}
-
-
-def _text(value: Any) -> Optional[str]:
-    return value if isinstance(value, str) and value else None
+    """guard-log lines by toolUseId; only ids and start fields are used."""
+    return {e["toolUseId"]: e for e in read_jsonl(paths.guard_log_file()) if isinstance(e.get("toolUseId"), str)}
 
 
 def _agent_role(path: Optional[Path], log: Dict[str, Dict[str, Any]],
@@ -137,11 +139,11 @@ def _agent_role(path: Optional[Path], log: Dict[str, Dict[str, Any]],
     meta = read_json(path.with_name(path.stem + ".meta.json"))
     meta = meta if isinstance(meta, dict) else {}
     started = log.get(meta["toolUseId"]) if isinstance(meta.get("toolUseId"), str) else None
-    role = _text(meta.get("agentType")) or (_text(started.get("subagent_type")) if started else None)
+    role = nonempty_str(meta.get("agentType")) or (nonempty_str(started.get("subagent_type")) if started else None)
     start: Dict[str, Any] = {}
     if started:
         factor = started.get("factor")
-        start = {"lage": _text(started.get("lage")), "family": _text(started.get("family")),
+        start = {"lage": nonempty_str(started.get("lage")), "family": nonempty_str(started.get("family")),
                  "factor": factor if isinstance(factor, (int, float)) and not isinstance(factor, bool) else None}
     cache[path] = (role or UNKNOWN_ROLE, start)
     return cache[path]
@@ -156,8 +158,7 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     cache: Dict[Path, Tuple[str, Dict[str, Any]]] = {}
     features: Dict[Tuple[Optional[str], str], Dict[str, Any]] = {}
     roles: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    agents: Dict[Tuple[str, str], set] = {}
-    total, raw = 0.0, _zero_raw()
+    whole = _bucket()
     log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
     for entry in sessionlogs.unique_usage(log_files, since, current):
         family = model_family(entry.model)
@@ -171,21 +172,18 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
         _add(part["families"].setdefault(family, _bucket()), entry)
         if entry.sidechain:
             role, start = _agent_role(entry.path, log, cache)
-            slot = roles.setdefault((role, family), {"role": role, "family": family, **_bucket(), "lagen": {},
-                                                       "requested": {}, "factors": []})
+            slot = roles.setdefault((role, family), {"role": role, "family": family, **_bucket(), "agents": set(),
+                                                       "lagen": {}, "requested": {}, "factors": []})
             _add(slot, entry)
-            agents.setdefault((role, family), set()).add(entry.path)
-            if entry.path is not None and (entry.path, family) not in slot.setdefault("_counted", set()):
-                slot["_counted"].add((entry.path, family))
-                if start.get("lage"):
-                    slot["lagen"][start["lage"]] = slot["lagen"].get(start["lage"], 0) + 1
-                if start.get("family"):
-                    slot["requested"][start["family"]] = slot["requested"].get(start["family"], 0) + 1
+            first_line = entry.path is not None and entry.path not in slot["agents"]
+            slot["agents"].add(entry.path)
+            if first_line:  # the start is counted once per transcript, not per response
+                for field, counts in (("lage", slot["lagen"]), ("family", slot["requested"])):
+                    if start.get(field):
+                        counts[start[field]] = counts.get(start[field], 0) + 1
                 if start.get("factor") is not None:
                     slot["factors"].append(start["factor"])
-        total += entry.weight
-        for key, value in entry.tokens.items():
-            raw[key] += value
+        _add(whole, entry)
     feature_list = []
     for feature in sorted(features.values(), key=lambda f: -f["total"]["weighted"]):
         item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
@@ -196,13 +194,13 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                           "families": {fam: _rounded(b) for fam, b in sorted(part["families"].items())}}
         feature_list.append(item)
     role_list = []
-    for key, slot in sorted(roles.items(), key=lambda kv: -kv[1]["weighted"]):
-        role_list.append({"role": slot["role"], "family": slot["family"], "agents": len(agents[key]),
+    for slot in sorted(roles.values(), key=lambda slot: -slot["weighted"]):
+        role_list.append({"role": slot["role"], "family": slot["family"], "agents": len(slot["agents"]),
                           **_rounded(slot), "lagen": dict(sorted(slot["lagen"].items())),
                           "requested": dict(sorted(slot["requested"].items())),
                           "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
-    return {"generated_at": int(current), "since": int(since), "window_days": days, "files": len(log_files),
-            "total_weighted": round(total, 1), "raw": raw, "features": feature_list, "roles": role_list}
+    return {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
+            "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"], "features": feature_list, "roles": role_list}
 
 
 def _related(project: Optional[str], base: str) -> bool:
@@ -245,27 +243,32 @@ def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = No
     return result
 
 
-def _tokens(value: float) -> str:
-    return f"{value:,.0f}".replace(",", ".")
-
-
-def format_table(data: Dict[str, Any]) -> str:
+def format_table(data: Dict[str, Any], t: Translator) -> str:
     """Plain text tables of ``report``: per project and feature, then per role and model family."""
-    lines = [f"Kosten der letzten {data['window_days']:g} Tage (gewichtete Tokens, Cache-Lesen mit 0,1), "
-             f"gesamt {_tokens(data['total_weighted'])}", ""]
-    header = ["Projekt", "Feature", "gesamt", "Hauptsitzung", "Subagenten"]
+    lines = [t("costs.title", days=t.number(data["window_days"], 4, trim=True),
+               cache=t.number(sessionlogs.CACHE_READ_WEIGHT, 1), total=t.integer(data["total_weighted"])), ""]
+    header = [t(key) for key in ("costs.project", "costs.feature", "costs.total", "costs.main", "costs.subagents")]
     home = str(Path.home())
-    rows = [[_short(f["project"], home),  f["feature"], _tokens(f["weighted"]),
-             _split(f["main"]), _split(f["subagent"])] for f in data["features"]]
-    lines += _table(header, rows)
-    lines += ["", "Je Rolle und Modellfamilie (Subagenten)"]
-    rows = [[r["role"], r["family"], str(r["agents"]), _tokens(r["weighted"]),
+    rows = [[_short(f["project"], home), _feature_name(f, t), t.integer(f["weighted"]),
+             _split(f["main"], t), _split(f["subagent"], t)] for f in data["features"]]
+    lines += _table(header, rows, t)
+    lines += ["", t("costs.roles_title")]
+    rows = [[t("costs.unknown_role") if r["role"] == UNKNOWN_ROLE else r["role"], r["family"], str(r["agents"]),
+             t.integer(r["weighted"]),
              ", ".join(f"{k} {v}" for k, v in r["lagen"].items()) or "-",
              ", ".join(f"{k} {v}" for k, v in r["requested"].items()) or "-",
-             f"{r['factor_median']:g}".replace(".", ",") if r["factor_median"] is not None else "-"]
+             t.number(r["factor_median"], 4, trim=True)]
             for r in data["roles"]]
-    lines += _table(["Rolle", "Modell", "Läufe", "gewichtet", "Lage beim Start", "angefordert", "Faktor"], rows)
+    header = [t(key) for key in ("costs.role", "costs.model", "costs.runs", "costs.weighted", "costs.lage",
+                                 "costs.requested", "costs.factor")]
+    lines += _table(header, rows, t)
     return "\n".join(lines)
+
+
+def _feature_name(feature: Dict[str, Any], t: Translator) -> str:
+    """The branch, or a translated name for the lines that carry no feature (JSON keeps the German labels)."""
+    return {"no_feature": t("costs.no_feature"), "no_branch": t("costs.no_branch")}.get(feature["kind"],
+                                                                                         feature["feature"])
 
 
 def _short(project: Optional[str], home: str) -> str:
@@ -274,16 +277,18 @@ def _short(project: Optional[str], home: str) -> str:
     return "~" + project[len(home):] if project == home or project.startswith(home + "/") else project
 
 
-def _split(part: Dict[str, Any]) -> str:
+def _split(part: Dict[str, Any], t: Translator) -> str:
     if not part["weighted"]:
         return "-"
-    families = ", ".join(f"{fam} {_tokens(v['weighted'])}" for fam, v in part["families"].items())
-    return f"{_tokens(part['weighted'])} ({families})"
+    families = ", ".join(f"{fam} {t.integer(v['weighted'])}" for fam, v in part["families"].items())
+    return f"{t.integer(part['weighted'])} ({families})"
 
 
-def _table(header: List[str], rows: List[List[str]]) -> List[str]:
+def _table(header: List[str], rows: List[List[str]], t: Translator) -> List[str]:
     if not rows:
-        return ["(keine Daten)"]
+        return [t("costs.no_data")]
+    header = [safe_text(cell) for cell in header]  # cells carry foreign values (cwd, branch, agentType)
+    rows = [[safe_text(cell) for cell in row] for row in rows]
     widths = [max(len(str(row[i])) for row in [header] + rows) for i in range(len(header))]
     def fmt(row: List[str]) -> str:
         return "  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(row)).rstrip()

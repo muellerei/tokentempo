@@ -7,30 +7,15 @@ import io
 import json
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from helpers import TempHomeTestCase
+from helpers import DAY, SECRET, TempHomeTestCase, iso, response
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import costs, paths  # noqa: E402
-
-DAY = 86400
-# weight per response: 10 + 5 + 20 + 0.1 * 100 = 45
-USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100}
-
-
-def iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def response(ts: float, msg_id: str, model: str, sidechain: bool = False, branch: str = "feature-x") -> dict:
-    return {"timestamp": iso(ts), "requestId": "r-" + msg_id, "cwd": "/work/app", "gitBranch": branch,
-            "isSidechain": sidechain,
-            "message": {"id": msg_id, "model": model, "usage": USAGE, "content": "secret prompt"}}
 
 
 def write_logs(root: Path, now: float) -> None:
@@ -43,7 +28,7 @@ def write_logs(root: Path, now: float) -> None:
         response(now - 3 * DAY, "m3", "claude-sonnet-5-5"),
         response(now - 3 * DAY, "m4", "<synthetic>"),            # never counts
         response(now - 20 * DAY, "m5", "claude-opus-5-5"),      # outside 14 days
-        {"type": "user", "timestamp": iso(now - DAY), "message": {"content": "secret prompt"}},
+        {"type": "user", "timestamp": iso(now - DAY), "message": {"content": SECRET}},
     ]
     (session / "s1.jsonl").write_text("\n".join(json.dumps(r) for r in main) + "\n")
     agent = [response(now - DAY, "a1", "claude-sonnet-5-5", sidechain=True)]
@@ -70,7 +55,7 @@ class BaselineComputeTests(TempHomeTestCase):
         self.assertEqual(set(sub["families"]), {"sonnet"})
         self.assertNotIn("synthetic", json.dumps(result))
         self.assertEqual(result["raw"]["cache_read_input_tokens"], 400)
-        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn(SECRET, json.dumps(result))
 
     def test_without_logs_is_empty(self) -> None:
         result = costs.baseline(now=time.time(), roots=[])
@@ -80,6 +65,8 @@ class BaselineComputeTests(TempHomeTestCase):
     def test_model_family(self) -> None:
         self.assertEqual(costs.model_family("claude-opus-5-5"), "opus")
         self.assertEqual(costs.model_family("claude-haiku-5-5"), "haiku")
+        self.assertEqual(costs.model_family("claude-fable-1-0"), "fable")
+        self.assertEqual(costs.model_family("fable"), "fable")
         self.assertEqual(costs.model_family("gpt-x"), "other")
         self.assertEqual(costs.model_family(None), "unknown")
 

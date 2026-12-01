@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import TempHomeTestCase
 
-from tokentempo import guard, paths
+from tokentempo import guard, locking, paths
 from tokentempo.config import Config
 from tokentempo.jsonio import write_json_atomic
 
@@ -124,11 +124,30 @@ class DecisionTableTests(GuardTestCase):
         self.assertEqual(self.decision(result), "ask")
         reason = result["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("108 %", reason)
-        self.assertIn("Opus", reason)
+        self.assertIn("opus", reason)
+
+    def test_every_expensive_family_asks_when_tight(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        for model in ("claude-fable-1-0", "fable", "somevendor-model-9"):
+            with self.subTest(model=model):
+                result = self.run_guard(model=model, tool_use_id="t-" + model)
+                self.assertEqual(self.decision(result), "ask")
+                self.assertIn(guard.model_family(model), result["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_cheap_families_and_unknown_family_do_not_ask_for_the_model(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        for model in ("haiku", "claude-sonnet-5-5"):
+            self.assertEqual(self.decision(self.run_guard(model=model, tool_use_id="t-" + model)), "hint")
 
     def test_tight_otherwise_is_a_hint(self) -> None:
         self.budget(week=window("ease", 108, 0.9))
         self.assertEqual(self.decision(self.run_guard(model="sonnet")), "hint")
+
+    def test_missing_factor_is_a_plain_hyphen(self) -> None:
+        self.budget(week=window("ease", 108, None))
+        text = self.run_guard(model="sonnet")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Faktor -)", text)
+        self.assertNotIn("\u2013", text)
 
     def test_without_dialog_the_question_becomes_a_hint(self) -> None:
         """Measured: in `claude -p` (CLAUDE_CODE_SESSION_ATTENDED=0) ask refuses the start, no dialog."""
@@ -231,6 +250,35 @@ class EffectiveModelTests(GuardTestCase):
         self.assertEqual(self.decision(self.run_guard(subagent_type="egm:egm-design", tool_use_id="t2")), "ask")
 
 
+class RoleFileTests(GuardTestCase):
+    def role_path(self) -> Path:
+        return self.cwd / ".claude" / "agents" / "evil.md"
+
+    def test_symlink_to_dev_zero_ends_fast_and_is_ignored(self) -> None:
+        self.role_path().symlink_to("/dev/zero")
+        self.budget(week=window("ease", 108, 0.9))
+        started = time.time()
+        result = self.run_guard(subagent_type="evil")
+        self.assertLess(time.time() - started, 5)
+        self.assertEqual(self.decision(result), "hint")  # no role file: family unknown, only tightness
+        self.assertEqual(guard.effective_model({"subagent_type": "evil"}, str(self.cwd), None, self.user_agents), None)
+
+    def test_fifo_is_ignored_without_blocking(self) -> None:
+        os.mkfifo(self.role_path())
+        started = time.time()
+        self.assertEqual(guard.effective_model({"subagent_type": "evil"}, str(self.cwd), None, self.user_agents), None)
+        self.assertLess(time.time() - started, 5)
+
+    def test_only_the_head_of_a_large_file_is_read(self) -> None:
+        self.role_path().write_text("---\nmodel: haiku\n---\n" + "x" * 1_000_000)
+        self.assertEqual(guard.effective_model({"subagent_type": "evil"}, str(self.cwd), None, self.user_agents),
+                         "haiku")
+        self.role_path().write_text("---\n" + "# filler\n" * 3000 + "model: haiku\n---\n")  # model beyond 8 KiB
+        self.main_model("claude-sonnet-5-5")
+        self.assertEqual(guard.effective_model({"subagent_type": "evil"}, str(self.cwd), str(self.transcript),
+                                               self.user_agents), "claude-sonnet-5-5")
+
+
 class ParallelTests(GuardTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -280,14 +328,14 @@ class ParallelTests(GuardTestCase):
         import fcntl
         log = paths.guard_log_file()
         with open(log.with_name(log.name + ".lock"), "a") as lock, \
-                mock.patch.object(guard, "LOCK_WAIT_SECONDS", 0.05):
+                mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.budget(week=window("limited", 100, 0.0, used=100))
             self.assertEqual(self.decision(self.run_guard(model="haiku")), "ask")
 
     def test_broken_log_still_decides(self) -> None:
         self.budget(week=window("limited", 100, 0.0, used=100))
-        with mock.patch.object(guard, "read_log", side_effect=OSError("disk full")):
+        with mock.patch.object(guard, "read_jsonl", side_effect=OSError("disk full")):
             self.assertEqual(self.decision(self.run_guard(model="haiku")), "ask")
 
     def test_other_session_does_not_count(self) -> None:
@@ -308,6 +356,19 @@ class GuardLogTests(GuardTestCase):
                          ("toolu_A", "opus", "onpace", "sess-1"))
         self.assertEqual(entry["model"], "claude-opus-5-5")
         self.assertNotIn("secret", paths.guard_log_file().read_text())
+
+    def test_early_week_logs_the_week_lage_not_ok(self) -> None:
+        # status ok, but no window counts yet (tightest None): the week row still says "early"
+        self.budget(week=window("early", factor=None), tightest=None)
+        self.run_guard(tool_use_id="toolu_A")
+        entry = self.entries()[-1]
+        self.assertEqual(entry["lage"], "early")
+        self.assertIsNone(entry["factor"])
+
+    def test_unknown_budget_logs_its_status(self) -> None:
+        self.budget(week=None, tightest=None, status="unknown")
+        self.run_guard(tool_use_id="toolu_A")
+        self.assertEqual(self.entries()[-1]["lage"], "unknown")
 
     def test_old_lines_are_pruned(self) -> None:
         old = {"ts": self.now - 8 * 86400, "session_id": "s", "toolUseId": "old"}

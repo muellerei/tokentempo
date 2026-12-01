@@ -8,19 +8,20 @@ never denies. Every error ends silently: the hook must not disturb Claude Code.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import budget, paths
+from . import budget, locking, paths
 from .config import Config, load_config
 from .costs import model_family
 from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED
 from .i18n import Translator, detect_language
-from .jsonio import read_json
+from .jsonio import read_json, read_jsonl
+from .sessionlogs import SYNTHETIC_MODEL
 
 # Built-in subagent types without a role file.
 BUILTIN_MODELS = {"Explore": "haiku", "general-purpose": "inherit", "Plan": "inherit", "claude-code-guide": "inherit"}
@@ -29,8 +30,11 @@ RUNNING_TRANSCRIPT_SECONDS = 600   # a subagent log untouched for longer belongs
 LOGGED_START_SECONDS = 60          # a logged start without meta.json counts this long
 LOG_KEEP_SECONDS = 7 * 86400
 PRUNE_INTERVAL_SECONDS = 86400
-LOCK_WAIT_SECONDS = 1.0
-SYNTHETIC_MODEL = "<synthetic>"
+
+# An expensive start is any determined family but the two cheap ones (a new or foreign model is not cheap
+# until listed); "unknown" (model not determinable) is decided by tightness and parallel runs alone.
+EXPENSIVE_FAMILIES = ("opus", "fable", "other")
+ROLE_FILE_BYTES = 8192
 
 _WINDOW_KEYS = {"week": "guard.week", "five": "guard.five"}
 
@@ -40,7 +44,11 @@ _WINDOW_KEYS = {"week": "guard.week", "five": "guard.five"}
 def _frontmatter_model(path: Path) -> Tuple[bool, Optional[str]]:
     """(file found, model from its frontmatter or None)."""
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # Only a regular file, only its head: a symlink to /dev/zero or a FIFO must not fill or block the hook.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return False, None
+        with open(path, "rb") as handle:
+            text = handle.read(ROLE_FILE_BYTES).decode("utf-8", errors="replace")
     except OSError:
         return False, None
     lines = text.splitlines()
@@ -146,23 +154,6 @@ def _subagent_state(transcript_path: Optional[str], now: float) -> Tuple[int, Se
     return running, known
 
 
-def read_log(path: Path) -> List[Dict[str, Any]]:
-    """Lines of guard-log.jsonl as dicts; unreadable file or lines give nothing."""
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    entries = []
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict):
-            entries.append(entry)
-    return entries
-
-
 def _prune(log: Path, entries: List[Dict[str, Any]], now: float) -> None:
     """Drop lines older than 7 days, at most once a day (marker file)."""
     marker = log.with_name(log.name + ".pruned")
@@ -194,33 +185,18 @@ def record_start(entry: Dict[str, Any], transcript_path: Optional[str], now: flo
 
 def _count_logged_and_append(entry: Dict[str, Any], known: Set[str], now: float) -> int:
     log = paths.guard_log_file()
-    with open(log.with_name(log.name + ".lock"), "a") as lock:
-        if not _acquire(lock):
+    with locking.exclusive(log.with_name(log.name + ".lock")) as held:
+        if not held:
             return 0
-        try:
-            entries = read_log(log)
-            logged = sum(1 for e in entries
-                           if e.get("session_id") == entry["session_id"]
-                           and isinstance(e.get("ts"), (int, float)) and 0 <= now - e["ts"] <= LOGGED_START_SECONDS
-                           and e.get("toolUseId") not in known and e.get("toolUseId") != entry["toolUseId"])
-            with open(log, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            _prune(log, entries + [entry], now)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+        entries = read_jsonl(log)
+        logged = sum(1 for e in entries
+                       if e.get("session_id") == entry["session_id"]
+                       and isinstance(e.get("ts"), (int, float)) and 0 <= now - e["ts"] <= LOGGED_START_SECONDS
+                       and e.get("toolUseId") not in known and e.get("toolUseId") != entry["toolUseId"])
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _prune(log, entries + [entry], now)
     return logged
-
-
-def _acquire(lock: Any) -> bool:
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.02)
 
 
 # ---------------------------------------------------------------- decision
@@ -250,10 +226,10 @@ def decide(state: Dict[str, Any], family: str, running: int, config: Config, t: 
     if not entry:  # no window counts yet (budget.py leaves early windows out of tightest)
         return None
     facts = dict(window=t(_WINDOW_KEYS.get(key, key)), forecast=t.pct(entry.get("forecast_pct")),
-                 factor=t.number(entry["factor"], 2) if isinstance(entry.get("factor"), (int, float)) else "–")
+                 factor=t.number(entry["factor"], 2) if isinstance(entry.get("factor"), (int, float)) else "-")
     if entry.get("lage") == STATUS_EASE:
-        if family == "opus":
-            return _ask(t("guard.ask", reason=t("guard.reason_opus"), **facts))
+        if family in EXPENSIVE_FAMILIES:
+            return _ask(t("guard.ask", reason=t("guard.reason_model", family=family), **facts))
         if running >= config.agent_parallel_threshold:
             return _ask(t("guard.ask", reason=t("guard.reason_parallel", count=running), **facts))
         return _hint(t("guard.hint_tight", **facts))
@@ -295,15 +271,23 @@ def _run(raw: str, now: float, config: Config, user_agents: Path) -> str:
     model = effective_model(tool_input, cwd, transcript, user_agents)
     family = model_family(model)
     state = budget.read_budget(now, config)
-    tightest = (state.get("windows") or {}).get(state.get("tightest")) if state.get("tightest") else None
+    windows = state.get("windows") or {}
+    tightest = windows.get(state.get("tightest")) if state.get("tightest") else None
+    if tightest:
+        lage = tightest.get("lage")
+    elif state.get("status") == "ok":
+        lage = (windows.get("week") or {}).get("lage")  # no window counts yet: the week row says why
+    else:
+        lage = state.get("status")
     entry = {"ts": now, "session_id": payload.get("session_id"), "toolUseId": payload.get("tool_use_id"),
              "subagent_type": tool_input.get("subagent_type"), "model": model, "family": family,
-             "lage": tightest.get("lage") if tightest else state.get("status"),
+             "lage": lage,
              "factor": tightest.get("factor") if tightest else None}
     running = record_start(entry, transcript, now)
     t = Translator(detect_language(config.language))
     result = decide(state, family, running, config, t)
     if result and _unattended() and result["hookSpecificOutput"].get("permissionDecision") == "ask":
-        # Measured: without a dialog (`claude -p`) ask refuses the start; the spec falls back to a hint.
+        # Measured: without a dialog (`claude -p`) ask refuses the start, so it falls back to a hint
+        # (docs/entscheidungen.md, section "Gemessen für die Bremse").
         result = _hint(f'{result["hookSpecificOutput"]["permissionDecisionReason"]} {t("guard.unattended")}')
     return json.dumps(result, ensure_ascii=False) if result else ""

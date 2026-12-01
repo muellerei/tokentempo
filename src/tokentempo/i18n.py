@@ -77,10 +77,40 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "guard.five": "5-h-Fenster",
         "guard.limited": "tokentempo: Limit erreicht ({window}, {used}). Kein Verbot, falls Zusatznutzung aktiv ist oder das Fenster falsch erkannt wurde. Trotzdem starten?",
         "guard.ask": "tokentempo: {window} knapp (Prognose {forecast}, Faktor {factor}), {reason}. Trotzdem starten?",
-        "guard.reason_opus": "Opus-Lauf",
+        "guard.reason_model": "Lauf mit teurem Modell ({family})",
         "guard.reason_parallel": "schon {count} Subagenten laufen",
         "guard.hint_tight": "tokentempo: {window} knapp (Prognose {forecast}, Faktor {factor}). Ein günstigeres Modell oder weniger parallele Agenten schonen das Budget.",
         "guard.hint_high": "tokentempo: {window} bei Prognose {forecast}, noch im Plan (Faktor {factor}).",
+        "costs.title": "Kosten der letzten {days} Tage (gewichtete Tokens, Cache-Lesen mit {cache}), gesamt {total}",
+        "costs.project": "Projekt",
+        "costs.feature": "Feature",
+        "costs.total": "gesamt",
+        "costs.main": "Hauptsitzung",
+        "costs.subagents": "Subagenten",
+        "costs.roles_title": "Je Rolle und Modellfamilie (Subagenten)",
+        "costs.role": "Rolle",
+        "costs.model": "Modell",
+        "costs.runs": "Läufe",
+        "costs.weighted": "gewichtet",
+        "costs.lage": "Lage beim Start",
+        "costs.requested": "angefordert",
+        "costs.factor": "Faktor",
+        "costs.no_feature": "ohne Feature",
+        "costs.no_branch": "ohne Branch",
+        "costs.unknown_role": "unbekannt",
+        "costs.no_data": "(keine Daten)",
+        "reserve.branch": "Branch {branch}: {tokens} gewichtete Tokens in {days} Tagen, {measured} gemessene Features (mindestens {minimum})",
+        "reserve.unknown": "Budget unbekannt: kein Zahlenwert.",
+        "reserve.no_value": "{note}: kein Zahlenwert.",
+        "reserve.line": "Reserve {pct} % des Wochenlimits{suffix}",
+        "reserve.estimate": "grobe Schätzung",
+        "reserve.no_basis": "keine Grundlage",
+        "reserve.branch_not_found": "Branch im Fenster nicht gefunden",
+        "reserve.ambiguous": "Branch in mehreren Projekten, Projekt angeben",
+        "reserve.no_calibration": "keine Kalibrierung aus den Session-Logs",
+        "reserve.factor": "Wochenfaktor danach: {factor}, jetzt {now} (Lage jetzt: {lage})",
+        "reserve.factor_none": "Wochenfaktor danach: kein Wert (Lage jetzt: {lage})",
+        "reserve.share": "Anteil: Branch-Tokens ÷ typische Woche ({tokens} Tokens ≈ {pct} % des Limits)",
         "guard.unattended": "Hier gibt es keinen Dialog: vor dem Start beim Nutzer nachfragen.",
         "plan": "Abo",
         "history": "Frühere Wochen (Endstand)",
@@ -172,10 +202,40 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "guard.five": "5-hour window",
         "guard.limited": "tokentempo: limit reached ({window}, {used}). Not a block, in case extra usage is on or the window was misread. Start anyway?",
         "guard.ask": "tokentempo: {window} tight (forecast {forecast}, factor {factor}), {reason}. Start anyway?",
-        "guard.reason_opus": "Opus run",
+        "guard.reason_model": "run with an expensive model ({family})",
         "guard.reason_parallel": "{count} subagents already running",
         "guard.hint_tight": "tokentempo: {window} tight (forecast {forecast}, factor {factor}). A cheaper model or fewer parallel agents save budget.",
         "guard.hint_high": "tokentempo: {window} at forecast {forecast}, still on pace (factor {factor}).",
+        "costs.title": "Costs of the last {days} days (weighted tokens, cache reads at {cache}), total {total}",
+        "costs.project": "Project",
+        "costs.feature": "Feature",
+        "costs.total": "total",
+        "costs.main": "Main session",
+        "costs.subagents": "Subagents",
+        "costs.roles_title": "By role and model family (subagents)",
+        "costs.role": "Role",
+        "costs.model": "Model",
+        "costs.runs": "Runs",
+        "costs.weighted": "weighted",
+        "costs.lage": "Level at start",
+        "costs.requested": "requested",
+        "costs.factor": "Factor",
+        "costs.no_feature": "no feature",
+        "costs.no_branch": "no branch",
+        "costs.unknown_role": "unknown",
+        "costs.no_data": "(no data)",
+        "reserve.branch": "Branch {branch}: {tokens} weighted tokens in {days} days, {measured} measured features (at least {minimum})",
+        "reserve.unknown": "Budget unknown: no figure.",
+        "reserve.no_value": "{note}: no figure.",
+        "reserve.line": "Reserve {pct} % of the weekly limit{suffix}",
+        "reserve.estimate": "rough estimate",
+        "reserve.no_basis": "no basis",
+        "reserve.branch_not_found": "branch not found in the window",
+        "reserve.ambiguous": "branch in several projects, give the project",
+        "reserve.no_calibration": "no calibration from the session logs",
+        "reserve.factor": "Week factor afterwards: {factor}, now {now} (level now: {lage})",
+        "reserve.factor_none": "Week factor afterwards: no value (level now: {lage})",
+        "reserve.share": "Share: branch tokens ÷ typical week ({tokens} tokens ≈ {pct} % of the limit)",
         "guard.unattended": "No dialog is possible here: ask the user before starting.",
         "plan": "Plan",
         "history": "Previous weeks (final value)",
@@ -231,15 +291,30 @@ class Translator:
 
     def pct(self, value: Optional[float], digits: int = 0) -> str:
         if value is None:
-            return "–"
+            return "-"
         text = f"{value:.{digits}f}"
         if self.language == "de":
             text = text.replace(".", ",")
         return f"{text} %"
 
-    def number(self, value: float, digits: int = 1) -> str:
+    def number(self, value: object, digits: int = 1, trim: bool = False) -> str:
+        """Decimal number in the language's notation (comma in German); "-" for a missing value.
+
+        ``trim`` drops trailing zeros (1,50 becomes 1,5; 7,0 becomes 7).
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "-"
         text = f"{value:.{digits}f}"
+        if trim and "." in text:
+            text = text.rstrip("0").rstrip(".")
         return text.replace(".", ",") if self.language == "de" else text
+
+    def integer(self, value: object) -> str:
+        """Whole number with the thousands separator of the language (1.234 in German, 1,234 in English)."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "-"
+        text = f"{value:,.0f}"
+        return text.replace(",", ".") if self.language == "de" else text
 
     def weekday(self, epoch: float) -> str:
         return self("weekdays").split(",")[time.localtime(epoch).tm_wday]

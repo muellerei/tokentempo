@@ -10,7 +10,7 @@ from unittest import mock
 
 from helpers import TempHomeTestCase, WEEK
 
-from tokentempo import app, budget, paths
+from tokentempo import app, budget, locking, paths
 from tokentempo.config import Config
 from tokentempo.forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from tokentempo.model import Snapshot, Window
@@ -221,10 +221,22 @@ class FileTests(TempHomeTestCase):
         snapshot = self._save(NOW)
         with open(paths.data_dir() / "budget.lock", "a") as other:
             fcntl.flock(other, fcntl.LOCK_EX)
-            with mock.patch.object(budget, "LOCK_WAIT_SECONDS", 0.05):
+            with mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
                 started = time.monotonic()
                 result = budget.update_budget(snapshot, NOW, Config(), changed=True)
                 self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(result["status"], "unknown")
+
+    def test_lock_timeout_does_not_return_a_stale_ok(self) -> None:
+        import fcntl
+        snapshot = self._save(NOW)
+        stale = {"version": budget.SCHEMA_VERSION, "status": "ok", "observed_at": NOW - 3 * 3600,
+                 "written_at": NOW - 3 * 3600, "windows": {}}
+        paths.budget_file().write_text(json.dumps(stale))
+        with open(paths.data_dir() / "budget.lock", "a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            with mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+                result = budget.update_budget(snapshot, NOW, Config(), changed=True)
         self.assertEqual(result["status"], "unknown")
 
 

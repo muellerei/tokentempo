@@ -68,6 +68,33 @@ Claude Code 2.1.333, 30.11.2026, je Zeile ein Lauf mit einem Test-Hook in einem 
 | Projekt- vor Nutzer-Rollendatei | Projektdatei gewinnt: `.claude/agents/locate.md` im Projekt überdeckte `~/.claude/agents/locate.md` (Antwort und Modell aus der Projektdatei) |
 | OMP über die Bridge | die Bridge reicht nur Bash, eval, Write und Edit an feste Hooks weiter, kein Agent-Ereignis: unter OMP läuft die Bremse nicht. Bekommt die Bridge eine Zuordnung, zählt das Modell als unbekannt: Dann wirken nur das Limit und die Zahl paralleler Läufe |
 
+## Gemessen für die Statusline
+
+Python 3.11.8, 01.12.2026, Kopie des echten Datenordners, Grenze 50 ms Zusatzarbeit je Aufruf.
+
+| Messung | Median |
+|---|---|
+| `budget.json` aktualisieren plus Segment, Datei frisch (Drossel greift) | 0,04 ms |
+| dasselbe, Datei veraltet (wird neu geschrieben) | 1,2 ms |
+| Sprache ermitteln (`language: auto` startet `defaults`), nur wenn das Segment erscheint und die Statusline verkettet ist | 4,4 ms |
+| ganzer Aufruf mit und ohne Segment (25 Läufe je Variante, verkettete Statusline) | 180 ms und 174 ms, Unterschied im Rauschen |
+
+Schlimmster Fall also etwa 6 ms. Die Laufzeit des ganzen Aufrufs geht fast vollständig auf das verkettete Statusline-Kommando. `statusline_warning: false` blendet nur das Segment aus, `budget.json` schreibt die Statusline weiter.
+
+## Wann ein Modell als teuer gilt
+
+Die Bremse fragt bei knapper Lage für jede ermittelte Modellfamilie außer `haiku` und `sonnet`. Der Grund: Eine
+Liste teurer Familien (früher nur `opus`) übersieht jedes neue Modell, etwa `fable`, bis jemand sie ergänzt; die
+Liste der billigen ist kurz und stabil. Eine fremde ID (`other`) fragt daher lieber einmal zu viel. `unknown`
+(Familie nicht ermittelbar) zählt nicht als teuer, dort entscheiden nur Limit und Zahl paralleler Läufe.
+
+## Bekannte Grenzen
+
+- `costs` und `reserve` mit großem `days` (bis 3650) lesen alle Transkripte: gemessen 26,6 s für 3650 Tage gegenüber
+  6,6 s für 14 Tage. Der MCP-Server antwortet in dieser Zeit nicht auf andere Anfragen.
+- Ein abgelehnter oder gescheiterter Agent-Start zählt bis zu 60 s als laufend, weil die Bremse das Log vor der
+  Entscheidung schreibt und es dann keine `meta.json` dazu gibt.
+
 ## Offene Punkte
 
 - [ ] `claude -p "/usage"`-Ausgabe auf Patricks Mac prüfen (Format, Kosten 0, Laufzeit); Blockform der interaktiven Ansicht wird schon erkannt.

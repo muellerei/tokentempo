@@ -18,6 +18,8 @@ launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage �
                                                                                  │
                       ┌──────────────── Ausgänge ────────────────┐               ▼
 Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
+Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, reserve)
+Subagenten-Start (PreToolUse)  ◀── tokentempo guard (Hinweis oder Rückfrage, liest budget.json)
 Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
 SwiftBar-Plugin                ◀── tokentempo menu | detail
 Statusline von Claude Code     ◀── Ausgabe des verketteten Skripts oder eigene Kurzanzeige
@@ -34,7 +36,9 @@ tokentempo liest die Zahlen mit und gibt dann die Ausgabe des alten Skripts zur�
 tokentempo eine eigene Kurzanzeige wie `↗ 42 % ▸ 78 %`.
 
 Der Hook darf nie abstürzen, sonst stört er Claude Code. Er schreibt `state.json` nur bei geänderten Werten oder
-nach 5 Minuten und legt jede Änderung im Verlauf ab.
+nach 5 Minuten und legt jede Änderung im Verlauf ab. Danach hält er `budget.json` aktuell (unter einer Dateisperre,
+nur bei Änderung oder alle 5 Minuten) und hängt, wenn das Budget eng oder unbekannt ist, ein Warnsegment an die
+Ausgabe (`statusline_warning`).
 
 ### Sammler (Ausweichweg)
 
@@ -96,15 +100,18 @@ erneutem `./install.sh`.
 | `detail.html` | Detailseite für SwiftBar |
 | `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
 | `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
-
-Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse für Subagenten gesehen hat).
+| `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs`), 7 Tage |
+| `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | Sperre für Anhängen und Zählen; Marke des letzten Aufräumens (höchstens einmal am Tag) |
+| `.tmp-*` | kurzlebige Temp-Dateien beim atomaren Schreiben der JSON-Dateien; `guard-log.jsonl.tmp` beim Aufräumen des Logs. Beide verschwinden mit dem Umbenennen |
+| `baseline.json` | Ausgangsstand der Modellanteile (`paths.baseline_file()`, geschrieben von `costs --baseline`) |
 
 ## Module (`src/tokentempo`)
 
 | Modul | Aufgabe |
 |---|---|
 | `paths.py` | Datenordner (`TOKENTEMPO_HOME` für Tests) und Dateipfade |
-| `jsonio.py` | JSON lesen, atomar schreiben |
+| `jsonio.py` | JSON und JSONL lesen, JSON atomar schreiben |
+| `locking.py` | exklusive Dateisperre mit kurzer Wartezeit (`budget.json`, `guard-log.jsonl`) |
 | `config.py` | Einstellungen mit sicheren Standards und Bereichsprüfung |
 | `model.py` | `Window`, `Snapshot` |
 | `sources.py` | Statusline-JSON, Zugangsdaten, Usage-Endpunkt |
@@ -117,7 +124,7 @@ Vorgesehen, noch nicht im Einsatz: `guard-log.jsonl` (Starts, die eine Bremse f�
 | `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
-| `i18n.py` | Texte Deutsch/Englisch, Symbole |
+| `i18n.py` | Texte Deutsch/Englisch, Symbole, Zahlenformate (Dezimalkomma, Tausenderpunkt) |
 | `render.py` | statische Detailseite (SwiftBar) |
 | `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Menü, Einstellungen setzen; `reserve` (Faktor nach einem Verbrauch, gemeinsam für `budget --reserve...` und MCP) |
 

@@ -6,11 +6,30 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-WEEK = 7 * 86400
+DAY = 86400
+WEEK = 7 * DAY
+# weight per response: 10 + 5 + 20 + 0.1 * 100 = 45
+USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100}
+SECRET = "geheimer Auftragstext"
+
+
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def response(ts: float, msg_id: str, model: str, branch: "str | None" = "feat-a", cwd: str = "/work/app",
+             sidechain: bool = False) -> dict:
+    """One assistant response of a session log (message content is the SECRET no output may carry)."""
+    record = {"timestamp": iso(ts), "requestId": "r-" + msg_id, "cwd": cwd, "isSidechain": sidechain,
+              "message": {"id": msg_id, "model": model, "usage": USAGE, "content": SECRET}}
+    if branch is not None:
+        record["gitBranch"] = branch
+    return record
 
 
 def weekday_profile(hour_of_week: int) -> float:

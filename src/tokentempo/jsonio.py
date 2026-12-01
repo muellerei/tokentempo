@@ -4,9 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional
+
+
+# Control characters (C0, DEL, C1) and bidi/invisible formatting characters: they forge terminal output and rows.
+_UNSAFE_TEXT = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
+
+
+def safe_text(value: Any) -> str:
+    """Text for a terminal: every control or bidi character of a foreign value becomes ``?``."""
+    return _UNSAFE_TEXT.sub("?", str(value))
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -16,6 +26,28 @@ def read_json(path: Path, default: Any = None) -> Any:
             return json.load(handle)
     except (OSError, ValueError):
         return default
+
+
+def read_jsonl(path: Path) -> List[Dict[str, Any]]:
+    """Lines of a JSONL file as dicts; an unreadable file or lines that are not objects give nothing."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries
+
+
+def nonempty_str(value: object) -> Optional[str]:
+    """The value if it is a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
 
 
 def write_json_atomic(path: Path, data: Any) -> None:

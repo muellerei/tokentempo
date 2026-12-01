@@ -30,12 +30,29 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
   local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). Every real week it observes
   then counts more than the log estimate, and the detail view shows the forecast confidence instead of fixed stages.
   After 5 observed weeks it also shows a backtested accuracy figure.
-- **Privacy of the session-log scan.** Only timestamps and token counts are read. Message content is never stored;
-  the result is a list of hourly activity values in `session_history.json`.
+- **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
+  subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost
+  report it also reads `agentType` and `toolUseId` from subagent `meta.json` files and the brake log, never the task
+  text. The rhythm is stored as hourly activity values in `session_history.json`.
 - **Detail view** with the weekly curve, daily budget, pace, previous weeks and an hour-by-weekday heat map.
 - **Uses no tokens and needs no configuration.** It runs fully deterministically.
 - **Data-sparing.** History is written only when the usage actually changes, polling backs off when nothing
   changes, and nothing is polled while the Mac is idle. All data stays local.
+
+## For agents
+
+Agents can read the budget and steer their model choice by it. Details: [docs/cli.md](docs/cli.md),
+[docs/installation.md](docs/installation.md).
+
+- **`tokentempo budget --json`** prints the budget state: situation, pace factor and the flags `decision_allowed`
+  and `upgrade_allowed`. Without fresh data it reports `status: unknown`; readers then do not intervene.
+- **MCP server `tokentempo mcp`** (read only) offers `budget_status`, `costs`, `reserve` and `rhythm`. The skill in
+  `skills/tokentempo/` tells agents how to read them.
+- **Brake `tokentempo guard`** is a PreToolUse hook for the `Agent` tool. It only asks or adds a hint when the
+  budget is tight, never forbids, fails open on any error, and can be switched off with
+  `tokentempo config agent_guard_enabled false`.
+- **`tokentempo costs`** shows token costs per project, branch and role. `budget --reserve PERCENT` and
+  `budget --reserve-like BRANCH` show the pace factor after a planned or feature-like use.
 
 ## How it gets the data
 

@@ -4,6 +4,7 @@
 
 - **Alles bleibt lokal.** TokenTempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
 - **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel, Token-Zahlen, Modell-ID, Git-Branch (`gitBranch`), die Kennung für Subagenten (`isSidechain`) und das Arbeitsverzeichnis (`cwd`) gelesen, nie Nachrichtentext. Neben Subagenten-Transkripten wird aus `meta.json` nur `agentType` und `toolUseId` gelesen, nie der Auftragstext (`description`). Aus `guard-log.jsonl` liest `costs` nur `toolUseId`, Typ, angeforderte Familie, Lage und Faktor. `tokentempo costs` gibt nur Summen aus und speichert nichts. Gespeichert werden stündliche Summen und Anteile je Modellfamilie.
+- **MCP-Werkzeuge geben Projektpfade weiter.** `costs` und `reserve` liefern jedem verbundenen Agenten die Projektpfade und Branch-Namen aller Projekte im Fenster samt Token-Summen (kein Nachrichteninhalt). Wurde der Server mit `--scope user` registriert, gilt das für jede Claude-Code-Sitzung, auch in Projekten, die einander nicht sehen sollen.
 - **Keine Zugangsdaten gespeichert.** Das Claude-Code-Token wird nur gelesen, wenn der Usage-Endpunkt ausdrücklich eingeschaltet ist, und nie erneuert oder abgelegt.
 - **Keine Tokens verbraucht.** Hauptquelle und `/usage` lösen keine Modell-Anfrage aus; `/usage` schaltet sich ab, falls je Kosten gemeldet werden.
 
@@ -25,7 +26,7 @@
 | `pending_drop.json` | unbestätigter großer Rückgang (möglicher vorgezogener Reset) |
 | `config.json` | Einstellungen des Kerns |
 | `budget.json` | Budgetlage für Agenten |
-| `guard-log.jsonl` | Starts von Subagenten der letzten 7 Tage: Zeit, Sitzung, Kennung, Typ, Modell, Lage; kein Auftragstext |
+| `guard-log.jsonl` | Starts von Subagenten der letzten 7 Tage: Zeit (`ts`), Sitzung (`session_id`), Kennung (`toolUseId`), Typ (`subagent_type`), Modell (`model`), Familie (`family`), Lage (`lage`) und Faktor (`factor`); kein Auftragstext |
 | `baseline.json` | Anteile je Modellfamilie (Hauptsitzung, Subagenten) über 14 Tage, einmalig vor der Steuerung |
 | `logs/collector.log` | Ausgaben des Sammlers |
 | `probe/` | leerer Arbeitsordner für `/usage` |

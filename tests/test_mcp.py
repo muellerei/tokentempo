@@ -91,6 +91,24 @@ class ToolTests(TempHomeTestCase):
         self.assertEqual(tool_json(call("rhythm")), expected)
 
 
+class DeepNestingTests(TempHomeTestCase):
+    def test_deeply_nested_json_line_is_a_parse_error_and_the_server_goes_on(self) -> None:
+        import io
+        deep = "[" * 200000 + "]" * 200000
+        ping = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"})
+        out = io.StringIO()
+        mcp.serve(io.StringIO(deep + "\n" + ping + "\n"), out)
+        first, second = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(first["error"]["code"], -32700)
+        self.assertEqual(second["id"], 7)
+
+    def test_recursion_error_in_a_tool_is_an_error_result(self) -> None:
+        from unittest import mock
+        with mock.patch.dict(mcp.TOOLS["rhythm"], {"run": mock.Mock(side_effect=RecursionError("deep"))}):
+            result = call("rhythm")["result"]
+        self.assertTrue(result["isError"])
+
+
 class ServerProcessTests(TempHomeTestCase):
     def test_stdio_session_with_system_python(self) -> None:
         """Runs the real command with the oldest supported Python (stdlib only)."""

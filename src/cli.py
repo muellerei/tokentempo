@@ -41,11 +41,12 @@ def _guard() -> int:
 
 
 def _positive_days(text: str) -> float:
+    from tokentempo import costs
     try:
         value = float(text)
     except ValueError:
         value = 0.0
-    if not 0 < value <= 3650:
+    if not 0 < value <= costs.MAX_DAYS:
         raise argparse.ArgumentTypeError(f"invalid number of days: {text}")
     return value
 
@@ -62,7 +63,7 @@ def main(argv: "list[str] | None" = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments == ["guard"]:
         return _guard()
-    from tokentempo import app, mcp
+    from tokentempo import app, costs, mcp
 
     parser = argparse.ArgumentParser(prog="tokentempo", description="Claude subscription usage and forecast.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -138,8 +139,6 @@ def main(argv: "list[str] | None" = None) -> int:
             print(json.dumps(result, ensure_ascii=False) if args.json else app.reserve_text(result))
     elif args.command == "mcp":
         mcp.serve()
-    elif args.command == "guard":
-        return _guard()
     elif args.command == "costs":
         if args.baseline:
             if args.days is not None or args.json:
@@ -149,7 +148,7 @@ def main(argv: "list[str] | None" = None) -> int:
             return code
         if args.force:
             parser.error("costs: --force only goes with --baseline")
-        days = args.days if args.days is not None else 14
+        days = args.days if args.days is not None else costs.REPORT_DAYS
         print(app.costs_json(days=days) if args.json else app.costs_text(days=days))
     return 0
 

@@ -31,7 +31,7 @@ Ohne Daten oder mit veralteter Beobachtung (älter als `stale_after_minutes`):
 {"version": 1, "status": "unknown"}
 ```
 
-Wer liest, greift bei `unknown` nicht ein. Ist die letzte Beobachtung bekannt, steht zusätzlich `observed_at` da.
+In diesem Fall kommen nur `version` und `status` (dazu `observed_at`, wenn bekannt); `decision_allowed` und `upgrade_allowed` fehlen. Fehlend heißt: keine Entscheidung. Wer liest, greift bei `unknown` nicht ein.
 
 Mit Daten:
 
@@ -74,7 +74,8 @@ Mit Daten:
 | `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
 | `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst ab 5 beobachteten Wochen, sonst `null` |
 
-Geschrieben wird `budget.json` von `statusline`, `collect`, `json` und `budget`, unter einer Dateisperre und
+Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
+und den MCP-Werkzeugen `budget_status` und `reserve`, unter einer Dateisperre und
 atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
 (ganze Prozent) ändert, sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
@@ -96,10 +97,10 @@ vor, gilt das Projekt, das das Arbeitsverzeichnis enthält (oder darin liegt); m
 ausdrücklich. Ein Projekt umfasst seine Unterordner und Worktrees, deren Tokens werden summiert. Findet sich keins
 davon, steht `ambiguous`. Das Fenster ist 14 Tage (`--days N`); das Lesen der Logs braucht rund 6 s je 14 Tage.
 
-Ohne `--json` kommt ein kurzer Text, mit `--json` ein Objekt (die gemeinsamen Felder immer, die Felder nur mit
-Branch nur bei `--reserve-like`; `budget` allein bleibt bei JSON). Das MCP-Werkzeug `reserve` liefert dasselbe
+Ohne `--json` kommt ein kurzer Text, mit `--json` ein Objekt: die gemeinsamen Felder immer, die Felder „nur mit
+Branch“ nur bei `--reserve-like`. `budget` allein gibt immer JSON aus. Das MCP-Werkzeug `reserve` liefert dasselbe
 Objekt. `project` und `days` gehören nur zu `--reserve-like`: Mit festem Anteil sind sie ein Fehler (Parserfehler
-bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“.
+bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“. Der Text folgt der Einstellung `language`; `note` im JSON bleibt deutsch.
 
 `reserve_pct` kann bei `--reserve-like` über 100 liegen, wenn der Branch mehr verbraucht hat, als eine typische Woche
 hergibt. Der Wert wird nicht gekappt; der Faktor ist dann 0.
@@ -122,8 +123,8 @@ hergibt. Der Wert wird nicht gekappt; der Faktor ist dann 0.
 ## `costs`: Kosten je Feature und Rolle
 
 Summiert die Tokens der Session-Logs je Projekt (`cwd`) und Git-Branch, getrennt nach Modellfamilie und
-Hauptsitzung gegen Subagenten, dazu je Rolle und Modellfamilie. Ohne Option zwei Tabellen, mit `--json` das Schema
-unten. Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
+Hauptsitzung gegen Subagenten, dazu je Rolle und Modellfamilie. Ohne Option zwei Tabellen (Sprache nach der Einstellung `language`, Dezimalkomma im Deutschen), mit `--json` das Schema
+unten (feste Feldnamen und Werte, auch „ohne Feature“, in jeder Sprache). Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
 Zeitstempel, Token-Zahlen, Modell, Branch, Projektpfad und aus `meta.json` nur `agentType` und `toolUseId`, aus
 `guard-log.jsonl` nur `toolUseId`, `subagent_type`, `family`, `lage` und `factor`. Nachrichtentext und Auftragstext (`description`)
 werden nie gelesen oder ausgegeben. Gewichtung, Dedupe und Subagent-Erkennung wie bei `--baseline`.
@@ -144,7 +145,7 @@ tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 | `features[].weighted`, `raw` | Summe des Postens |
 | `features[].main`, `.subagent` | `weighted`, `raw` und `families.<familie>` mit `weighted` und `raw` |
 | `roles[]` | je Rolle und Modellfamilie (nur Subagenten), absteigend nach `weighted` |
-| `roles[].role`, `.family` | `agentType` (oder `unbekannt`) und `opus`, `sonnet`, `haiku`, `other`, `unknown` |
+| `roles[].role`, `.family` | `agentType` (oder `unbekannt`) und `opus`, `sonnet`, `haiku`, `fable`, `other`, `unknown` |
 | `roles[].agents` | Zahl der Subagenten-Transkripte |
 | `roles[].weighted`, `raw` | Summe der Rolle in dieser Familie |
 | `roles[].lagen` | Zahl der Läufe je Lage beim Start (`lage` aus dem `guard-log`), leer ohne Eintrag |
@@ -180,7 +181,7 @@ ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
 | `files` | gelesene Session-Logs |
 | `total_weighted` | gewichtete Tokens insgesamt |
 | `roles.main`, `roles.subagent` | `weighted`, `share` (Anteil an allen gewichteten Tokens, 0 bis 1) und `families` |
-| `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
+| `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `fable`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
 | `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
 
 ## `mcp`: Server für Agenten
@@ -197,8 +198,8 @@ Kommando:
 | `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 
 `reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück.
-`budget_status` schreibt
-wie `budget --json` gegebenenfalls `budget.json` neu; sonst ändert der Server nichts. Die Lesart für Agenten
+`budget_status` und `reserve` erneuern
+wie `budget --json` den Cache `budget.json`, wenn er veraltet ist; sonst ändert der Server nichts. Die Lesart für Agenten
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
 (`instructions`). Registrierung: [installation.md](installation.md).
 
@@ -212,9 +213,14 @@ nie. Jeder Fehler endet still mit Exit 0, auch eine kaputte Installation.
 |---|---|
 | unbekannt, Woche noch zu früh, oder `agent_guard_enabled` aus | nichts (in einer frühen Woche zählt nur ein erreichtes Limit) |
 | Prognose ≥ 90 %, nicht knapp | Hinweis |
-| knapp und (Opus-Lauf oder schon `agent_parallel_threshold` Subagenten laufen) | Rückfrage |
+| knapp und (teures Modell oder schon `agent_parallel_threshold` Subagenten laufen) | Rückfrage |
 | knapp, sonst | Hinweis |
 | ein Fenster am Limit | Rückfrage mit Begründung |
+
+**Teures Modell:** jede ermittelte Familie außer `haiku` und `sonnet`, also `opus`, `fable` und `other` (eine fremde
+oder neue Modell-ID). Ist das Modell nicht ermittelbar (`unknown`), wirken nur Limit und Zahl paralleler Läufe.
+Die Bremse hängt bewusst nicht von `decision_allowed` ab: Sie richtet sich nach dem knapperen Fenster, und ein
+erreichtes Limit oder eine knappe Lage fragt auch bei geringer Konfidenz.
 
 Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung, vor dem Start nachzufragen.
 

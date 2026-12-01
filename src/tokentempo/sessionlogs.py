@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set
 
+from .jsonio import nonempty_str
 from .sources import parse_timestamp
 
 HISTORY_WEEKS = 12
@@ -67,10 +68,6 @@ def _weight(tokens: Dict[str, int]) -> float:
             + CACHE_READ_WEIGHT * tokens["cache_read_input_tokens"])
 
 
-def _text(value: object) -> Optional[str]:
-    return value if isinstance(value, str) and value else None
-
-
 def iter_usage(path: Path) -> Iterable[UsageEntry]:
     """Yield one entry for every assistant response with usage in a session log."""
     in_subagents = "subagents" in path.parts
@@ -93,8 +90,8 @@ def iter_usage(path: Path) -> Iterable[UsageEntry]:
                 continue
             key = f"{message.get('id')}:{record.get('requestId')}" if message.get("id") else None
             tokens = _raw_tokens(usage)
-            yield UsageEntry(key, ts, _weight(tokens), _text(message.get("model")), _text(record.get("gitBranch")),
-                             record.get("isSidechain") is True or in_subagents, _text(record.get("cwd")), tokens,
+            yield UsageEntry(key, ts, _weight(tokens), nonempty_str(message.get("model")), nonempty_str(record.get("gitBranch")),
+                             record.get("isSidechain") is True or in_subagents, nonempty_str(record.get("cwd")), tokens,
                              path)
 
 

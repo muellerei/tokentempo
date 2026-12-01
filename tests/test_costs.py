@@ -5,35 +5,19 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-from helpers import TempHomeTestCase
+from helpers import DAY, SECRET, TempHomeTestCase, iso, response
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
+from tokentempo.config import Config  # noqa: E402
 from tokentempo import app, costs, mcp, paths  # noqa: E402
-
-DAY = 86400
-# weight per response: 10 + 5 + 20 + 0.1 * 100 = 45
-USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100}
-SECRET = "geheimer Auftragstext"
-
-
-def iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def response(ts: float, msg_id: str, model: str, branch: "str | None" = "feat-a", cwd: str = "/work/app",
-             sidechain: bool = False) -> dict:
-    record = {"timestamp": iso(ts), "requestId": "r-" + msg_id, "cwd": cwd, "isSidechain": sidechain,
-              "message": {"id": msg_id, "model": model, "usage": USAGE, "content": SECRET}}
-    if branch is not None:
-        record["gitBranch"] = branch
-    return record
+from tokentempo.i18n import Translator  # noqa: E402
 
 
 def write_lines(path: Path, records: list) -> None:
@@ -126,7 +110,7 @@ class FeatureTests(Fixture):
 
     def test_no_message_content_in_output(self) -> None:
         self.assertNotIn(SECRET, json.dumps(self.report))
-        self.assertNotIn(SECRET, costs.format_table(self.report))
+        self.assertNotIn(SECRET, costs.format_table(self.report, Translator("de")))
         self.assertNotIn("Auftragstext", json.dumps(self.report))
 
 
@@ -205,6 +189,9 @@ class OutputTests(Fixture):
         patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
         patcher.start()
         self.addCleanup(patcher.stop)
+        language = mock.patch("tokentempo.app.detect_language", return_value="de")  # no real `defaults` call
+        language.start()
+        self.addCleanup(language.stop)
 
     def test_table_has_features_and_roles(self) -> None:
         text = self.run_cli()
@@ -213,11 +200,30 @@ class OutputTests(Fixture):
         self.assertNotIn(SECRET, text)
         self.assertNotIn("\u2014", text)
 
+    def test_table_cells_carry_no_control_or_bidi_characters(self) -> None:
+        bad = "x\x1b]0;X\x07y\nz\u202eq\x9b"
+        data = json.loads(json.dumps(self.report))
+        for feature in data["features"]:
+            feature["project"] = "/work/" + bad
+            if feature["feature"] == "feat-a":
+                feature["feature"] = "br" + bad
+        for role in data["roles"]:
+            role["role"] = "ro" + bad
+        plain = costs.format_table(json.loads(json.dumps(self.report)), Translator("de"))
+        text = costs.format_table(data, Translator("de"))
+        self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
+        self.assertIsNone(re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]", text))
+        self.assertIn("br" + "x?]0;X?y?z?q?", text)
+
     def test_json_option_and_days(self) -> None:
         data = json.loads(self.run_cli("--json"))
         self.assertEqual(data["window_days"], 14)
         self.assertEqual(json.loads(self.run_cli("--json", "--days", "1.5"))["window_days"], 1.5)
         self.assertNotIn(SECRET, json.dumps(data))
+
+    def test_whole_days_are_an_int_in_json(self) -> None:
+        self.assertIn('"window_days": 7,', self.run_cli("--json", "--days", "7"))
+        self.assertIn('"window_days": 1.5,', self.run_cli("--json", "--days", "1.5"))
 
     def test_invalid_days_rejected(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -232,6 +238,32 @@ class OutputTests(Fixture):
         text = self.run_cli()
         self.assertIn("angefordert", text)
         self.assertIn("1,4", text)
+
+    def test_english_table(self) -> None:
+        from unittest import mock
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            text = self.run_cli()
+            short = self.run_cli("--days", "1.5")
+        self.assertIn("Costs of the last 14 days (weighted tokens, cache reads at 0.1), total", text)
+        self.assertIn("Costs of the last 1.5 days", short)
+        for expected in ("Project", "Main session", "Subagents", "requested", "Factor", "no feature", "no branch"):
+            self.assertIn(expected, text)
+        self.assertIn("1.4", text)  # decimal point
+        self.assertNotIn("ohne Feature", text)
+        self.assertNotIn("angefordert", text)
+
+    def test_german_table_uses_decimal_comma_and_dots_for_thousands(self) -> None:
+        text = self.run_cli("--days", "1.5")
+        self.assertIn("Kosten der letzten 1,5 Tage (gewichtete Tokens, Cache-Lesen mit 0,1), gesamt", text)
+        data = costs.report(now=self.now, roots=[self.root])
+        big = dict(data, total_weighted=1234567.0)
+        self.assertIn("gesamt 1.234.567", costs.format_table(big, Translator("de")))
+        self.assertIn("total 1,234,567", costs.format_table(big, Translator("en")))
+
+    def test_table_without_data(self) -> None:
+        empty = costs.report(now=self.now, roots=[])
+        self.assertIn("(keine Daten)", costs.format_table(empty, Translator("de")))
+        self.assertIn("(no data)", costs.format_table(empty, Translator("en")))
 
     def test_help_texts(self) -> None:
         buffer = io.StringIO()
@@ -265,6 +297,9 @@ class ReserveTests(TempHomeTestCase):
         patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
         patcher.start()
         self.addCleanup(patcher.stop)
+        language = mock.patch("tokentempo.app.detect_language", return_value="de")  # no real `defaults` call
+        language.start()
+        self.addCleanup(language.stop)
 
     def state(self, used: float = 40.0, forecast: float = 80.0, lage: str = "onpace", history: bool = True) -> None:
         """Snapshot, budget file and (optionally) session history of a week that is half over."""
@@ -336,6 +371,48 @@ class ReserveTests(TempHomeTestCase):
         self.assertIn("Reserve 10 % des Wochenlimits", text)
         self.assertIn("Wochenfaktor danach: 1,25, jetzt 1,5", text)
         self.assertNotIn("Schätzung", text)
+
+    def test_estimate_line_carries_no_control_characters_from_the_branch(self) -> None:
+        data = {"estimate": True, "branch": "b\x1b[2J\nfake\u202e", "feature_tokens": 1, "window_days": 14,
+                "features_measured": 6, "min_features": 5, "status": "unknown"}
+        text = app.reserve_text(data, Config(language="de"))
+        self.assertEqual(len(text.splitlines()), 2)  # estimate line plus the unknown-budget line
+        self.assertIn("b?[2J?fake?", text.splitlines()[0])
+        self.assertIsNone(re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e]", text))
+
+    def test_text_output_in_english(self) -> None:
+        from unittest import mock
+        self.state()
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            text = self.run_cli("--reserve", "10")
+        self.assertIn("Reserve 10 % of the weekly limit", text)
+        self.assertIn("Week factor afterwards: 1.25, now 1.5", text)
+        self.assertNotIn("Wochen", text)
+
+    def test_estimate_text_in_both_languages(self) -> None:
+        from unittest import mock
+        self.state()
+        self.features(["f1", "f2", "f3", "f4"])
+        german = self.run_cli("--reserve-like", "f1")
+        self.assertIn("gemessene Features (mindestens 5)", german)
+        self.assertIn("keine Grundlage: kein Zahlenwert.", german)
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            english = self.run_cli("--reserve-like", "f1")
+        self.assertIn("measured features (at least 5)", english)
+        self.assertIn("no basis: no figure.", english)
+        self.assertNotIn("keine", english)
+
+    def test_estimate_with_a_figure_in_both_languages(self) -> None:
+        from unittest import mock
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        german = self.run_cli("--reserve-like", "f1")
+        self.assertIn("(grobe Schätzung)", german)
+        self.assertIn("Anteil: Branch-Tokens ÷ typische Woche (168.000 Tokens", german)
+        with mock.patch("tokentempo.app.detect_language", return_value="en"):
+            english = self.run_cli("--reserve-like", "f1")
+        self.assertIn("(rough estimate)", english)
+        self.assertIn("Share: branch tokens ÷ typical week (168,000 tokens", english)
 
     def test_invalid_share_is_a_parser_error(self) -> None:
         for value in ("-5", "101", "abc", "nan"):
@@ -458,6 +535,13 @@ class ReserveTests(TempHomeTestCase):
         self.features(["f1", "f2", "f3", "f4", "f5"])
         data = json.loads(self.run_cli("--reserve-like", "f1", "--days", "0.5", "--json"))
         self.assertEqual((data["status"], data["window_days"]), ("no_basis", 0.5))
+
+    def test_whole_days_are_an_int_in_the_reserve(self) -> None:
+        self.state()
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--days", "7", "--json"))
+        self.assertIsInstance(data["window_days"], int)
+        self.assertEqual(data["window_days"], 7)
 
     # --- MCP
 

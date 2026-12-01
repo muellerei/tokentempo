@@ -7,13 +7,11 @@ The schema is documented in docs/cli.md; changing it means bumping SCHEMA_VERSIO
 
 from __future__ import annotations
 
-import fcntl
 import math
 import statistics
-import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import paths
+from . import locking, paths
 from .config import Config
 from .forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, ROOM_FACTOR,
                        WEEK_HOURS, Forecast, estimate_log_weeks, pace_factor)
@@ -28,7 +26,6 @@ FACTOR_MARGIN = 0.05
 HINT_PCT = 90.0
 HINT_MARGIN = 2.0
 FIVE_HOUR_MIN_ELAPSED_PCT = 20.0  # the linear 5-hour forecast swings too much before this
-LOCK_WAIT_SECONDS = 1.0  # the statusline must not hang on a stuck writer
 
 UNKNOWN: Dict[str, Any] = {"version": SCHEMA_VERSION, "status": "unknown"}
 
@@ -179,40 +176,24 @@ def update_budget(snapshot: Optional[Snapshot], now: float, config: Config, chan
     `changed` says whether the snapshot changed since the last call; without a change and with a recent file,
     the forecast is not recomputed (keeps the statusline fast).
     """
-    lock_path = paths.data_dir() / "budget.lock"
-    with open(lock_path, "a") as lock:
-        if not _acquire(lock):
-            return _read_file() or _unknown()
-        try:
-            previous = _read_file()
-            written_at = float(previous.get("written_at") or 0) if previous else 0.0
-            recent = now - written_at < WRITE_INTERVAL_SECONDS
-            if previous is not None and recent and not changed:
-                return previous
-            if snapshot is not None and forecasts is None:
-                week, five, _ = build_forecasts(snapshot, now)
-            else:
-                week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
-            result = compute_budget(snapshot, week, five, previous, config, now)
-            if previous is not None and recent and _significant(previous) == _significant(result):
-                return previous
-            result["written_at"] = int(now)
-            write_json_atomic(paths.budget_file(), result)
-            return result
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-
-
-def _acquire(lock: Any) -> bool:
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.02)
+    with locking.exclusive(paths.data_dir() / "budget.lock") as held:
+        if not held:
+            return _as_seen(_read_file(), now, config)  # a stale "ok" must not pass as fresh
+        previous = _read_file()
+        written_at = float(previous.get("written_at") or 0) if previous else 0.0
+        recent = now - written_at < WRITE_INTERVAL_SECONDS
+        if previous is not None and recent and not changed:
+            return previous
+        if snapshot is not None and forecasts is None:
+            week, five, _ = build_forecasts(snapshot, now)
+        else:
+            week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
+        result = compute_budget(snapshot, week, five, previous, config, now)
+        if previous is not None and recent and _significant(previous) == _significant(result):
+            return previous
+        result["written_at"] = int(now)
+        write_json_atomic(paths.budget_file(), result)
+        return result
 
 
 def read_budget(now: float, config: Config) -> Dict[str, Any]:

@@ -11,7 +11,7 @@ import json
 import sys
 from typing import Any, Callable, Dict, Optional, TextIO
 
-from . import __version__, app
+from . import __version__, app, costs
 
 # Newest first; an unknown requested version gets the newest.
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -34,7 +34,7 @@ _RESERVE_ARGS = {
         "branch": {"type": "string", "description": "Feature branch whose share is estimated from its tokens."},
         "project": {"type": "string", "description": "Only with branch: project directory (default: the "
                                                       "server's working directory if the branch is ambiguous)."},
-        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": 3650,
+        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": costs.MAX_DAYS,
                  "description": "Only with branch: window in days (default 14)."},
     },
     "additionalProperties": False,
@@ -136,7 +136,7 @@ def serve(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> No
             continue
         try:
             message = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
             response: Optional[Dict[str, Any]] = _error(None, -32700, "Parse error")
         else:
             response = handle(message)

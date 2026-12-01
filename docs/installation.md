@@ -29,6 +29,7 @@ ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner au
 ```
 
 In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit den Werkzeugen `budget_status`, `costs`, `reserve` und `rhythm`.
+Hinweis: `costs` und `reserve` geben jedem verbundenen Agenten Projektpfade und Branch-Namen aller Projekte im Fenster samt Token-Summen (kein Nachrichteninhalt). Mit `--scope user` gilt das für jede Sitzung; wer das nicht will, registriert mit `--scope project` oder `local` (siehe `datenschutz.md`).
 Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
 
 ## Bremse einrichten
@@ -58,6 +59,19 @@ nicht, weil die Bridge kein Agent-Ereignis weiterreicht.
 bash ~/Documents/tokentempo/uninstall.sh          # Daten bleiben
 bash ~/Documents/tokentempo/uninstall.sh --purge  # alles löschen
 ```
+
+`uninstall.sh` entfernt nur, was `install.sh` angelegt hat. MCP-Server, Skill-Link und Bremse hast du von Hand
+eingerichtet (siehe oben), also nimmst du sie auch von Hand zurück:
+
+```bash
+claude mcp remove --scope user tokentempo
+rm ~/.claude/skills/tokentempo   # nur der Link (ohne Schrägstrich am Ende), nicht der Ordner im Repo
+```
+
+Die Bremse ist der `PreToolUse`-Eintrag mit dem Matcher `Agent`, dessen Kommando `tokentempo guard` aufruft: ihn aus
+`~/.claude/settings.json` entfernen, bei einem Rollout-Werkzeug dort. Bleibt er stehen, schadet er nicht: Fehlt das
+Programm, endet der Hook mit Exit 0. Ohne Entfernen aus den Einstellungen lässt er sich auch mit
+`tokentempo config agent_guard_enabled false` abschalten (solange der Kern noch installiert ist).
 
 ## Fehlerbehebung
 

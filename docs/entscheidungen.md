@@ -99,12 +99,24 @@ Kommando und Werkzeug dasselbe JSON behalten. Summen über alle Posten, nur die 
 (MCP-Antwort samt Hülle 17.465). Deshalb Standard 10. Der Bericht selbst bleibt vollständig, `reserve-like` liest ihn
 ungekürzt, die Kürzung geschieht erst bei der Ausgabe.
 
+## Cache der Detailansicht
+
+Die Kosten der Detailansicht (7 Tage, 5 Posten je Liste) liegen 15 Minuten in `costs-cache.json`. Gemessen kalt
+3 bis 6 s bei rund 8 GB Session-Logs, mit Cache unter 0,1 s. Gewählt: Cache statt kürzerem Fenster, weil die
+Detailansicht nur per Klick läuft und die Zahl für 7 Tage gelten soll; eine Verzögerung von bis zu 15 Minuten ist dort
+unkritisch. Ohne Cache würde jede Detailansicht alle Verläufe neu lesen.
+
 ## Bekannte Grenzen
 
 - `costs` und `reserve` mit großem `days` (bis 3650) lesen alle Transkripte: gemessen 26,6 s für 3650 Tage gegenüber
   6,6 s für 14 Tage. Der MCP-Server antwortet in dieser Zeit nicht auf andere Anfragen.
-- Ein abgelehnter oder gescheiterter Agent-Start zählt bis zu 60 s als laufend, weil die Bremse das Log vor der
-  Entscheidung schreibt und es dann keine `meta.json` dazu gibt.
+- Ein abgelehnter oder gescheiterter Agent-Start zählt bis zu 60 s als laufend, weil die Bremse das Log vor dem
+  Start schreibt und es dann keine `meta.json` dazu gibt.
+- Eine Zeile in den Session-Logs mit `Infinity` als Token-Zahl oder Zeitstempel bricht den Kostenbericht ab, auch den
+  Abschnitt „Kosten“ der Detailansicht. Claude Code schreibt solche Werte nicht; der Startverlauf liest dieselben
+  Logs und hätte dieselbe Grenze.
+- `detail.html` ist für alle Benutzer des Macs lesbar (0644) und enthält seit dem Abschnitt „Kosten“ Projektordner,
+  Branch- und Rollennamen. `costs-cache.json` mit den vollen Pfaden ist nur für den Besitzer lesbar (0600).
 
 ## Offene Punkte
 

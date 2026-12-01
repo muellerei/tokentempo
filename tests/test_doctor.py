@@ -260,6 +260,39 @@ class ReportTests(DoctorTestCase):
             self.assertGreater(len(text.splitlines()), len(doctor.CHECKS))
             self.assertNotIn("doctor.", text)  # no raw translation key
 
+    def assert_unreadable(self, data: dict, check_id: str) -> None:
+        item = {c["id"]: c for c in data["checks"]}[check_id]
+        self.assertEqual((item["status"], item["code"]), ("error", "unreadable"))
+        self.assertTrue(item["message"] and item["fix"])
+        self.assertEqual(data["status"], "error")
+
+    def test_unreadable_claude_dir_is_an_error_not_a_traceback(self) -> None:
+        self.claude.chmod(0)
+        try:
+            self.assertEqual(app.doctor(home=self.home, now=self.now)[0], 1)
+            data = json.loads(app.doctor(as_json=True, home=self.home, now=self.now)[1])
+        finally:
+            self.claude.chmod(0o755)
+        self.assert_unreadable(data, "skill")
+
+    def test_huge_timestamp_in_guard_log_is_an_error_not_a_traceback(self) -> None:
+        paths.guard_log_file().parent.mkdir(parents=True, exist_ok=True)
+        paths.guard_log_file().write_text(json.dumps({"ts": 1e300}) + "\n", encoding="utf-8")
+        data = json.loads(app.doctor(as_json=True, home=self.home, now=self.now)[1])
+        self.assert_unreadable(data, "log")
+        self.assertNotIn("1e", json.dumps(data))
+        paths.config_file().write_text(json.dumps({"language": "de"}), encoding="utf-8")
+        self.assertIn("Nicht lesbar", app.doctor(home=self.home, now=self.now)[1])
+
+    def test_a_failing_check_does_not_stop_the_others(self) -> None:
+        for error in (OSError, ValueError, OverflowError, RecursionError):
+            with self.subTest(error=error.__name__), mock.patch.dict(
+                    doctor._CHECK_FUNCTIONS, {"mcp": mock.Mock(side_effect=error("secret-content"))}):
+                data = json.loads(app.doctor(as_json=True, home=self.home, now=self.now)[1])
+                self.assertEqual([c["id"] for c in data["checks"]], list(doctor.CHECKS))
+                self.assert_unreadable(data, "mcp")
+                self.assertNotIn("secret-content", json.dumps(data))
+
     def test_every_message_key_exists_in_both_languages(self) -> None:
         from tokentempo.i18n import STRINGS
         for key in doctor.message_keys():

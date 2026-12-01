@@ -328,7 +328,7 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                           "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
     return {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
             "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"],
-            "families": {fam: _rounded(b) for fam, b in sorted(by_family.items())},
+            "families": _families(by_family),
             "main": {**_rounded(by_part["main"]), "families": _families(part_families["main"])},
             "subagent": {**_rounded(by_part["subagent"]), "families": _families(part_families["subagent"])},
             "features": feature_list, "roles": role_list}

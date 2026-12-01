@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -147,15 +148,23 @@ def _warning_kind(budget_state: Optional[Dict[str, object]], now: float, config:
         return None
 
 
+_MAX_LIMIT_AHEAD_SECONDS = 8 * 86400  # the longest window is a week
+
+
 def _limit_at_of(budget_state: Optional[Dict[str, object]], now: float) -> Optional[float]:
-    """Expected limit time of the tightest window, or None if it is missing or already past."""
+    """Expected limit time of the tightest window; None if missing, past or not within the next 8 days.
+
+    budget.json is a file anyone can edit, and the statusline must not fail on its content.
+    """
     try:
         windows = (budget_state or {}).get("windows") or {}
         entry = windows.get((budget_state or {}).get("tightest")) or {}
         value = entry.get("limit_at")
     except (AttributeError, TypeError):
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= now:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not now < value <= now + _MAX_LIMIT_AHEAD_SECONDS:
         return None
     return float(value)
 
@@ -564,19 +573,21 @@ def costs_compare(days: object = None, now: Optional[float] = None) -> Dict[str,
     if not costs.valid_baseline(saved):
         return {"status": "invalid_baseline"}
     window = days if days is not None else saved["window_days"]
-    return costs.compare_baseline(saved, costs.baseline(now=now, days=window))
+    return costs.compare_baseline(saved, costs.baseline(now=now, days=costs.whole_days(window)))
 
 
-def costs_compare_json(days: object = None, now: Optional[float] = None) -> str:
+def costs_compare_json(data: Dict[str, object]) -> str:
     """Comparison as JSON (same output for `costs --compare-baseline --json` and the MCP tool)."""
-    return json.dumps(costs_compare(days, now), ensure_ascii=False)
+    return json.dumps(data, ensure_ascii=False)
 
 
-def costs_compare_text(days: object = None, now: Optional[float] = None, config: Optional[Config] = None) -> str:
-    data = costs_compare(days, now)
+def costs_compare_text(data: Dict[str, object], config: Optional[Config] = None) -> str:
     t = Translator(detect_language((config or load_config()).language))
-    return {"no_baseline": lambda: t("costs.cmp_none"),
-            "invalid_baseline": lambda: t("costs.cmp_invalid")}.get(data["status"], lambda: costs.format_compare(data, t))()
+    if data["status"] == "no_baseline":
+        return t("costs.cmp_none")
+    if data["status"] == "invalid_baseline":
+        return t("costs.cmp_invalid")
+    return costs.format_compare(data, t)
 
 
 def costs_report(days: float = costs.REPORT_DAYS, limit: object = costs.DEFAULT_LIMIT,

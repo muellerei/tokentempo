@@ -208,7 +208,7 @@ ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
 | `files` | gelesene Session-Logs |
 | `total_weighted` | gewichtete Tokens insgesamt |
 | `roles.main`, `roles.subagent` | `weighted`, `share` (Anteil an allen gewichteten Tokens, 0 bis 1) und `families` |
-| `families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `fable`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
+| `roles.<rolle>.families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `fable`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
 | `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
 
 ## `costs --compare-baseline`: Vergleich mit der Baseline
@@ -227,7 +227,7 @@ JSON, dasselbe liefert das MCP-Werkzeug `baseline_compare` (Eingabe `days`):
 | `status` | `ok`, `no_baseline` (keine `baseline.json`) oder `invalid_baseline` (Datei unlesbar oder unvollständig); dann steht nur dieses Feld da, das Kommando endet mit Exit 1 |
 | `baseline`, `current` | `generated_at`, `since`, `window_days` der beiden Fenster |
 | `roles.main`, `roles.subagent` | `before`, `now` (Anteil an allen gewichteten Tokens, 0 bis 1, wie in der Baseline), `diff_pp` (Differenz in Prozentpunkten, auf 2 Stellen gerundet) und `families` |
-| `families.<familie>` | `before`, `now`, `diff_pp` je Familie; eine Familie, die nur auf einer Seite vorkommt, steht auf der anderen mit 0 |
+| `roles.<rolle>.families.<familie>` | `before`, `now`, `diff_pp` je Familie; eine Familie, die nur auf einer Seite vorkommt, steht auf der anderen mit 0 |
 
 ## `mcp`: Server für Agenten
 
@@ -315,10 +315,10 @@ beginnt bei `oldest_ts`.
 
 ## `doctor`: Einrichtung prüfen
 
-Prüft, ob alles verdrahtet ist, was das Budget für Agenten braucht, und ändert nichts. Je Punkt steht ok, Warnung oder
+Prüft, ob alles verdrahtet ist, was das Budget für Agenten braucht, und schreibt nichts (höchstens legt es, wie jedes Kommando, den leeren Datenordner an). Je Punkt steht ok, Warnung oder
 Fehler, bei Warnung und Fehler dazu ein Satz, was zu tun ist. Exit-Code 0 bei ok und Warnungen, 1 bei mindestens einem
 Fehler. Ohne `--json` eine Tabelle (Sprache nach der Einstellung `language`), mit `--json` ein Objekt mit `version`,
-`status` (der schlechteste Wert) und `checks` (je Punkt `id`, `status`, `code`, `message`, bei Warnung und Fehler `fix`).
+`status` (der schlechteste Wert) und `checks` (je Punkt `id`, `status`, `code`, `message`, bei Warnung und Fehler `fix`). Kann ein Punkt seine Dateien nicht lesen (Rechte, unbrauchbarer Inhalt), steht er auf Fehler mit `code` `unreadable` und einem allgemeinen Text ohne Inhalt der Datei; die anderen Punkte laufen weiter.
 
 | `id` | Geprüft | Fehler | Warnung |
 |---|---|---|---|

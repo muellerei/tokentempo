@@ -55,7 +55,7 @@ tokentempo doctor --json   # für Maschinen
 ```
 
 `doctor` prüft Hook, Berechtigung für `budget --json` (Eintrag `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), MCP-Server,
-Bremse, `budget.json`, Statusline, Skill-Link und das Log der Bremse. Exit-Code 1 bei einem Fehler, sonst 0. Nach dem
+Bremse, `budget.json`, Statusline, Skill-Link und das Log der Bremse. Es schreibt nichts, legt höchstens den leeren Datenordner an (wie jedes Kommando). Exit-Code 1 bei einem Fehler, sonst 0. Nach dem
 Eintragen des Hooks zeigt es eine Warnung, bis in einer neu gestarteten Sitzung ein Subagent gestartet wurde: Eine
 bereits laufende Sitzung kennt den neuen Hook nicht. Details: [cli.md](cli.md).
 

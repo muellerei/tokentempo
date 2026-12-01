@@ -33,6 +33,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "log": {"ok": OK, "none": OK, "restart": WARNING},
 }
 CHECKS = tuple(CODES)
+UNREADABLE = "unreadable"  # any check can end this way (see ``_run_check``); texts: doctor.unreadable[.fix]
 
 
 @dataclass
@@ -194,10 +195,22 @@ _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": c
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log}
 
 
+def _run_check(name: str, ctx: Context) -> Dict[str, Any]:
+    """One check; whatever it cannot read or show ends as an error without any content of the file."""
+    try:
+        result = _CHECK_FUNCTIONS[name](ctx)
+        last = result["detail"].get("last")
+        if last is not None:
+            time.localtime(last)  # a stamp the clock cannot show would fail later, when the text is made
+        return result
+    except (OSError, ValueError, OverflowError, RecursionError):
+        return {"id": name, "status": ERROR, "code": UNREADABLE, "detail": {}}
+
+
 def run(home: Optional[Path] = None, now: Optional[float] = None, config: Optional[Config] = None) -> Dict[str, Any]:
     """All checks plus the overall status (the worst one)."""
     ctx = Context.build(home, now, config)
-    checks = [_CHECK_FUNCTIONS[name](ctx) for name in CHECKS]
+    checks = [_run_check(name, ctx) for name in CHECKS]
     overall = ERROR if any(c["status"] == ERROR for c in checks) else WARNING if any(
         c["status"] == WARNING for c in checks) else OK
     return {"version": 1, "status": overall, "checks": checks}
@@ -206,7 +219,8 @@ def run(home: Optional[Path] = None, now: Optional[float] = None, config: Option
 def message_keys() -> List[str]:
     """Every translation key the texts need (for the test that both languages have them)."""
     keys = ["doctor.check", "doctor.status", "doctor.finding", "doctor.fix", "doctor.summary.ok",
-            "doctor.summary.warning", "doctor.summary.error", "doctor.s.ok", "doctor.s.warning", "doctor.s.error"]
+            "doctor.summary.warning", "doctor.summary.error", "doctor.s.ok", "doctor.s.warning", "doctor.s.error",
+            f"doctor.{UNREADABLE}", f"doctor.{UNREADABLE}.fix"]
     for check, codes in CODES.items():
         keys.append(f"doctor.name.{check}")
         for code, status in codes.items():
@@ -222,6 +236,8 @@ def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
     detail["when"] = t.when(last) if isinstance(last, (int, float)) else ""
     if "age" in detail:
         detail["age"] = t.duration(detail["age"])
+    if check["code"] == UNREADABLE:
+        return t(f"doctor.{UNREADABLE}{suffix}")
     return t(f"doctor.{check['id']}.{check['code']}{suffix}", **detail)
 
 

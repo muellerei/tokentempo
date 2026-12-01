@@ -40,7 +40,7 @@ messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln); die Zeitangabe kommt a
 8. **Frühere Wochen:** Endstände; geschätzte Wochen schraffiert mit „~“.
 9. **Dein Rhythmus:** Heatmap Wochentag × Uhrzeit.
 10. **Bremse:** wie oft die Bremse bei Subagent-Starts der letzten 7 Tage nichts tat, einen Hinweis gab oder nachfragte, je Entscheidung und je angeforderter Familie; ohne Starts ein kurzer Hinweis.
-11. **Kosten:** die letzten 7 Tage in gewichteten Tokens: Modellmix (Anteil je Modellfamilie, Hauptsitzung und Subagenten getrennt), die 5 größten Posten je Feature (Projektordner und Branch, nur der letzte Ordnername) und je Rolle; ohne Kosten ein kurzer Hinweis. Die Daten kommen aus derselben Auswertung wie `tokentempo costs --json`. Das Lesen der Verläufe dauert einige Sekunden (gemessen rund 3 s je Aufruf), deshalb gilt das Ergebnis 15 Minuten aus `costs-cache.json`; innerhalb dieser Zeit erzeugt `tokentempo detail` die Seite ohne Mehraufwand, das Fenster der Kosten hinkt dann bis zu 15 Minuten nach.
+11. **Kosten:** die letzten 7 Tage in gewichteten Tokens: Modellmix (Anteil je Modellfamilie, Hauptsitzung und Subagenten getrennt), die 5 größten Posten je Feature (Projektordner und Branch, nur der letzte Ordnername) und je Rolle; ohne Kosten ein kurzer Hinweis. Die Daten kommen aus derselben Auswertung wie `tokentempo costs --json`. Das Lesen der Verläufe dauert einige Sekunden (gemessen kalt 3 bis 6 s je Aufruf), deshalb gilt das Ergebnis 15 Minuten aus `costs-cache.json`; innerhalb dieser Zeit erzeugt `tokentempo detail` die Seite ohne Mehraufwand, das Fenster der Kosten hinkt dann bis zu 15 Minuten nach.
 12. **Fuß:** Quelle und Alter der Daten, Zeitpunkt der letzten Abfrage, „Aktualisieren“.
 
 ## Dock

@@ -7,7 +7,7 @@ import time
 from unittest import mock
 
 from helpers import TempHomeTestCase, WEEK
-from tokentempo import app, budget
+from tokentempo import app, budget, paths
 from tokentempo.config import Config
 from tokentempo.model import Snapshot, Window
 
@@ -53,6 +53,22 @@ class ChainedStatuslineTests(TempHomeTestCase):
     def test_broken_warning_keeps_the_statusline(self) -> None:
         with mock.patch("tokentempo.budget.warning", side_effect=RuntimeError("boom")):
             self.assertEqual(self.run_at_half_week(100), "chained")
+
+    def test_unusable_limit_time_in_budget_file_keeps_the_line(self) -> None:
+        now = time.time()
+        config = Config(chain_statusline_command=CHAIN, language="de")
+        line = payload(70, int(now + WEEK / 2))
+        app.handle_statusline(line, config, now)
+        saved = json.loads(paths.budget_file().read_text())
+        tightest = saved["tightest"]
+        self.assertIn("Limit ~", app.handle_statusline(line, config, now))
+        for bad in (1e300, float("inf"), float("nan"), now - 60, now + 9 * 86400):
+            with self.subTest(limit_at=bad):
+                saved["windows"][tightest]["limit_at"] = bad
+                paths.budget_file().write_text(json.dumps(saved))
+                out = app.handle_statusline(line, config, now)
+                self.assertIn("knapp", out)
+                self.assertNotIn("Limit ~", out)
 
     def test_english(self) -> None:
         self.assertIn("▲ tight, brake on", self.run_at_half_week(70, language="en"))

@@ -102,7 +102,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                         "side only count as 0 on the other. status no_baseline or invalid_baseline without a "
                         "usable baseline."),
         "schema": _COMPARE_ARGS,
-        "run": lambda args: app.costs_compare_json(args.get("days")),
+        "run": lambda args: app.costs_compare_json(app.costs_compare(args.get("days"))),
     },
     "reserve": {
         "description": ("Week factor after a planned consumption, same JSON as `tokentempo budget --reserve N "

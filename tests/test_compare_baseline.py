@@ -172,6 +172,25 @@ class CompareCommandTests(CompareTestCase):
         self.assertEqual(json.loads(run("costs", "--compare-baseline", "--json", "--days", "3")[1])
                          ["current"]["window_days"], 3)
 
+    def test_days_option_equals_mcp_days_as_text(self) -> None:
+        self.save(old_baseline())
+        _, out = run("costs", "--compare-baseline", "--json", "--days", "7")
+        response = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": "baseline_compare", "arguments": {"days": 7}}})
+        got = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(json.loads(out)["current"]["window_days"], 7)
+        self.assertIn('"window_days": 7}', out)
+        self.assertIsInstance(json.loads(out)["current"]["window_days"], int)
+        self.assertIsInstance(got["current"]["window_days"], int)
+
+    def test_command_computes_once(self) -> None:
+        self.save(old_baseline())
+        for args in ([], ["--json"]):
+            with self.subTest(args=args), mock.patch("tokentempo.costs.baseline",
+                                                     wraps=costs.baseline) as spy:
+                run("costs", "--compare-baseline", *args)
+                self.assertEqual(spy.call_count, 1)
+
     def test_invalid_combinations_are_parser_errors(self) -> None:
         for args in (["--limit", "5"], ["--project", "/p"], ["--branch", "x"], ["--baseline"], ["--force"],
                      ["--days", "0"]):

@@ -176,7 +176,7 @@ def main(argv: "list[str] | None" = None) -> int:
                 parser.error("costs: --compare-baseline compares everything with the baseline, only --days and "
                              "--json go with it")
             result = app.costs_compare(args.days)
-            print(app.costs_compare_json(args.days) if args.json else app.costs_compare_text(args.days))
+            print(app.costs_compare_json(result) if args.json else app.costs_compare_text(result))
             return 0 if result["status"] == "ok" else 1
         if args.baseline:
             if args.days is not None or args.json or (args.limit, args.project, args.branch) != (None, None, None):

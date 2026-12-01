@@ -399,7 +399,7 @@ def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: 
     week, five, rhythm_data = build_forecasts(snapshot, current)
     target = paths.detail_file()
     target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current,
-                                                   guardstats.report(current)), encoding="utf-8")
+                                    guardstats.report(current)), encoding="utf-8")
     if open_in_browser:
         subprocess.run(["open", str(target)], check=False)
     return str(target)

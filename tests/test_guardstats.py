@@ -51,6 +51,15 @@ class ReportTests(StatsTestCase):
         data = guardstats.report(now=self.now, days=35)
         self.assertEqual((data["starts"], data["window_days"]), (2, 35))
 
+    def test_oldest_ts_is_the_oldest_counted_line_in_the_window(self) -> None:
+        older, newer = self.start(days_ago=5), self.start(days_ago=1)
+        self.log(older, self.start(days_ago=9), newer)
+        self.assertEqual(guardstats.report(now=self.now)["oldest_ts"], older["ts"])
+        self.assertEqual(guardstats.report(now=self.now, days=35)["oldest_ts"], self.now - 9 * 86400)
+
+    def test_oldest_ts_is_null_without_starts(self) -> None:
+        self.assertIsNone(guardstats.report(now=self.now)["oldest_ts"])
+
     def test_lines_without_decision_are_unbekannt(self) -> None:
         old = self.start()
         del old["decision"]

@@ -106,6 +106,11 @@ class LimitAtTests(unittest.TestCase):
         forecast.limit_at = WEEK_RESET - 3600
         self.assertIsNone(compute(week=forecast)["windows"]["week"]["limit_at"])
 
+    def test_limit_at_null_when_limited(self) -> None:
+        forecast = fc(status=STATUS_LIMITED)
+        forecast.limit_at = WEEK_RESET - 3600
+        self.assertIsNone(compute(week=forecast)["windows"]["week"]["limit_at"])
+
     def test_limit_at_after_reset_is_null(self) -> None:
         forecast = fc(status=STATUS_EASE, factor=0.9)
         forecast.limit_at = WEEK_RESET + 60

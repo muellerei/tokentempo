@@ -187,8 +187,9 @@ def record_start(entry: Dict[str, Any], transcript_path: Optional[str], now: flo
     decided: List[Decision] = []
 
     def once(count: int) -> Decision:
-        decided.append(decide(count))
-        return decided[-1]
+        decision = decide(count)
+        decided.append(decision)
+        return decision
 
     try:
         return _count_decide_append(entry, known, now, running, once)[0]

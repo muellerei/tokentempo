@@ -89,9 +89,9 @@ def _previous_window(previous: Optional[Dict[str, Any]], key: str, reset_at: int
 
 
 def _limit_at(forecast: Forecast, reset_at: int) -> Optional[int]:
-    """Expected time the limit is reached (estimate), only when that happens before the reset."""
+    """Expected time the limit is reached (estimate), only when that happens before the reset (not once reached)."""
     limit_at = forecast.limit_at
-    if forecast.status == STATUS_EARLY or limit_at is None or limit_at > reset_at:
+    if forecast.status in (STATUS_EARLY, STATUS_LIMITED) or limit_at is None or limit_at > reset_at:
         return None
     return limit_at
 

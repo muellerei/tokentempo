@@ -37,6 +37,7 @@ def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str
     lagen: Dict[str, int] = {}
     crossing: Dict[str, Dict[str, int]] = {}
     starts = 0
+    oldest: Optional[float] = None
     for line in read_jsonl(paths.guard_log_file()):
         ts = line.get("ts")
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= current - ts <= days * 86400:
@@ -45,12 +46,14 @@ def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str
         decision = decision if decision in DECISIONS else UNKNOWN
         family, lage = _label(line.get("family")), _label(line.get("lage"))
         starts += 1
+        oldest = ts if oldest is None else min(oldest, ts)
         decisions[decision] += 1
         families[family] = families.get(family, 0) + 1
         lagen[lage] = lagen.get(lage, 0) + 1
         row = crossing.setdefault(decision, {})
         row[family] = row.get(family, 0) + 1
-    return {"version": SCHEMA_VERSION, "window_days": costs.whole_days(days), "max_days": MAX_DAYS, "starts": starts,
+    return {"version": SCHEMA_VERSION, "window_days": costs.whole_days(days), "max_days": MAX_DAYS,
+            "oldest_ts": oldest, "starts": starts,
             "decisions": decisions, "families": dict(sorted(families.items())), "lagen": dict(sorted(lagen.items())),
             "decision_by_family": {d: dict(sorted(crossing[d].items())) for d in DECISIONS if d in crossing}}
 

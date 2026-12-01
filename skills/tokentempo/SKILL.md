@@ -41,7 +41,7 @@ Apply every rule, in this order:
 7. **`hint`** per window: its forecast is at or above 90 % of the limit.
 8. **`limit_at`** per window (Unix seconds or `null`): the estimated time the limit is reached at the usual
    pace. It is an estimate; compare it with `reset_at` when you quote it ("limit around Thu 14:00, reset Fri
-   09:00"). `null` means no limit is expected before the reset.
+   09:00"). `null` means no limit is expected before the reset (also `null` when `lage` is `limited`, the limit is already reached).
 
 ## Reading `reserve`
 
@@ -58,7 +58,9 @@ Apply every rule, in this order:
 ## Reading `guard_stats`
 
 - A look back, not a basis for today's decision: it counts what the guard did at subagent starts in the window.
-  Say which window you quote (`window_days`).
+  Say which window you quote (`window_days`). That is the requested window, not the coverage: the log held only 7
+  days before the decision was logged, so the numbers cover the time since `oldest_ts` (oldest counted start,
+  `null` without starts).
 - `decisions`: `none` (did nothing), `hint`, `ask` (question), `ask_unattended` (question without a dialog, which
   came out as a hint), `unbekannt` (lines from before the decision was logged). A high `unbekannt` share means the
   window still reaches back to old lines; do not read it as a decision.

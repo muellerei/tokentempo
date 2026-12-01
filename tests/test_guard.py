@@ -412,6 +412,26 @@ class GuardLogTests(GuardTestCase):
         self.assertEqual(self.decision(result), "ask")  # 2 logged siblings reach the parallel threshold
         self.assertEqual([e["decision"] for e in self.entries()], ["hint", "hint", "ask"])
 
+    def test_failed_log_write_decides_once_and_keeps_the_output(self) -> None:
+        self.budget(week=window("ease", 108, 0.9))
+        expected = self.run_guard(model="opus", tool_use_id="toolu_A")
+        paths.guard_log_file().unlink()
+        real_open, real_decide, calls = open, guard.decide, []
+
+        def failing_open(file, mode="r", *args, **kwargs):
+            if str(file) == str(paths.guard_log_file()) and "a" in mode:
+                raise OSError("disk full")
+            return real_open(file, mode, *args, **kwargs)
+
+        def counting_decide(*args, **kwargs):
+            calls.append(1)
+            return real_decide(*args, **kwargs)
+
+        with mock.patch("builtins.open", failing_open), mock.patch.object(guard, "decide", counting_decide):
+            result = self.run_guard(model="opus", tool_use_id="toolu_A")
+        self.assertEqual(result, expected)
+        self.assertEqual(len(calls), 1)
+
     def test_pruning_runs_at_most_once_a_day(self) -> None:
         self.run_guard(tool_use_id="toolu_A")  # prunes, sets the marker
         old = {"ts": self.now - 36 * 86400, "session_id": "s", "toolUseId": "old"}

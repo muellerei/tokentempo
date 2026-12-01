@@ -74,7 +74,7 @@ Mit Daten:
 | `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
 | `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
 | `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst ab 5 beobachteten Wochen, sonst `null` |
-| `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, gleicher Wert wie `limit_at` in `json`); `null`, wenn das Limit vor `reset_at` nicht erwartet wird und bei `early` |
+| `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, Quelle wie `limit_at` in `json`); `null` bei `early`, bei `limited` (Limit schon erreicht) und wenn er nach `reset_at` läge |
 
 Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
 und den MCP-Werkzeugen `budget_status` und `reserve`, unter einer Dateisperre und
@@ -277,6 +277,7 @@ das Feld `guard_stats` von `json` (Fenster 7 Tage) und der Abschnitt „Bremse�
 |---|---|
 | `version` | Schema, 1 |
 | `window_days`, `max_days` | Länge des Fensters und größtes erlaubtes Fenster (35) |
+| `oldest_ts` | Zeit des ältesten gezählten Starts im Fenster (Unix-Sekunden); `null` ohne Start |
 | `starts` | Zahl der Starts im Fenster |
 | `decisions` | Starts je Entscheidung, immer alle fünf Schlüssel: `none` (nichts), `hint` (Hinweis), `ask` (Rückfrage), `ask_unattended` (Rückfrage ohne Dialog, die als Hinweis ausging), `unbekannt` |
 | `families` | Starts je angeforderter Modellfamilie (`family`; `unknown` heißt: Modell nicht ermittelbar) |
@@ -286,6 +287,10 @@ das Feld `guard_stats` von `json` (Fenster 7 Tage) und der Abschnitt „Bremse�
 Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ein fehlender Wert für `family` oder
 `lage`. Zählt `decisions.unbekannt` noch, stammt es aus Zeilen vor der Umstellung; nach 35 Tagen ist es verschwunden.
 `family` ist die angeforderte Familie (was die Bremse sah), nicht die, in der der Subagent lief.
+
+Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis zur Umstellung nur 7 Tage und führt die
+Entscheidung erst seit ihrer Einführung. `window_days` ist das angefragte Fenster, nicht die Abdeckung; die Abdeckung
+beginnt bei `oldest_ts`.
 
 ## `guard`: Bremse für Subagenten
 

@@ -126,10 +126,11 @@ erneutem `./install.sh`.
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole, Zahlenformate (Dezimalkomma, Tausenderpunkt) |
 | `guardstats.py` | Rückblick auf die Bremse aus `guard-log.jsonl` (Starts je Entscheidung, Familie, Lage); eigenes Modul, damit der Hook `guard.py` klein bleibt |
+| `doctor.py` | Einrichtung prüfen (`doctor`): je Punkt eine Prüffunktion, nur lesend; aus `~/.claude.json` wird nur der Eintrag `tokentempo` gelesen |
 | `render.py` | statische Detailseite (SwiftBar) |
 | `app.py` | Statusline-Hook, Sammler, Bootstrap, JSON-Export, Menü, Einstellungen setzen; `reserve` (Faktor nach einem Verbrauch, gemeinsam für `budget --reserve...` und MCP) |
 
-Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `guard-stats`, `mcp`, `guard`.
+Kommandos in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
 Beschreibung und Schema: [cli.md](cli.md).
 
 ## Technologiestack

@@ -52,6 +52,7 @@ Agents can read the budget and steer their model choice by it. Details: [docs/cl
   budget is tight, never forbids, fails open on any error, and can be switched off with
   `tokentempo config agent_guard_enabled false`.
 - **`tokentempo guard-stats`** shows how often the brake did nothing, hinted or asked at subagent starts (7 to 35 days).
+- **`tokentempo doctor`** checks the setup (hook, permission, MCP server, statusline, skill link, budget file, guard log), read only; exit 1 on an error.
 - **`tokentempo costs --compare-baseline`** shows the current model family shares next to the baseline recorded with `costs --baseline`.
 - **`tokentempo costs`** shows token costs per project, branch and role. `budget --reserve PERCENT` and
   `budget --reserve-like BRANCH` show the pace factor after a planned or feature-like use.

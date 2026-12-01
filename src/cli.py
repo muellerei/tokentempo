@@ -16,6 +16,7 @@ Subcommands:
   costs --compare-baseline  current model family shares next to the baseline
   mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
   guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
+  doctor [--json]   check the setup (hook, permission, MCP, statusline, skill, budget file); exit 1 on an error
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
@@ -127,6 +128,9 @@ def main(argv: "list[str] | None" = None) -> int:
     stats.add_argument("--days", type=_days_up_to(guardstats.MAX_DAYS), default=None, metavar="N",
                        help=f"length of the window in days (default {guardstats.DEFAULT_DAYS}, "
                             f"at most {guardstats.MAX_DAYS})")
+    doctor = command("doctor", "Check the setup: hook for Agent, permission, MCP server, guard switch, budget.json, "
+                               "statusline, skill link, guard log. Read only; exit 1 on an error, 0 on ok or warnings.")
+    doctor.add_argument("--json", action="store_true", help="JSON output instead of the table")
     command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
     command("guard", "PreToolUse hook for Agent: reads the hook JSON from stdin, prints a hint or a question when "
                      "the budget is tight (see docs/installation.md). Always exits 0.")
@@ -160,6 +164,10 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "guard-stats":
         days = args.days if args.days is not None else guardstats.DEFAULT_DAYS
         print(app.guard_stats_json(days) if args.json else app.guard_stats_text(days=days))
+    elif args.command == "doctor":
+        code, text = app.doctor(as_json=args.json)
+        print(text)
+        return code
     elif args.command == "mcp":
         mcp.serve()
     elif args.command == "costs":

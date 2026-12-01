@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import budget, costs, guardstats, paths
+from . import budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, store
@@ -484,6 +484,17 @@ def guard_stats_text(config: Optional[Config] = None, days: object = guardstats.
                      now: Optional[float] = None) -> str:
     return guardstats.format_table(guardstats.report(now, days),
                                    Translator(detect_language((config or load_config()).language)))
+
+
+def doctor(as_json: bool = False, home: Optional[Path] = None, now: Optional[float] = None,
+           config: Optional[Config] = None) -> "tuple[int, str]":
+    """Setup check as (exit code, output): 1 if any item is an error, else 0 (warnings do not fail)."""
+    config = config or load_config()
+    data = doctor_module.run(home=home, now=now, config=config)
+    t = Translator(detect_language(config.language))
+    text = (json.dumps(doctor_module.localized(data, t), ensure_ascii=False) if as_json
+            else doctor_module.format_table(data, t))
+    return (1 if data["status"] == doctor_module.ERROR else 0), text
 
 
 def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":

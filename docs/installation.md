@@ -47,6 +47,18 @@ Wer `~/.claude` über ein Rollout-Werkzeug verteilt, trägt den Eintrag dort ein
 `claude -p` gibt es keinen Dialog, dort kommt stattdessen ein Hinweis an das Modell. Unter OMP läuft die Bremse
 nicht, weil die Bridge kein Agent-Ereignis weiterreicht.
 
+## Prüfen
+
+```bash
+tokentempo doctor          # Tabelle, je Punkt ok, Warnung oder Fehler mit einem Satz zur Behebung
+tokentempo doctor --json   # für Maschinen
+```
+
+`doctor` prüft Hook, Berechtigung für `budget --json` (Eintrag `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), MCP-Server,
+Bremse, `budget.json`, Statusline, Skill-Link und das Log der Bremse. Exit-Code 1 bei einem Fehler, sonst 0. Nach dem
+Eintragen des Hooks zeigt es eine Warnung, bis in einer neu gestarteten Sitzung ein Subagent gestartet wurde: Eine
+bereits laufende Sitzung kennt den neuen Hook nicht. Details: [cli.md](cli.md).
+
 ## App installieren
 
 1. Das Artefakt „TokenTempo“ in der Claude-Desktop-App öffnen, „Als App installieren“.

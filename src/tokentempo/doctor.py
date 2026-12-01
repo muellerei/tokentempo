@@ -1,0 +1,248 @@
+"""Setup check (`tokentempo doctor`): is everything wired that the budget for agents needs?
+
+One check function per item. Each reads only what it needs and changes nothing. ``~/.claude.json`` holds foreign
+data (histories, accounts, other servers): only the entry ``tokentempo`` of ``mcpServers`` is looked at, and no
+other content ends up in a result.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from . import budget, paths
+from .config import Config, load_config
+from .i18n import Translator
+from .jsonio import read_json, read_jsonl
+
+OK, WARNING, ERROR = "ok", "warning", "error"
+
+# id -> {code: status}. Texts: doctor.<id>.<code> (finding) and doctor.<id>.<code>.fix (what to do, not for ok).
+CODES: Dict[str, Dict[str, str]] = {
+    "hook": {"ok": OK, "no_settings": ERROR, "missing": ERROR, "other_path": WARNING, "no_binary": ERROR},
+    "permission": {"ok": OK, "missing": WARNING},
+    "mcp": {"ok": OK, "missing": WARNING},
+    "guard": {"ok": OK, "off": WARNING},
+    "budget": {"ok": OK, "missing": WARNING, "stale": WARNING},
+    "statusline": {"ok": OK, "missing": WARNING},
+    "skill": {"ok": OK, "missing": WARNING},
+    "log": {"ok": OK, "none": OK, "restart": WARNING},
+}
+CHECKS = tuple(CODES)
+
+
+@dataclass
+class Context:
+    home: Path
+    claude_dir: Path
+    now: float
+    config: Config
+    settings_path: Path
+    settings: Optional[Dict[str, Any]]  # None: missing, unreadable or not an object
+
+    @classmethod
+    def build(cls, home: Optional[Path] = None, now: Optional[float] = None,
+              config: Optional[Config] = None) -> "Context":
+        home = Path(home) if home is not None else Path.home()
+        override = os.environ.get("CLAUDE_CONFIG_DIR")  # as guard.user_agents_dir
+        claude_dir = Path(override).expanduser() if override else home / ".claude"
+        settings_path = claude_dir / "settings.json"
+        settings = read_json(settings_path, default=None)
+        return cls(home, claude_dir, time.time() if now is None else now, config or load_config(), settings_path,
+                   settings if isinstance(settings, dict) else None)
+
+    def binary(self) -> Path:
+        return paths.data_dir() / "bin" / "tokentempo"
+
+
+def _result(check: str, code: str, **detail: Any) -> Dict[str, Any]:
+    return {"id": check, "status": CODES[check][code], "code": code, "detail": detail}
+
+
+def _agent_hook_commands(settings: Dict[str, Any]) -> List[str]:
+    """Commands of PreToolUse hooks whose matcher names Agent (a wildcard matcher does not count)."""
+    entries = (settings.get("hooks") or {}).get("PreToolUse") if isinstance(settings.get("hooks"), dict) else None
+    commands: List[str] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("matcher"), str):
+            continue
+        if "Agent" not in entry["matcher"].split("|"):
+            continue
+        for hook in entry.get("hooks") if isinstance(entry.get("hooks"), list) else []:
+            if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+                commands.append(hook["command"])
+    return commands
+
+
+def _is_guard_command(command: str) -> bool:
+    return "tokentempo" in command and "guard" in command.replace("tokentempo", "")
+
+
+def _hook_registered(ctx: Context) -> bool:
+    return ctx.settings is not None and any(_is_guard_command(c) for c in _agent_hook_commands(ctx.settings))
+
+
+def _expand_home(command: str, home: Path) -> str:
+    """The command with ``$HOME``, ``${HOME}`` and a leading ``~/`` (also after a quote or ``=``) replaced by the home."""
+    for variable in ("${HOME}", "$HOME"):
+        command = command.replace(variable, str(home))
+    return re.sub(r"(^|[\s'\"=])~/", lambda m: m.group(1) + str(home) + "/", command)
+
+
+def check_hook(ctx: Context) -> Dict[str, Any]:
+    if ctx.settings is None:
+        return _result("hook", "no_settings", path=str(ctx.settings_path))
+    commands = [c for c in _agent_hook_commands(ctx.settings) if _is_guard_command(c)]
+    if not commands:
+        return _result("hook", "missing")
+    binary = ctx.binary()
+    if not any(str(binary) in _expand_home(c, ctx.home) for c in commands):
+        return _result("hook", "other_path", binary=str(binary))
+    if not (binary.is_file() and os.access(binary, os.X_OK)):
+        return _result("hook", "no_binary", binary=str(binary))
+    return _result("hook", "ok")
+
+
+def check_permission(ctx: Context) -> Dict[str, Any]:
+    permissions = (ctx.settings or {}).get("permissions")
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    for entry in allow if isinstance(allow, list) else []:
+        if not isinstance(entry, str):
+            continue
+        if entry == "Bash" or (entry.startswith("Bash(") and "bin/tokentempo" in entry and "budget --json" in entry):
+            return _result("permission", "ok")
+    return _result("permission", "missing")
+
+
+def _mcp_scope(ctx: Context) -> Optional[str]:
+    """'user' or 'project' if ``mcpServers.tokentempo`` exists; nothing else of the file is kept."""
+    candidates = [ctx.home / ".claude.json"]
+    if ctx.claude_dir != ctx.home / ".claude":
+        candidates.insert(0, ctx.claude_dir / ".claude.json")
+    for candidate in candidates:
+        data = read_json(candidate, default=None)
+        if not isinstance(data, dict):
+            continue
+        servers = data.get("mcpServers")
+        if isinstance(servers, dict) and "tokentempo" in servers:
+            return "user"
+        projects = data.get("projects")
+        for project in projects.values() if isinstance(projects, dict) else []:
+            servers = project.get("mcpServers") if isinstance(project, dict) else None
+            if isinstance(servers, dict) and "tokentempo" in servers:
+                return "project"
+    return None
+
+
+def check_mcp(ctx: Context) -> Dict[str, Any]:
+    scope = _mcp_scope(ctx)
+    return _result("mcp", "ok", scope=scope) if scope else _result("mcp", "missing")
+
+
+def check_guard(ctx: Context) -> Dict[str, Any]:
+    return _result("guard", "ok" if ctx.config.agent_guard_enabled else "off")
+
+
+def check_budget(ctx: Context) -> Dict[str, Any]:
+    if read_json(paths.budget_file(), default=None) is None:
+        return _result("budget", "missing")
+    data = budget.read_budget(ctx.now, ctx.config)
+    if data.get("status") != "ok":
+        return _result("budget", "stale", minutes=ctx.config.stale_after_minutes)
+    return _result("budget", "ok", age=max(0.0, ctx.now - float(data["observed_at"])))
+
+
+def check_statusline(ctx: Context) -> Dict[str, Any]:
+    line = (ctx.settings or {}).get("statusLine")
+    command = line.get("command") if isinstance(line, dict) else None
+    # Ours directly; a chained previous statusline sits in config.json, ours stays the entry in settings.json.
+    if isinstance(command, str) and "tokentempo" in command:
+        return _result("statusline", "ok")
+    return _result("statusline", "missing")
+
+
+def check_skill(ctx: Context) -> Dict[str, Any]:
+    link = ctx.claude_dir / "skills" / "tokentempo"
+    return _result("skill", "ok" if link.exists() else "missing")  # exists() follows the link: a dangling one is missing
+
+
+def _last_log_ts() -> Optional[float]:
+    stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
+              if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
+    return max(stamps) if stamps else None
+
+
+def check_log(ctx: Context) -> Dict[str, Any]:
+    last = _last_log_ts()
+    if ctx.config.agent_guard_enabled and _hook_registered(ctx):
+        try:
+            changed = ctx.settings_path.stat().st_mtime
+        except OSError:
+            changed = None
+        if last is None or (changed is not None and last < changed):
+            return _result("log", "restart", last=last)
+    if last is None:
+        return _result("log", "none")
+    return _result("log", "ok", last=last)
+
+
+_CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
+                    "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log}
+
+
+def run(home: Optional[Path] = None, now: Optional[float] = None, config: Optional[Config] = None) -> Dict[str, Any]:
+    """All checks plus the overall status (the worst one)."""
+    ctx = Context.build(home, now, config)
+    checks = [_CHECK_FUNCTIONS[name](ctx) for name in CHECKS]
+    overall = ERROR if any(c["status"] == ERROR for c in checks) else WARNING if any(
+        c["status"] == WARNING for c in checks) else OK
+    return {"version": 1, "status": overall, "checks": checks}
+
+
+def message_keys() -> List[str]:
+    """Every translation key the texts need (for the test that both languages have them)."""
+    keys = ["doctor.check", "doctor.status", "doctor.finding", "doctor.fix", "doctor.summary.ok",
+            "doctor.summary.warning", "doctor.summary.error", "doctor.s.ok", "doctor.s.warning", "doctor.s.error"]
+    for check, codes in CODES.items():
+        keys.append(f"doctor.name.{check}")
+        for code, status in codes.items():
+            keys.append(f"doctor.{check}.{code}")
+            if status != OK:
+                keys.append(f"doctor.{check}.{code}.fix")
+    return keys
+
+
+def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
+    detail = dict(check["detail"])
+    last = detail.get("last")
+    detail["when"] = t.when(last) if isinstance(last, (int, float)) else ""
+    if "age" in detail:
+        detail["age"] = t.duration(detail["age"])
+    return t(f"doctor.{check['id']}.{check['code']}{suffix}", **detail)
+
+
+def localized(data: Dict[str, Any], t: Translator) -> Dict[str, Any]:
+    """The result with ``message`` and ``fix`` texts in the language of ``t`` (fix only when not ok)."""
+    checks = []
+    for check in data["checks"]:
+        item = {"id": check["id"], "status": check["status"], "code": check["code"],
+                "message": _text(t, check)}
+        if check["status"] != OK:
+            item["fix"] = _text(t, check, ".fix")
+        checks.append(item)
+    return {"version": data["version"], "status": data["status"], "checks": checks}
+
+
+def format_table(data: Dict[str, Any], t: Translator) -> str:
+    from .costs import table_lines
+    items = localized(data, t)["checks"]
+    rows = [[t(f"doctor.name.{c['id']}"), t(f"doctor.s.{c['status']}"), c["message"]] for c in items]
+    lines = table_lines([t("doctor.check"), t("doctor.status"), t("doctor.finding")], rows, t)
+    fixes = [f"- {t('doctor.name.' + c['id'])}: {c['fix']}" for c in items if "fix" in c]
+    if fixes:
+        lines += ["", t("doctor.fix")] + fixes
+    return "\n".join(lines + ["", t(f"doctor.summary.{data['status']}")])

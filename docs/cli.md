@@ -19,6 +19,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `costs --compare-baseline [--days N] [--json]` | von Hand, Agenten über MCP | Modellanteile jetzt neben der Baseline (unten) |
 | `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
+| `doctor [--json]` | von Hand, nach dem Einrichten | prüft die Einrichtung je Punkt mit ok, Warnung oder Fehler (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
 
@@ -311,6 +312,27 @@ Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ei
 Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis zur Umstellung nur 7 Tage und führt die
 Entscheidung erst seit ihrer Einführung. `window_days` ist das angefragte Fenster, nicht die Abdeckung; die Abdeckung
 beginnt bei `oldest_ts`.
+
+## `doctor`: Einrichtung prüfen
+
+Prüft, ob alles verdrahtet ist, was das Budget für Agenten braucht, und ändert nichts. Je Punkt steht ok, Warnung oder
+Fehler, bei Warnung und Fehler dazu ein Satz, was zu tun ist. Exit-Code 0 bei ok und Warnungen, 1 bei mindestens einem
+Fehler. Ohne `--json` eine Tabelle (Sprache nach der Einstellung `language`), mit `--json` ein Objekt mit `version`,
+`status` (der schlechteste Wert) und `checks` (je Punkt `id`, `status`, `code`, `message`, bei Warnung und Fehler `fix`).
+
+| `id` | Geprüft | Fehler | Warnung |
+|---|---|---|---|
+| `hook` | `hooks.PreToolUse` in `settings.json` hat einen Eintrag mit Matcher `Agent`, der `tokentempo guard` mit dem Pfad des installierten Programms aufruft (ein Matcher `*` zählt nicht) | `settings.json` fehlt oder ist unlesbar, kein solcher Hook, Programm fehlt oder ist nicht ausführbar | Hook ruft einen anderen Pfad auf |
+| `permission` | `permissions.allow` enthält `budget --json` des Programms | | fehlt |
+| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (Bereich `user` oder `project`) | | nicht registriert |
+| `guard` | `agent_guard_enabled` | | aus (Absicht, deshalb keine Fehlermeldung) |
+| `budget` | `budget.json` vorhanden und frisch (`stale_after_minutes`) | | fehlt oder veraltet |
+| `statusline` | `statusLine.command` ruft tokentempo auf (eine verkettete frühere Statusline steht in `config.json`) | | ruft es nicht auf |
+| `skill` | `skills/tokentempo` im Claude-Ordner ist ein gültiger Link | | fehlt oder zeigt ins Leere |
+| `log` | Zeitpunkt des letzten Eintrags in `guard-log.jsonl` | | Hook eingetragen und Bremse an, aber kein Eintrag seit der letzten Änderung von `settings.json` |
+
+Ordner `~/.claude` und `~/.claude.json` folgen `CLAUDE_CONFIG_DIR`. Die Warnung beim Log heißt: Ein neu eingetragener
+Hook wirkt erst in neu gestarteten Claude-Code-Sitzungen; eine Sitzung, die vorher lief, startet Subagenten ohne Bremse.
 
 ## `guard`: Bremse für Subagenten
 

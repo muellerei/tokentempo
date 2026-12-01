@@ -125,7 +125,12 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
     if kind is None:
         return text
     t = t or Translator(detect_language(config.language))
-    segment = f"{_WARNING_STYLES[kind]}{t('warn.' + kind)}\x1b[0m"
+    label = t('warn.' + kind)
+    if kind in (budget.WARN_TIGHT_BRAKE, budget.WARN_TIGHT):
+        limit_at = _limit_at_of(budget_state, current)
+        if limit_at is not None:
+            label += f" · {t('warn.limit_at', time=t.when_short(limit_at, current))}"
+    segment = f"{_WARNING_STYLES[kind]}{label}\x1b[0m"
     return f"{text} · {segment}" if text else segment
 
 
@@ -140,6 +145,19 @@ def _warning_kind(budget_state: Optional[Dict[str, object]], now: float, config:
     except Exception as exc:  # noqa: BLE001 - never break the statusline
         print(f"tokentempo: warning: {exc}", file=sys.stderr)
         return None
+
+
+def _limit_at_of(budget_state: Optional[Dict[str, object]], now: float) -> Optional[float]:
+    """Expected limit time of the tightest window, or None if it is missing or already past."""
+    try:
+        windows = (budget_state or {}).get("windows") or {}
+        entry = windows.get((budget_state or {}).get("tightest")) or {}
+        value = entry.get("limit_at")
+    except (AttributeError, TypeError):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= now:
+        return None
+    return float(value)
 
 
 def _update_budget(snapshot: Optional[Snapshot], now: float, config: Config, changed: bool = True,

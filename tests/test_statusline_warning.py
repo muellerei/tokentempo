@@ -98,3 +98,58 @@ class OwnStatuslineTests(TempHomeTestCase):
         out = app.handle_statusline(payload(45, int(now + WEEK / 2)), Config(language="de"), now)
         self.assertNotIn("\x1b", out)
         self.assertIn("45 %", out)
+
+
+class LimitAtTests(TempHomeTestCase):
+    """The tight segments carry the expected limit time of the tightest window."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Tuesday 2026-12-01 12:00 local time, fixed so the day logic cannot flake around midnight.
+        self.now = time.mktime((2026, 12, 1, 12, 0, 0, 0, 0, -1))
+
+    def run_statusline(self, used: float, **config: object) -> str:
+        settings = dict(chain_statusline_command=CHAIN, language="de")
+        settings.update(config)
+        return app.handle_statusline(payload(used, int(self.now + WEEK / 2)), Config(**settings), self.now)
+
+    def limit_at(self, used: float) -> float:
+        state = budget.read_budget(self.now, Config())
+        return state["windows"][state["tightest"]]["limit_at"]
+
+    def test_today_shows_only_the_time(self) -> None:
+        out = self.run_statusline(99)
+        at = self.limit_at(99)
+        self.assertEqual(time.localtime(at).tm_yday, time.localtime(self.now).tm_yday)
+        self.assertIn(f"▲ knapp, Bremse aktiv · Limit ~{time.strftime('%H:%M', time.localtime(at))}", out)
+
+    def test_other_day_shows_weekday_and_time(self) -> None:
+        out = self.run_statusline(70)
+        at = self.limit_at(70)
+        self.assertNotEqual(time.localtime(at).tm_yday, time.localtime(self.now).tm_yday)
+        weekday = "Mo,Di,Mi,Do,Fr,Sa,So".split(",")[time.localtime(at).tm_wday]
+        self.assertIn(f"Limit ~{weekday} {time.strftime('%H:%M', time.localtime(at))}", out)
+
+    def test_without_brake(self) -> None:
+        out = self.run_statusline(70, agent_guard_enabled=False)
+        self.assertIn("↘ knapp · Limit ~", out)
+
+    def test_english(self) -> None:
+        out = self.run_statusline(70, language="en")
+        weekday = time.strftime("%a", time.localtime(self.limit_at(70)))
+        self.assertIn(f"Limit ~{weekday} ", out)
+
+    def test_without_limit_at_the_segment_stays(self) -> None:
+        with mock.patch("tokentempo.app._limit_at_of", return_value=None):
+            out = self.run_statusline(70)
+        self.assertTrue(out.endswith("▲ knapp, Bremse aktiv\x1b[0m"), out)
+
+    def test_limit_in_the_past_is_not_shown(self) -> None:
+        state = {"tightest": "week", "windows": {"week": {"limit_at": int(self.now) - 60}}}
+        self.assertIsNone(app._limit_at_of(state, self.now))
+
+    def test_not_on_limited_or_unknown(self) -> None:
+        with mock.patch("tokentempo.app._limit_at_of", return_value=self.now + 3600):
+            out = self.run_statusline(100)
+        self.assertIn("■ Limit", out)
+        self.assertNotIn("Limit ~", out)

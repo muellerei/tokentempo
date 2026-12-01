@@ -72,6 +72,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "warn.limited": "■ Limit",
         "warn.tight_brake": "▲ knapp, Bremse aktiv",
         "warn.tight": "↘ knapp",
+        "warn.limit_at": "Limit ~{time}",
         "warn.unknown": "? Budget",
         "guard.week": "Woche",
         "guard.five": "5-h-Fenster",
@@ -293,6 +294,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "warn.limited": "■ Limit",
         "warn.tight_brake": "▲ tight, brake on",
         "warn.tight": "↘ tight",
+        "warn.limit_at": "Limit ~{time}",
         "warn.unknown": "? Budget",
         "guard.week": "Week",
         "guard.five": "5-hour window",
@@ -514,6 +516,12 @@ class Translator:
     def when(self, epoch: float) -> str:
         """Short local time like 'Do 14:00'."""
         return f"{self.weekday(epoch)} {time.strftime('%H:%M', time.localtime(epoch))}"
+
+    def when_short(self, epoch: float, now: float) -> str:
+        """Local time only if it is today, else weekday and time ('14:00', 'Do 14:00')."""
+        if time.strftime("%Y-%m-%d", time.localtime(epoch)) == time.strftime("%Y-%m-%d", time.localtime(now)):
+            return time.strftime("%H:%M", time.localtime(epoch))
+        return self.when(epoch)
 
     def duration(self, seconds: float) -> str:
         minutes = max(0, int(round(seconds / 60)))

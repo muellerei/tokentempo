@@ -22,9 +22,11 @@ Anzeige. Solange nichts eng ist, bleibt die Zeile unverändert. Höchstens ein S
 | engstes Fenster knapp, Bremse aus | `↘ knapp` (gelb) |
 | Lage seit über 60 Minuten unbekannt, Bremse an | `? Budget` (grau) |
 
-Die Lage stammt aus `budget.json`, also dieselbe, nach der sich Agenten richten. Der Text trägt die Bedeutung
+Bei beiden „knapp“-Segmenten steht dahinter der erwartete Limit-Zeitpunkt des engsten Fensters in Ortszeit, heute nur die Uhrzeit
+(`Limit ~14:00`), sonst mit Wochentag (`Limit ~Do 14:00`); ohne `limit_at` oder bei einem Zeitpunkt in der Vergangenheit bleibt
+es beim Segment. Die Lage stammt aus `budget.json`, also dieselbe, nach der sich Agenten richten. Der Text trägt die Bedeutung
 auch ohne Farbe. Abschalten mit `tokentempo config statusline_warning false`. Ohne Segment kostet das keine
-messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln).
+messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln); die Zeitangabe kommt aus `budget.json` und kostet unter 0,1 ms.
 
 ## Detailansicht (App-Fenster)
 

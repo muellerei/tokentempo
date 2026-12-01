@@ -495,7 +495,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     snapshot = load_snapshot()
     result: Dict[str, object] = {"version": 1, "now": int(current), "api_fallback": config.api_fallback,
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
-                                 "guard_stats": guardstats.report(current)}
+                                 "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
     result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at", "last_probe_at",
                                                          "probe_error", "probe_disabled")}

@@ -8,7 +8,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `statusline` | Claude Code nach jeder Antwort | liest das Statusline-JSON von stdin, speichert die Limits, aktualisiert `budget.json`, gibt die Statusline-Zeile aus |
 | `collect [--force]` | launchd alle 15 Minuten | Ausweichweg, wenn die Statusline länger nichts geliefert hat |
 | `menu` | SwiftBar | Menü für die Menüleiste |
-| `json` | Desktop-App | alle Daten als JSON |
+| `json` | Desktop-App | alle Daten als JSON, darunter `guard_stats` (Bremse) und `costs` (Kosten), siehe `guard-stats` und `costs` unten |
 | `bootstrap [--force]` | Installer, Sammler | Startverlauf aus den Session-Logs |
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
 | `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
@@ -284,6 +284,16 @@ Woche gemittelt über die gespeicherten Messwerte (bis zu 70 Tage). Diese Quelle
 abdeckt; vorher nimmt tokentempo die Schätzung aus den Logs, falls es welche gibt. Mit `source: "logs"` ist eine
 Zelle die summierte Aktivität dieser Stunde in relativen Einheiten. Dann sind nur Zellen untereinander
 vergleichbar, nicht mit Prozentpunkten.
+
+### Feld `costs` in `json`
+
+`json` enthält unter `costs` den kompakten Kostenbericht der letzten 7 Tage mit höchstens 5 Einträgen je Liste, also
+dasselbe Objekt wie `costs --json --days 7 --limit 5` (Schema oben, mit `features_total`/`features_omitted` und
+`roles_total`/`roles_omitted` für das, was die Kappung weglässt). Es ist derselbe Bericht wie im Abschnitt „Kosten“ der
+Detailansicht, mit denselben Summen (Projektpfad, Branch, Rolle, Modellfamilie, Tokens, kein Nachrichtentext). Der
+Bericht liegt 15 Minuten in `costs-cache.json`; innerhalb dieser Zeit liest `json` die Verläufe nicht neu, die Kosten
+hinken dann bis zu 15 Minuten nach. Scheitert der Bericht (Verläufe oder Cache nicht les- oder schreibbar), steht
+`"costs": null`. Gemessen auf einer Kopie der echten Daten: kalter Cache 3,4 bis 6,2 s, warmer Cache 0,06 s je Aufruf.
 
 ## `guard-stats`: Rückblick auf die Bremse
 

@@ -119,5 +119,14 @@ class DetailTests(TempHomeTestCase):
         self.html()
         self.assertNotIn("geheimer", paths.costs_cache_file().read_text())
 
-    def test_json_export_is_unchanged(self) -> None:
-        self.assertNotIn("costs", json.loads(app.export_json(Config(), self.now)))
+    def test_json_export_has_the_costs(self) -> None:
+        data = json.loads(app.export_json(Config(), self.now))
+        self.assertEqual(data["costs"], app.costs_detail(self.now))
+        self.assertEqual(data["costs"]["window_days"], 7)
+        self.assertEqual(sorted(data["costs"]["main"]["families"]), ["opus", "sonnet"])
+
+    def test_json_export_costs_is_null_when_the_report_fails(self) -> None:
+        with mock.patch("tokentempo.costs.report", side_effect=OSError("unreadable")):
+            data = json.loads(app.export_json(Config(), self.now))
+        self.assertIn("costs", data)
+        self.assertIsNone(data["costs"])

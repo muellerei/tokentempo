@@ -30,6 +30,8 @@ messbare Zeit, mit Segment rund 5 ms (Sprache ermitteln); die Zeitangabe kommt a
 
 ## Detailansicht (App-Fenster)
 
+Die Abschnitte 10 (Bremse) und 11 (Kosten) liefert `tokentempo json` als Felder `guard_stats` und `costs`; die App zeichnet sie daraus. Dieselben Abschnitte stehen auch in der statischen Seite, die `tokentempo detail --open` erzeugt (SwiftBar), dort als HTML aus denselben Daten.
+
 1. **Kopf:** Reset-Zeitpunkt, Restzeit, Anteil vergangener Zeit, Abo (aus den Claude-Code-Zugangsdaten).
 2. **Richtung:** Abzeichen mit Pfeil und Wort, dazu der Tempo-Faktor (z. B. `×1,06`) und ein erklärender Satz.
 3. **Pace-Balken:** Verbrauch (voll), Plan bis 100 % (Marke), Prognose beim Reset (schraffiert), darunter die Erklärung der Plan-Marke.

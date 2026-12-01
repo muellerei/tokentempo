@@ -65,7 +65,7 @@ gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
 - **Desktop-App**: eine HTML-Datei als Claude-Artefakt mit der Fähigkeit `desktop` (Berechtigungen
   `full-access`, `menu-bar`, `shortcuts`, `notifications`). Sie ruft alle 3 Minuten `tokentempo json` auf und
   zeichnet Fenster, Menüleiste und Dock-Abzeichen. Quelle: `tokentempo-app/tokentempo-app.html` in den
-  Projektdateien.
+  Projektdateien. `json` liefert dabei auch den Kostenbericht (`costs`); nur alle 15 Minuten liest es die Verläufe neu (einige Sekunden), sonst kommt er aus dem Cache.
 - **SwiftBar-Plugin** (Alternative): ruft `tokentempo menu` auf, die Detailseite kommt von `tokentempo detail`
   als statisches HTML.
 - **Statusline**: siehe oben.
@@ -98,7 +98,7 @@ erneutem `./install.sh`.
 | `config.json` | Einstellungen (optional), siehe [einstellungen.md](einstellungen.md) |
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
-| `costs-cache.json` | kompakter Kostenbericht (7 Tage, 5 je Liste) für die Detailansicht, 15 Minuten gültig (`paths.costs_cache_file()`, geschrieben von `app.costs_detail`) |
+| `costs-cache.json` | kompakter Kostenbericht (7 Tage, 5 je Liste) für die Detailansicht und das Feld `costs` von `json`, 15 Minuten gültig (`paths.costs_cache_file()`, geschrieben von `app.costs_detail`) |
 | `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
 | `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
 | `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs` und `guardstats`), 35 Tage |

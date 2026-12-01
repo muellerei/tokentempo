@@ -143,7 +143,7 @@ tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 | `generated_at`, `since`, `window_days`, `files` | wie bei `--baseline` |
 | `total_weighted`, `raw` | Summen über alles: gewichtet und roh je Token-Art |
 | `families.<familie>` | Summe je Modellfamilie (`weighted`, `raw`), über alle Posten |
-| `main`, `subagent` | Summe je Hauptsitzung und Subagenten (`weighted`, `raw`), über alle Posten |
+| `main`, `subagent` | Summe je Hauptsitzung und Subagenten (`weighted`, `raw`), über alle Posten; darin `families` mit denselben Summen je Modellfamilie |
 | `limit`, `filter` | die angewendete Kürzung und die Filter (`project`, `branch`, je `null` ohne Filter) |
 | `features_total`, `features_omitted` | Zahl aller Feature-Posten und wie viele wegen `limit` fehlen |
 | `roles_total`, `roles_omitted` | dasselbe für `roles[]` |

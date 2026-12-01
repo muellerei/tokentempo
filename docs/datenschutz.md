@@ -27,6 +27,7 @@
 | `config.json` | Einstellungen des Kerns |
 | `budget.json` | Budgetlage für Agenten |
 | `guard-log.jsonl` | Starts von Subagenten der letzten 35 Tage: Zeit (`ts`), Sitzung (`session_id`), Kennung (`toolUseId`), Typ (`subagent_type`), Modell (`model`), Familie (`family`), Lage (`lage`) und Faktor (`factor`) und Entscheidung der Bremse (`decision`: `none`, `hint`, `ask`, `ask_unattended`); kein Auftragstext |
+| `costs-cache.json` | Kosten der Detailansicht der letzten 7 Tage, 15 Minuten gültig: dieselben Summen wie `costs --json` (Projektpfad, Branch, Rolle, Modellfamilie, Tokens), kein Nachrichtentext |
 | `baseline.json` | Anteile je Modellfamilie (Hauptsitzung, Subagenten) über 14 Tage, einmalig vor der Steuerung |
 | `logs/collector.log` | Ausgaben des Sammlers |
 | `probe/` | leerer Arbeitsordner für `/usage` |

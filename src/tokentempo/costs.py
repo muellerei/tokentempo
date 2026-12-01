@@ -202,6 +202,10 @@ def _feature_label(branch: Optional[str]) -> Tuple[str, str]:
     return "feature", branch
 
 
+def _families(buckets: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    return {fam: _rounded(b) for fam, b in sorted(buckets.items())}
+
+
 def _rounded(bucket: Dict[str, Any]) -> Dict[str, Any]:
     return {"weighted": round(bucket["weighted"], 1), "raw": bucket["raw"]}
 
@@ -272,6 +276,7 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     whole = _bucket()
     by_family: Dict[str, Dict[str, Any]] = {}
     by_part = {"main": _bucket(), "subagent": _bucket()}
+    part_families: Dict[str, Dict[str, Dict[str, Any]]] = {"main": {}, "subagent": {}}
     base = resolve_project(project) if project else None
     log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
     for entry in sessionlogs.unique_usage(log_files, since, current):
@@ -303,7 +308,9 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                     slot["factors"].append(start["factor"])
         _add(whole, entry)
         _add(by_family.setdefault(family, _bucket()), entry)
-        _add(by_part["subagent" if entry.sidechain else "main"], entry)
+        name = "subagent" if entry.sidechain else "main"
+        _add(by_part[name], entry)
+        _add(part_families[name].setdefault(family, _bucket()), entry)
     feature_list = []
     for feature in sorted(features.values(), key=lambda f: -f["total"]["weighted"]):
         item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
@@ -322,7 +329,8 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     return {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
             "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"],
             "families": {fam: _rounded(b) for fam, b in sorted(by_family.items())},
-            "main": _rounded(by_part["main"]), "subagent": _rounded(by_part["subagent"]),
+            "main": {**_rounded(by_part["main"]), "families": _families(part_families["main"])},
+            "subagent": {**_rounded(by_part["subagent"]), "families": _families(part_families["subagent"])},
             "features": feature_list, "roles": role_list}
 
 
@@ -400,7 +408,7 @@ def format_table(data: Dict[str, Any], t: Translator) -> str:
     lines.append("")
     header = [t(key) for key in ("costs.project", "costs.feature", "costs.total", "costs.main", "costs.subagents")]
     home = str(Path.home())
-    rows = [[_short(f["project"], home), _feature_name(f, t), t.integer(f["weighted"]),
+    rows = [[_short(f["project"], home), feature_name(f, t), t.integer(f["weighted"]),
              _split(f["main"], t), _split(f["subagent"], t)] for f in data["features"]]
     lines += table_lines(header, rows, t)
     lines += _more(data.get("features_omitted", 0), t)
@@ -422,7 +430,7 @@ def _more(omitted: int, t: Translator) -> List[str]:
     return [t("costs.more", n=t.integer(omitted))] if omitted else []
 
 
-def _feature_name(feature: Dict[str, Any], t: Translator) -> str:
+def feature_name(feature: Dict[str, Any], t: Translator) -> str:
     """The branch, or a translated name for the lines that carry no feature (JSON keeps the German labels)."""
     return {"no_feature": t("costs.no_feature"), "no_branch": t("costs.no_branch")}.get(feature["kind"],
                                                                                          feature["feature"])

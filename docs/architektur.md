@@ -98,6 +98,7 @@ erneutem `./install.sh`.
 | `config.json` | Einstellungen (optional), siehe [einstellungen.md](einstellungen.md) |
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
+| `costs-cache.json` | kompakter Kostenbericht (7 Tage, 5 je Liste) für die Detailansicht, 15 Minuten gültig (`paths.costs_cache_file()`, geschrieben von `app.costs_detail`) |
 | `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
 | `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
 | `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs` und `guardstats`), 35 Tage |

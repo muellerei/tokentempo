@@ -7,8 +7,10 @@ import time
 from typing import List, Optional, Sequence, Tuple
 
 import math
+import os
 
 from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, Forecast
+from .costs import UNKNOWN_ROLE, feature_name
 from .guardstats import decision_label, guard_period, guard_title
 from .i18n import STATUS_SYMBOLS, Translator
 from .model import Snapshot
@@ -309,13 +311,57 @@ def guard_section(t: Translator, data: dict) -> str:
             f'<p class="note">{_e(t("gs.by_family", items=items))}</p>')
 
 
+def _project_name(project: Optional[str]) -> str:
+    """Only the last folder of a project path (full paths are long and say more than needed)."""
+    return os.path.basename((project or "").rstrip("/")) or "-"
+
+
+def _more(t: Translator, omitted: int) -> str:
+    return f'<p class="note">{_e(t("cd.more", n=t.integer(omitted)))}</p>' if omitted else ""
+
+
+def costs_section(t: Translator, data: dict) -> str:
+    """Model mix, biggest features and roles of the compact costs report; a short note without costs."""
+    days = t.number(data["window_days"], 4, trim=True)
+    if not data["total_weighted"]:
+        return f'<div class="empty">{_e(t("cd.empty", days=days))}</div>'
+    parts = [("cd.main", data["main"]), ("cd.sub", data["subagent"])]
+    families = sorted({fam for _, part in parts for fam in part.get("families", {})},
+                      key=lambda fam: -sum(part.get("families", {}).get(fam, {}).get("weighted", 0) for _, part in parts))
+    head = "".join(f"<th>{_e(f)}</th>" for f in families)
+    mix = ""
+    for key, part in parts:
+        if not part["weighted"]:
+            continue
+        cells = "".join(
+            f'<td class="num">{_e(t.pct(100 * part["families"].get(f, {}).get("weighted", 0) / part["weighted"]))}</td>'
+            for f in families)
+        mix += f'<tr><td>{_e(t(key))}</td>{cells}<td class="num">{_e(t.integer(part["weighted"]))}</td></tr>'
+    out = [f'<p class="note">{_e(t("cd.title", days=days, total=t.integer(data["total_weighted"])))}</p>',
+           f'<h3>{_e(t("cd.mix"))}</h3><table class="gs"><tr><th>{_e(t("cd.part"))}</th>{head}'
+           f'<th>{_e(t("cd.sum"))}</th></tr>{mix}</table>']
+    rows = "".join(f'<tr><td>{_e(_project_name(f["project"]))} / {_e(feature_name(f, t))}</td>'
+                   f'<td class="num">{_e(t.integer(f["weighted"]))}</td></tr>' for f in data["features"])
+    out.append(f'<h3>{_e(t("cd.features"))}</h3><table class="gs"><tr><th>{_e(t("cd.feature"))}</th>'
+               f'<th>{_e(t("cd.sum"))}</th></tr>{rows}</table>{_more(t, data.get("features_omitted", 0))}')
+    if data["roles"]:
+        rows = "".join(f'<tr><td>{_e(t("costs.unknown_role") if r["role"] == UNKNOWN_ROLE else r["role"])}</td>'
+                       f'<td>{_e(r["family"])}</td><td class="num">{_e(t.integer(r["agents"]))}</td>'
+                       f'<td class="num">{_e(t.integer(r["weighted"]))}</td></tr>' for r in data["roles"])
+        out.append(f'<h3>{_e(t("cd.roles"))}</h3><table class="gs"><tr><th>{_e(t("cd.role"))}</th>'
+                   f'<th>{_e(t("cd.model"))}</th><th>{_e(t("cd.runs"))}</th><th>{_e(t("cd.sum"))}</th></tr>'
+                   f'{rows}</table>{_more(t, data.get("roles_omitted", 0))}')
+    return "".join(out)
+
+
 def source_text(t: Translator, snapshot: Snapshot, now: float) -> str:
     name = t({"statusline": "source.statusline", "usage-probe": "source.probe", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
     return f"{name} · {t('source.age', age=t.duration(now - snapshot.observed_at))}"
 
 
 def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], five: Optional[Forecast],
-                  rhythm_data: Optional[dict], now: float, guard_stats: Optional[dict] = None) -> str:
+                  rhythm_data: Optional[dict], now: float, guard_stats: Optional[dict] = None,
+                  costs_data: Optional[dict] = None) -> str:
     body: List[str] = []
     title = t("week")
     plan = f'<span class="muted">{_e(t("plan"))}: {_e(snapshot.plan)}</span>' if snapshot.plan else ""
@@ -382,6 +428,9 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
 
     if guard_stats is not None:
         body.append(f'<section><h2>{_e(t("gs.heading"))}</h2>{guard_section(t, guard_stats)}</section>')
+
+    if costs_data is not None:
+        body.append(f'<section><h2>{_e(t("cd.heading"))}</h2>{costs_section(t, costs_data)}</section>')
 
     body.append(f'<footer><span>{_e(source_text(t, snapshot, now))}</span><span>{_e(t("local_only"))}</span></footer>')
     return (f'<!doctype html><html lang="{t.language}"><head><meta charset="utf-8">'

@@ -70,3 +70,8 @@ def guard_log_file() -> Path:
 def baseline_file() -> Path:
     """Model family shares before any agent steering, compared after 4 weeks (JSON)."""
     return data_dir() / "baseline.json"
+
+
+def costs_cache_file() -> Path:
+    """Compact costs report of the detail view, reused for a few minutes (JSON)."""
+    return data_dir() / "costs-cache.json"

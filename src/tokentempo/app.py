@@ -391,6 +391,31 @@ def menu(config: Optional[Config] = None, now: Optional[float] = None) -> str:
 
 # ---------------------------------------------------------------- detail view
 
+COSTS_CACHE_SECONDS = 15 * 60
+COSTS_DETAIL_DAYS = 7
+COSTS_DETAIL_LIMIT = 5
+
+
+def costs_detail(now: float) -> Optional[Dict[str, object]]:
+    """Compact costs report for the detail view; reading the logs takes seconds, so it is cached for 15 minutes.
+
+    The cache holds the same sums as `costs --json` (project, branch, role, tokens), no message text.
+    A missing, damaged or future-dated cache is rebuilt; a failing rebuild gives no section.
+    """
+    saved = read_json(paths.costs_cache_file(), default=None)
+    if (isinstance(saved, dict) and isinstance(saved.get("saved_at"), (int, float))
+            and 0 <= now - saved["saved_at"] < COSTS_CACHE_SECONDS and isinstance(saved.get("data"), dict)
+            and {"main", "subagent", "features", "roles", "total_weighted", "window_days"} <= set(saved["data"])
+            and isinstance(saved["data"]["main"], dict) and isinstance(saved["data"]["subagent"], dict)):
+        return saved["data"]
+    try:
+        data = costs_report(COSTS_DETAIL_DAYS, COSTS_DETAIL_LIMIT, now=now)
+        write_json_atomic(paths.costs_cache_file(), {"saved_at": int(now), "data": data})
+    except (OSError, ValueError):
+        return None
+    return data
+
+
 def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
     config = config or load_config()
     current = now if now is not None else time.time()
@@ -399,7 +424,7 @@ def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: 
     week, five, rhythm_data = build_forecasts(snapshot, current)
     target = paths.detail_file()
     target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current,
-                                    guardstats.report(current)), encoding="utf-8")
+                                    guardstats.report(current), costs_detail(current)), encoding="utf-8")
     if open_in_browser:
         subprocess.run(["open", str(target)], check=False)
     return str(target)

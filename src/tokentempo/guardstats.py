@@ -62,12 +62,24 @@ def decision_label(t: Translator, decision: str) -> str:
     return t(f"gs.d.{decision}")
 
 
+def guard_period(t: Translator, data: Dict[str, Any]) -> str:
+    """The window as words; singular only for exactly one day (0.5 stays plural)."""
+    if data["window_days"] == 1:
+        return t("gs.period.one")
+    return t("gs.period", days=t.number(data["window_days"], 4, trim=True))
+
+
+def guard_title(t: Translator, data: Dict[str, Any]) -> str:
+    """Header line with the start count; singular for exactly one start and for a one-day window."""
+    key = "gs.title.one" if data["starts"] == 1 else "gs.title"
+    return t(key, starts=t.integer(data["starts"]), period=guard_period(t, data))
+
+
 def format_table(data: Dict[str, Any], t: Translator) -> str:
     """Plain text of ``report``: decisions, family and lage lines, then the crossing decision by family."""
-    days = t.number(data["window_days"], 4, trim=True)
-    lines = [t("gs.title", starts=t.integer(data["starts"]), days=days)]
+    lines = [guard_title(t, data)]
     if not data["starts"]:
-        return "\n".join(lines + [t("gs.empty", days=days)])
+        return "\n".join(lines + [t("gs.empty", period=guard_period(t, data))])
     lines.append("")
     rows = [[decision_label(t, d), t.integer(n)] for d, n in data["decisions"].items() if n]
     lines += costs.table_lines([t("gs.decision"), t("gs.starts")], rows, t)

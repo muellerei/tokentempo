@@ -9,7 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 import math
 
 from .forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, Forecast
-from .guardstats import decision_label
+from .guardstats import decision_label, guard_period, guard_title
 from .i18n import STATUS_SYMBOLS, Translator
 from .model import Snapshot
 
@@ -299,13 +299,12 @@ def rhythm_chart(t: Translator, data: Optional[dict]) -> str:
 
 def guard_section(t: Translator, data: dict) -> str:
     """Subagent starts of the budget guard per decision; a short note instead of an empty table."""
-    days = t.number(data["window_days"], 4, trim=True)
     if not data["starts"]:
-        return f'<div class="empty">{_e(t("gs.empty", days=days))}</div>'
+        return f'<div class="empty">{_e(t("gs.empty", period=guard_period(t, data)))}</div>'
     rows = "".join(f'<tr><td>{_e(decision_label(t, d))}</td><td class="num">{_e(t.integer(n))}</td></tr>'
                    for d, n in data["decisions"].items() if n)
     items = ", ".join(f"{k} {t.integer(v)}" for k, v in data["families"].items())
-    return (f'<p class="note">{_e(t("gs.title", starts=t.integer(data["starts"]), days=days))}</p>'
+    return (f'<p class="note">{_e(guard_title(t, data))}</p>'
             f'<table class="gs"><tr><th>{_e(t("gs.decision"))}</th><th>{_e(t("gs.starts"))}</th></tr>{rows}</table>'
             f'<p class="note">{_e(t("gs.by_family", items=items))}</p>')
 

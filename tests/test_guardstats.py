@@ -115,6 +115,41 @@ class AppOutputTests(StatsTestCase):
             self.assertIn("opus", text)
             self.assertNotIn("\u2014", text)
 
+    def test_title_and_empty_line_are_whole_sentences(self) -> None:
+        titles = {"de": {(1, 7): "Bremse: 1 Subagent-Start in den letzten 7 Tagen",
+                         (2, 7): "Bremse: 2 Subagent-Starts in den letzten 7 Tagen",
+                         (0, 7): "Bremse: 0 Subagent-Starts in den letzten 7 Tagen",
+                         (1, 1): "Bremse: 1 Subagent-Start in den letzten 24 Stunden",
+                         (2, 1): "Bremse: 2 Subagent-Starts in den letzten 24 Stunden",
+                         (1, 0.5): "Bremse: 1 Subagent-Start in den letzten 0,5 Tagen"},
+                  "en": {(1, 7): "Guard: 1 subagent start in the last 7 days",
+                         (2, 7): "Guard: 2 subagent starts in the last 7 days",
+                         (0, 7): "Guard: 0 subagent starts in the last 7 days",
+                         (1, 1): "Guard: 1 subagent start in the last 24 hours",
+                         (2, 1): "Guard: 2 subagent starts in the last 24 hours",
+                         (1, 0.5): "Guard: 1 subagent start in the last 0.5 days"}}
+        empty = {"de": {7: "Keine Starts in den letzten 7 Tagen protokolliert.",
+                        1: "Keine Starts in den letzten 24 Stunden protokolliert."},
+                 "en": {7: "No starts logged in the last 7 days.", 1: "No starts logged in the last 24 hours."}}
+        for language, cases in titles.items():
+            t = Translator(language)
+            for (count, days), expected in cases.items():
+                paths.guard_log_file().unlink(missing_ok=True)
+                self.log(*[self.start(days_ago=0.1) for _ in range(count)])
+                data = guardstats.report(now=self.now, days=days)
+                self.assertEqual(guardstats.guard_title(t, data), expected)
+                self.assertEqual(guardstats.format_table(data, t).splitlines()[0], expected)
+            paths.guard_log_file().unlink(missing_ok=True)
+            for days, expected in empty[language].items():
+                text = guardstats.format_table(guardstats.report(now=self.now, days=days), t)
+                self.assertEqual(text.splitlines()[-1], expected)
+
+    def test_detail_view_title_uses_singular(self) -> None:
+        self.log(self.start())
+        app.detail(config=Config(language="de"), now=self.now)
+        text = paths.detail_file().read_text(encoding="utf-8")
+        self.assertIn("Bremse: 1 Subagent-Start in den letzten 7 Tagen", text)
+
     def test_table_without_data_says_so(self) -> None:
         text = app.guard_stats_text(Config(language="de"), now=self.now)
         self.assertIn("Keine Starts", text)

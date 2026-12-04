@@ -15,7 +15,7 @@
 | 29.11. | Keine To-do-Vorschläge, keine Projektanalyse | ausdrücklicher Wunsch |
 | 29.11. | „Fairer Pace“: Plan folgt dem gelernten Wochenrhythmus | Alleinstellungsmerkmal gegenüber der Konkurrenz |
 | 29.11. | Name **TokenTempo** | Namensrecherche (siehe `recherche/namen-und-konkurrenz.md`) |
-| 29.11. | Erst als Claude-Artefakt-App testen, später über eigenständige Technik entscheiden | schnell ausprobierbar |
+| 29.11. | Erst als Claude-Artefakt-App testen, später über eigenständige Technik entscheiden (am 01.12. und 02.12. gefallen, siehe unten) | schnell ausprobierbar |
 | 29.11. | Kontinuierliches Lernen statt Stufen, Kaltstart aus Session-Logs | „Version, die mit der Zeit besser wird“ |
 | 29.11. | Schätzungen nur als Startbefüllung, gekennzeichnet, durch echte Werte ersetzt | Ehrlichkeit |
 | 29.11. | Installer im Terminal statt aus der App | macOS-Schutz des Dokumente-Ordners |
@@ -33,6 +33,19 @@
 | 30.11. | Bremse endet bei jedem Fehler still mit Exit 0 (fail-open), auch bei kaputter Installation | ein Hook darf Claude Code nie blockieren |
 | 30.11. | Hochstufen auf ein stärkeres Modell nur mit belegter Prognosegenauigkeit (`upgrade_allowed`) | sonst würde eine unsichere Prognose teure Läufe auslösen |
 | 30.11. | Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung nachzufragen | gemessen: `ask` lehnt dort den Start ab, statt zu fragen |
+| 01.12. | Eigene Mac-App im Repo (`app/`), die dieselbe Oberfläche zeigt wie das Claude-Artefakt; die Claude-Desktop-App wird nicht mehr gebraucht | Das HTML lag nur im Claude-Konto, jede Änderung lief über einen Prompt und `⌘Q`; Bremse und Kosten fehlten dadurch in der App |
+| 01.12. | Die App spricht den Kern nur über die Kommandozeile an (`json`, `collect --force`, `config`); der Kern bleibt vorerst Python, ein Rust-Port ist eine eigene Spec | Die App bleibt gleich, solange ein neuer Kern denselben Vertrag erfüllt ([cli.md](cli.md)) |
+| 01.12. | Kein freies `exec`: Die Oberfläche ruft benannte Kern-Aufrufe, die Hülle prüft sie gegen eine feste Liste und startet ohne Shell | Das Artefakt durfte jeden Shell-Befehl ausführen; die Liste ist eine zweite Sicherung zu geringem Preis |
+| 01.12. | Keine Einrichtung aus der App heraus; fehlt der Kern, zeigt sie den Terminalbefehl | macOS schützt `~/Documents`; eine App mit neuer Signatur bei jedem Bau würde dort jedes Mal nachfragen (Entscheidung vom 29.11. gilt weiter) |
+| 01.12. | Kein Frontend-Bundler, kein Framework, kein Node zum Bauen; Node nur für den Adapter-Test | Die Oberfläche ist fertiges HTML und JavaScript |
+| 01.12. | Nur macOS, lokal gebaut, ohne Signieren und Notarisieren | Vorerst ein Nutzer; Verteilung, Windows und Linux sind eigene Specs |
+| 02.12. | Hülle ist Tauri, nicht Swift | Probe vor dem Bau: alle neun Prüfpunkte hielten (Tauri 2.13.0). Tauri hält Windows und Linux offen |
+| 02.12. | Der Takt der Aktualisierung (3 Minuten) kommt aus der Hülle, nicht aus einem JS-Timer | gemessen im verborgenen Fenster: 32 von 32 Ereignissen der Hülle im Takt, der JS-Timer nur 27, viermal erst nach 117 s (WebKit drosselt) |
+| 02.12. | Klick auf den Menüleisten-Eintrag setzt das Fenster aus der Position des Klicks; nach dem Verbergen 400 ms Sperre gegen sofortiges Wiederzeigen | Fokusverlust verbirgt das Fenster vor dem Tray-Klick, sonst öffnete der zweite Klick es sofort wieder |
+| 02.12. | Mitteilungen nur aus der App in `~/Applications` testen | aus `/private/tmp` lehnt macOS sie ohne Nachfrage ab (Tauri und eine Swift-Gegenprobe gleich) |
+| 02.12. | Content-Security-Policy ohne Netzquellen; `style=`-Attribute über `style-src-attr` erlaubt | die App braucht keine Verbindung; Inline-Stile der Oberfläche müssen laufen |
+| 02.12. | Login-Item über das Autostart-Plugin, beim ersten Start an (Marke `first-run-done`); `uninstall.sh` löscht die Plist | Der Zustand kommt vom System; ein geleerter Speicher der Oberfläche schaltet die Anmeldung nicht wieder ein |
+| 04.12. | Das Artefakt ist abgelöst; SwiftBar-Plugin und `render.py` bleiben, bis darüber eigens entschieden ist | Bremse und Kosten gibt es dadurch zweimal (`render.py` und `index.html`); eine Änderung an einem dieser Abschnitte betrifft beide |
 
 ## Schätzung des Anteils am Limit trotz fehlender Modelltrennung
 
@@ -122,7 +135,9 @@ unkritisch. Ohne Cache würde jede Detailansicht alle Verläufe neu lesen.
 
 - [ ] `claude -p "/usage"`-Ausgabe auf Patricks Mac prüfen (Format, Kosten 0, Laufzeit); Blockform der interaktiven Ansicht wird schon erkannt.
 - [ ] Prüfen, ob der Code-Bereich der Claude-Desktop-App die Statusline auslöst.
-- [ ] Englische Oberfläche auch in der Artefakt-App.
-- [ ] Nach einigen Tagen Test: Entscheidung über eigenständige Technik (z. B. Swift/SwiftUI-Menüleisten-App oder bei SwiftBar bleiben).
+- [ ] Englische Oberfläche auch in der Mac-App.
+- [x] Entscheidung über eigenständige Technik: Mac-App mit Tauri (02.12.2026), SwiftBar bleibt optional.
+- [ ] Zukunft von SwiftBar-Plugin und `render.py` (bis dahin Bremse und Kosten an zwei Stellen).
+- [ ] Rust-Port des Kerns (eigene Spec; die App bleibt dabei gleich, solange der Vertrag in `cli.md` gilt).
 - [ ] Bei Veröffentlichung: README mit Voraussetzung Claude Code, Hinweis zu Nutzungsbedingungen, Lizenz, Homebrew.
 - [ ] Modellspezifische Wochenlimits (aus `/usage`) eventuell anzeigen.

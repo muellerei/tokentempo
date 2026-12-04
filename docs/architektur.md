@@ -20,7 +20,7 @@ launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage �
 Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
 Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
 Subagenten-Start (PreToolUse)  ◀── tokentempo guard (Hinweis oder Rückfrage, liest budget.json)
-Desktop-App (Claude-Artefakt) ◀── tokentempo json ◀──────────── Prognose (forecast.py)
+Mac-App (Tauri-Hülle)          ◀── tokentempo json ◀──────────── Prognose (forecast.py)
 SwiftBar-Plugin                ◀── tokentempo menu | detail
 Statusline von Claude Code     ◀── Ausgabe des verketteten Skripts oder eigene Kurzanzeige
 ```
@@ -62,10 +62,13 @@ gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
 
 ### Anzeigen
 
-- **Desktop-App**: eine HTML-Datei als Claude-Artefakt mit der Fähigkeit `desktop` (Berechtigungen
-  `full-access`, `menu-bar`, `shortcuts`, `notifications`). Sie ruft alle 3 Minuten `tokentempo json` auf und
-  zeichnet Fenster, Menüleiste und Dock-Abzeichen. Quelle: `tokentempo-app/tokentempo-app.html` in den
-  Projektdateien. `json` liefert dabei auch den Kostenbericht (`costs`); nur alle 15 Minuten liest es die Verläufe neu (einige Sekunden), sonst kommt er aus dem Cache.
+- **Mac-App** (`app/`): eine Tauri-Hülle um die Oberfläche `app/ui/index.html`. Die Oberfläche ruft über den Adapter
+  `app/ui/desktop.js` (Objekt `desktop`) nur benannte Fähigkeiten der Hülle auf. Die Hülle ruft den Kern aus einer festen
+  Liste (`json`, `collect --force`, `config usage_probe|api_fallback on|off`), ohne Shell, mit Zeitlimit und Abbruch der
+  ganzen Prozessgruppe. Sie löst alle 3 Minuten ein Ereignis aus, auf das die Oberfläche `tokentempo json` aufruft
+  (auch bei verborgenem Fenster; ein JS-Timer würde dort gedrosselt), und zeichnet Fenster, Menüleiste und
+  Dock-Abzeichen. `json` liefert dabei auch den Kostenbericht (`costs`); nur alle 15 Minuten liest es die Verläufe neu
+  (einige Sekunden), sonst kommt er aus dem Cache. Aufbau und Bauen: `app/README.md`.
 - **SwiftBar-Plugin** (Alternative): ruft `tokentempo menu` auf, die Detailseite kommt von `tokentempo detail`
   als statisches HTML.
 - **Statusline**: siehe oben.
@@ -81,6 +84,7 @@ gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
 | `scripts/settings_tool.py` | trägt die Statusline in `~/.claude/settings.json` ein oder aus |
 | `install.sh`, `uninstall.sh` | Installation für den aktuellen macOS-Nutzer |
 | `tests/` | Tests mit `unittest` |
+| `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Adapter-Test), `src-tauri/` (Hülle in Rust), `build.sh` |
 | `docs/` | diese Dokumentation |
 
 ### Nach der Installation
@@ -105,6 +109,17 @@ erneutem `./install.sh`.
 | `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | Sperre für Anhängen und Zählen; Marke des letzten Aufräumens (höchstens einmal am Tag) |
 | `.tmp-*` | kurzlebige Temp-Dateien beim atomaren Schreiben der JSON-Dateien; `guard-log.jsonl.tmp` beim Aufräumen des Logs. Beide verschwinden mit dem Umbenennen |
 | `baseline.json` | Ausgangsstand der Modellanteile (`paths.baseline_file()`, geschrieben von `costs --baseline`) |
+
+Die Mac-App legt außerhalb des Datenordners nur an:
+
+| Ort | Inhalt |
+|---|---|
+| `~/Applications/TokenTempo.app` | die gebaute App (`app/build.sh`) |
+| `~/Library/LaunchAgents/TokenTempo.plist` | Login-Item, vom Autostart-Plugin geschrieben (Einstellung „Bei Anmeldung starten“) |
+| `~/Library/Application Support/io.github.tokentempo.app/first-run-done` | Marke des ersten Starts: Ohne sie schaltet die App die Anmeldung einmal ein |
+| `~/Library/WebKit/io.github.tokentempo.app`, `~/Library/Caches/io.github.tokentempo.app` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzter Zustand für die Mitteilung) und Caches |
+
+`uninstall.sh` entfernt das Login-Item immer, mit `--purge` auch die übrigen Orte der Tabelle.
 
 ## Module (`src/tokentempo`)
 
@@ -142,21 +157,24 @@ Beschreibung und Schema: [cli.md](cli.md).
 | Speicher | SQLite (`sqlite3` aus der Standardbibliothek), JSON-Dateien | alles lokal im Datenordner, JSON atomar geschrieben |
 | Zeitsteuerung | launchd (macOS) | LaunchAgent, alle 15 Minuten |
 | Anbindung Claude Code | Statusline-Kommando in `~/.claude/settings.json`, Session-Logs, `claude -p "/usage"` | |
-| Desktop-App | HTML, CSS, JavaScript als Claude-Artefakt mit `desktop`-Fähigkeit | braucht die Claude-Desktop-App |
+| Mac-App | HTML, CSS, JavaScript (ohne Bundler, ohne Framework) in einer Tauri-Hülle, Rust | Tauri 2.13.0 mit den Plugins `notification`, `global-shortcut`, `autostart`, `single-instance`; nur macOS, lokal gebaut (`app/build.sh`), nicht signiert; keine Netzquellen (CSP) |
 | Menüleiste alternativ | SwiftBar-Plugin (Shell) | optional |
 | Installation | Bash (`install.sh`, `uninstall.sh`) | nur macOS |
 | Tests | `unittest` | ohne Netz, ohne echte Claude-Daten |
 
-Geplant ist eine eigenständige App ohne Claude-Desktop-App und ohne Python; die Entscheidung dazu steht in
-[entscheidungen.md](entscheidungen.md), sobald sie gefallen ist.
+Die Mac-App braucht weder die Claude-Desktop-App noch Python in der Hülle: Sie spricht den Kern nur über die
+Kommandozeile an (Vertrag: [cli.md](cli.md)). Ein späterer Kern in einer anderen Sprache bräuchte an der Hülle nichts zu
+ändern, solange er diesen Vertrag erfüllt.
 
 ## Tests
 
 ```bash
-cd tests && python3 -m unittest
+cd tests && python3 -m unittest            # Kern
+cd app/src-tauri && cargo test             # Hülle: Liste der Kern-Aufrufe, Zeitlimit, Prozessgruppe, Rechte
+cd app/ui && node --test                   # Adapter desktop.js gegen eine nachgebaute Hülle
 ```
 
-Laufen mit Python 3.9 und neuer, ohne Netz und ohne echte Claude-Daten. `TempHomeTestCase` gibt jedem Test einen
+Die Python-Tests laufen mit Python 3.9 und neuer, ohne Netz und ohne echte Claude-Daten. `TempHomeTestCase` gibt jedem Test einen
 eigenen Datenordner und schirmt zwei Dinge des Rechners ab: fremde Cache-Dateien (etwa
 `/tmp/claude-usage-cache.json`) und die echten Session-Logs unter `~/.claude`. Ohne diese Abschirmung hingen
 Ergebnis und Laufzeit vom Rechner ab (gemessen 30.11.2026: 7 rote Tests, knapp 5 Minuten statt unter einer

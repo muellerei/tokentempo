@@ -1,11 +1,24 @@
 # Funktionen
 
+Alles in diesem Dokument zeigt die Mac-App (`app/`). Sie liest nur, was `tokentempo json` liefert.
+
+## Fenster und Aktualisierung
+
+- **Fenster:** 480 × 820, mindestens 380 breit, ohne Systemrahmen. Am oberen Streifen lässt es sich ziehen. `⌘W` und
+  Schließen verbergen es, die App läuft weiter; ein Klick aufs Dock-Symbol holt es zurück, `⌘Q` beendet die App.
+- **Aktualisierung:** alle 3 Minuten, auch bei verborgenem Fenster (die Hülle gibt den Takt vor). Dazu der Knopf
+  „Aktualisieren“ im Fuß und „TokenTempo > Jetzt aktualisieren“ im App-Menü; beide fragen den Kern mit `collect --force`.
+- **Ohne Kern:** Beispieldaten und der Terminalbefehl für den Installer, ohne Knopf zum Einrichten.
+- **Einzelinstanz:** Ein zweiter Start öffnet kein zweites Fenster, sondern holt das Fenster der laufenden App nach vorn.
+- **Anmeldung:** Die App startet nach der Anmeldung von selbst (Einstellung „Bei Anmeldung starten“, beim ersten Start an).
+  Der Zustand kommt vom System, nicht aus der App.
+
 ## Menüleiste
 
 - **Symbol:** ein Mini-Balken, gefüllt bis zum aktuellen Verbrauch, mit einem Strich an der Plan-Marke. Er ändert sich mit den Daten (Vorlagen-Bild, macOS färbt es passend zur Menüleiste).
 - **Text daneben** (einstellbar): Richtungspfeil, Verbrauch, Prognose beim Reset, 5-Stunden-Wert. Beispiel: `→ 44 % ▸ 96 %`.
 - **Nur bei Handlungsbedarf** (Option): Werte erscheinen erst bei „↘ bremsen“ oder „■ Limit erreicht“, sonst nur der Mini-Balken.
-- **Klick (Standard, wie ein Popover):** blendet das Fenster oben rechts ein; ein zweiter Klick, ein Klick daneben oder Esc blendet es wieder aus. Abschaltbar in den Einstellungen.
+- **Klick (Standard, wie ein Popover):** blendet das Fenster unter dem Eintrag ein (oben rechts, wenn ein Menüleisten-Manager den Eintrag versteckt); ein zweiter Klick, ein Klick daneben oder Esc blendet es wieder aus. Abschaltbar in den Einstellungen.
 - **Alternativ Menü** (Einstellung „Menü öffnen“): Zustand in Worten, Verbrauch und Plan, Prognose, „Details öffnen“, „Jetzt aktualisieren“, „Einstellungen …“. macOS erlaubt nur eins von beiden: Klick-Aktion oder Menü.
 
 Hinweis: Der Eintrag lebt nur, solange die App läuft. Menüleisten-Manager (Ice, Bartender, Hidden Bar) können ihn verstecken, siehe [installation.md](installation.md#fehlerbehebung).
@@ -47,17 +60,18 @@ Die Abschnitte 10 (Bremse) und 11 (Kosten) liefert `tokentempo json` als Felder 
 
 ## Dock
 
-- Eigenes Symbol (Balken mit Pfeil).
-- **Abzeichen** (einstellbar): aus, nur bei Handlungsbedarf, nur Pfeil (Standard), Pfeil und Prozent. Farbe (Rot) und Position gibt macOS vor.
+- Eigenes Symbol (Balken mit Pfeil); die App erscheint auch in `⌘Tab`.
+- **Abzeichen** (einstellbar): aus, nur bei Handlungsbedarf, nur Pfeil (Standard), Pfeil und Prozent. Farbe (Rot) und Position gibt macOS vor. Es erscheint nur, wenn in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“ an ist.
 
 ## Mitteilungen
 
-Nur bei einem Wechsel zu „↘ bremsen“ oder „■ Limit erreicht“, nicht bei jedem Update.
+Nur bei einem Wechsel zu „↘ bremsen“ oder „■ Limit erreicht“, nicht bei jedem Update. macOS zeigt sie nur für die App aus `~/Applications`.
 
 ## Tastenkürzel
 
 - `⌥⇧T` holt das Fenster nach vorn (global).
-- `⌘,` öffnet die Einstellungen.
+- `⌘,` öffnet die Einstellungen, ebenso „TokenTempo > Einstellungen …“ im App-Menü.
+- `⌘W` verbirgt das Fenster, `⌘Q` beendet die App, `Esc` verbirgt das Fenster (abschaltbar, siehe Menüleiste).
 
 ## Bewusst nicht enthalten
 

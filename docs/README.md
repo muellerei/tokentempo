@@ -2,21 +2,21 @@
 
 TokenTempo zeigt auf dem Mac, wie viel von deinem Claude-Wochenlimit (und, falls vorhanden, vom 5-Stunden-Fenster) verbraucht ist, im Verhältnis zur verstrichenen Zeit. Es sagt voraus, wo du beim Reset landest, und gibt eine Richtung vor: Luft nach oben, im Plan oder bremsen.
 
-Stand: 01.12.2026 · App-Version 11 (Artefakt-App) · Kern in Python (nur Standardbibliothek)
+Stand: 04.12.2026 · App-Version 12 (Mac-App mit Tauri 2.13.0, Anzeige in den Einstellungen) · Kern in Python (nur Standardbibliothek)
 
 ## Inhalt
 
 | Dokument | Worum es geht |
 |---|---|
-| [funktionen.md](funktionen.md) | Was die App kann: Menüleiste, Detailansicht, Dock, Mitteilungen |
+| [funktionen.md](funktionen.md) | Was die App kann: Fenster, Menüleiste, Detailansicht, Dock, Mitteilungen, Anmeldung |
 | [datenquellen.md](datenquellen.md) | Woher die Zahlen kommen, Hauptquelle und Ausweichwege |
 | [prognose.md](prognose.md) | Fairer Pace, Lernen aus dem Verlauf, Kaltstart, Schätzungen |
 | [design.md](design.md) | Gestaltungsentscheidungen: Symbol und Text statt Farbe, Balken mit drei Werten, Pfeile |
 | [einstellungen.md](einstellungen.md) | Alle Einstellungen in der App und im Kern |
 | [datenschutz.md](datenschutz.md) | Was gelesen, gespeichert und nie gesendet wird |
-| [installation.md](installation.md) | Installation, Update, Deinstallation, Fehlerbehebung |
-| [architektur.md](architektur.md) | Aufbau des Codes und der Dateien, Technologiestack |
-| [cli.md](cli.md) | Kommandozeile und Schema von `budget.json` für Agenten |
+| [installation.md](installation.md) | Installation von Kern und Mac-App, Update, Deinstallation, Fehlerbehebung |
+| [architektur.md](architektur.md) | Aufbau des Codes (Kern und Mac-App) und der Dateien, Technologiestack |
+| [cli.md](cli.md) | Kommandozeile, Felder von `json` (Vertrag zwischen Kern und Mac-App) und Schema von `budget.json` für Agenten |
 | [entscheidungen.md](entscheidungen.md) | Entscheidungshistorie und offene Punkte |
 
 ## In einem Satz pro Teil
@@ -24,5 +24,5 @@ Stand: 01.12.2026 · App-Version 11 (Artefakt-App) · Kern in Python (nur Standa
 - **Kern** (`src/tokentempo`): sammelt die Werte, speichert den Verlauf, rechnet die Prognose, liefert JSON.
 - **Statusline-Hook**: Claude Code ruft ihn nach jeder Antwort auf; er schreibt die aktuellen Limits in eine lokale Datei.
 - **Sammler** (launchd, alle 15 Minuten): springt nur ein, wenn die Statusline länger nichts geliefert hat.
-- **Desktop-App** (Claude-Artefakt mit `desktop`-Fähigkeit): Fenster, Menüleisten-Eintrag, Dock-Abzeichen, Einstellungen. Sie liest nur, was der Kern liefert.
-- Optional: **SwiftBar-Plugin** als Alternative zur Artefakt-App.
+- **Mac-App** (`app/`, Tauri-Hülle um `app/ui/index.html`): Fenster, Menüleisten-Eintrag, Dock-Abzeichen, Mitteilungen, Einstellungen. Sie liest nur, was der Kern über `tokentempo json` liefert, und hat keine Netzverbindung. Details: [app/README.md](../app/README.md).
+- Optional: **SwiftBar-Plugin** als zweite Menüleisten-Anzeige neben der App.

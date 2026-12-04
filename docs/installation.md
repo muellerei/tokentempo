@@ -4,7 +4,7 @@
 
 - macOS mit Python 3.9+ (Xcode Command Line Tools oder Homebrew).
 - Claude Code mit Pro-, Max- oder Ultra-Abo, im Terminal benutzt.
-- Für die App: Claude-Desktop-App.
+- Für die Mac-App: Rust (`rustc` 1.94.0 beim Bau der ersten Fassung) und die Tauri-Kommandozeile (`cargo install tauri-cli`, 2.13.0). Die App wird lokal gebaut, nicht verteilt.
 
 ## Kern installieren oder aktualisieren
 
@@ -61,9 +61,32 @@ bereits laufende Sitzung kennt den neuen Hook nicht. Details: [cli.md](cli.md).
 
 ## App installieren
 
-1. Das Artefakt „TokenTempo“ in der Claude-Desktop-App öffnen, „Als App installieren“.
-2. Vollzugriff erlauben (nötig, um den Kern aufzurufen). Menüleiste, Kurzbefehle und Mitteilungen gelten damit meist mit.
-3. Nach einem Update des Artefakts: App mit `⌘Q` beenden und neu öffnen. Die Version steht in den Einstellungen.
+Die Mac-App ist eine Tauri-Hülle (Tauri 2.13.0) um die Oberfläche `app/ui/index.html`. Sie braucht den installierten
+Kern (siehe oben), ruft ihn nur über `tokentempo json`, `collect --force` und `config` auf und baut sich lokal:
+
+```bash
+app/build.sh     # im Repo-Ordner ausführen
+```
+
+`app/build.sh` baut `TokenTempo.app`, beendet eine laufende Instanz und kopiert die App nach
+`~/Applications/TokenTempo.app`. Bei einem Fehler bricht es ab, die installierte App bleibt unverändert. Danach per
+Doppelklick oder `open ~/Applications/TokenTempo.app` starten; die Version steht in den Einstellungen. Nach einer
+Änderung an `app/ui/index.html` genügt erneutes `app/build.sh`.
+
+- **Nur aus `~/Applications` starten.** Aus einem anderen Ordner (etwa `/private/tmp`) lehnt macOS Mitteilungen ohne
+  Nachfrage ab.
+- **Dock-Abzeichen:** Fehlt es, in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“
+  einschalten.
+- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen.
+- **Fehlt der Kern,** zeigt die App Beispieldaten und den Terminalbefehl für den Installer. Aus der App heraus richtet
+  sie nichts ein (macOS schützt den Dokumente-Ordner).
+- **Das SwiftBar-Plugin bleibt optional.** Läuft es neben der App, gibt es zwei Menüleisten-Einträge (siehe
+  `--no-swiftbar` beim Installer).
+
+Die Oberfläche war zuvor ein Claude-Artefakt in der Claude-Desktop-App. Dieser Weg ist abgelöst. Wer das Artefakt noch
+installiert hat, beendet und deinstalliert es vor dem ersten Start der Mac-App (die App liegt unter
+`~/Applications/Claude Apps/TokenTempo.app`). Zwei Oberflächen gleichzeitig ergäben doppelte Menüleisten-Einträge,
+doppelte Mitteilungen und doppelte Abfragen.
 
 ## Deinstallation
 
@@ -72,7 +95,10 @@ bash ~/Documents/tokentempo/uninstall.sh          # Daten bleiben
 bash ~/Documents/tokentempo/uninstall.sh --purge  # alles löschen
 ```
 
-`uninstall.sh` entfernt nur, was `install.sh` angelegt hat. MCP-Server, Skill-Link und Bremse hast du von Hand
+`uninstall.sh` entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App
+(`~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
+eigenen Daten der App (`io.github.tokentempo.app` unter `Application Support`, `WebKit` und `Caches`: Marker für den ersten
+Start und die Darstellungs-Einstellungen). Die Abschlussmeldung nennt beides. MCP-Server, Skill-Link und Bremse hast du von Hand
 eingerichtet (siehe oben), also nimmst du sie auch von Hand zurück:
 
 ```bash
@@ -89,9 +115,11 @@ Programm, endet der Hook mit Exit 0. Ohne Entfernen aus den Einstellungen lässt
 
 | Problem | Ursache und Lösung |
 |---|---|
-| Einrichten aus der App scheitert | macOS lässt die App nicht in „Dokumente“. Installer im Terminal ausführen. |
-| Kein Eintrag in der Menüleiste | Menüleisten-Manager (Ice, Bartender, Hidden Bar, Pfeil „<“) versteckt ihn: aufklappen und mit `⌘` gedrückt nach rechts ziehen. Bei Notch-MacBooks verschwinden überzählige Einträge hinter der Kamera; „Nur Symbol“ spart Platz. Zustand steht in den Einstellungen. |
-| „Menüleiste: noch nicht erlaubt“ | Knopf „Menüleiste erlauben“ oben in der App oder in den Einstellungen. |
+| App zeigt Beispieldaten und einen Terminalbefehl | Der Kern ist nicht installiert oder `bin/tokentempo` fehlt. Installer im Terminal ausführen (siehe oben). |
+| Kein Abzeichen am Dock-Symbol | Systemeinstellungen > Mitteilungen > TokenTempo > „App-Symbol mit Kennzeichen“ einschalten; in den Einstellungen der App darf das Abzeichen nicht auf „Aus“ stehen. |
+| Keine Mitteilung beim Wechsel zu „bremsen“ | Die App muss aus `~/Applications` laufen; unter `/private/tmp` lehnt macOS Mitteilungen ab. |
+| Zweites Öffnen startet nichts Neues | Gewollt: Die App läuft nur einmal, ein zweiter Start holt das Fenster der laufenden Instanz nach vorn. |
+| Kein Eintrag in der Menüleiste | Menüleisten-Manager (Ice, Bartender, Hidden Bar, Pfeil „<“) versteckt ihn: aufklappen und mit `⌘` gedrückt nach rechts ziehen. Bei Notch-MacBooks verschwinden überzählige Einträge hinter der Kamera; „Nur Symbol“ spart Platz. Der Zustand steht in den Einstellungen. |
 | Werte veraltet | Neue Werte kommen nach einer Antwort in einer Claude-Code-Sitzung im Terminal. Sitzungen, die vor der Installation gestartet wurden, neu starten. Ohne Claude-Code-Nutzung springt `/usage` höchstens stündlich ein. |
 | Statusline zeigt einen höheren Wert als die App | Mehrere Sitzungen; behoben durch die „nur steigend“-Regel (Kern ab 29.11. neu installieren). |
 | Sprung von 0 auf X in der Kurve | Messung begann mitten in der Woche; seit 29.11. wird der Anfang geschätzt und gekennzeichnet. |

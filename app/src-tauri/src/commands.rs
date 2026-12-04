@@ -3,6 +3,7 @@
 use crate::core;
 use crate::{appmenu, menu, system, tray, window};
 use serde_json::{json, Value};
+use tauri_plugin_autostart::ManagerExt;
 
 /// Runs one of the fixed core calls. A rejected argument list is an error.
 #[tauri::command]
@@ -73,4 +74,18 @@ pub fn shortcut_register(app: tauri::AppHandle, accelerator: String) -> Result<(
 #[tauri::command]
 pub fn app_menu_set(app: tauri::AppHandle, items: Value) -> Result<(), String> {
     appmenu::set(&app, &items)
+}
+
+/// State of the login item as the system reports it.
+#[tauri::command]
+pub fn autostart_get(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Switches the login item on or off and returns the state the system reports afterwards.
+#[tauri::command]
+pub fn autostart_set(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
+    let a = app.autolaunch();
+    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
+    a.is_enabled().map_err(|e| e.to_string())
 }

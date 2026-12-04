@@ -78,6 +78,7 @@
       },
       // setIcon is ignored: the Dock icon comes from the bundle.
       app: { dock: { setBadge: text => call("dock_set_badge", { text }), setIcon: stub() } },
+      autostart: { get: () => call("autostart_get"), set: on => call("autostart_set", { on }) },
       notification: { show: ({ body }) => call("notification_show", { body }) },
       globalShortcut: { register: registerShortcut },
       Menu: { setApplicationMenu },

@@ -368,3 +368,18 @@ test("index.html core(): a rejection of the shell propagates", async () => {
   const core = indexCore({ core: async () => { throw new Error("call not allowed"); } });
   await assert.rejects(core(["x"]), /call not allowed/);
 });
+
+test("autostart.get() and set(on) ask the shell, nothing is kept in the adapter", async () => {
+  const env = load(async op => (op === "autostart_get" ? true : false));
+  const d = await desktopOf(env);
+  assert.equal(await d.autostart.get(), true);
+  assert.equal(await d.autostart.set(false), false);
+  assert.deepEqual(env.calls, [["autostart_get", null], ["autostart_set", { on: false }]]);
+});
+
+test("index.html: the setting 'Bei Anmeldung starten' shows the system state and changes it", () => {
+  assert.ok(html.includes("Bei Anmeldung starten"));
+  assert.ok(html.includes("desktop.autostart.get()"));
+  assert.ok(html.includes("desktop.autostart.set("));
+  assert.ok(!/localStorage[^\n]*autostart|autostart[^\n]*localStorage/i.test(html), "state must not come from localStorage");
+});

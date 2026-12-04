@@ -535,6 +535,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return `<label><input type="checkbox" name="${name}"${checked ? " checked" : ""}>${label}</label>`;
   }
 
+  // Login item as the system reports it; null while unknown. Never taken from localStorage.
+  let autostartOn = null;
+
   function fillSettings() {
     const dlg = $("settingsDlg");
     const fallback = !!(lastData && lastData.api_fallback);
@@ -558,6 +561,10 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       <fieldset><legend>Abzeichen am Dock-Symbol</legend>
         ${Object.entries(BADGE_MODES).map(([k, l]) => radio("badge", k, l, settings.badge === k)).join("")}
       </fieldset>
+      <fieldset><legend>Start</legend>
+        ${autostartOn == null ? "" : check("autostart", "Bei Anmeldung starten", autostartOn)}
+        ${autostartOn == null ? '<span class="note">Anmeldestart: Zustand nicht lesbar.</span>' : ""}
+      </fieldset>
       <fieldset><legend>Datenquelle</legend>
         ${check("probe", "Claude Code /usage abfragen, wenn die Statusline länger als 30 Minuten nichts liefert (höchstens stündlich)", !lastData || lastData.usage_probe !== false)}
         <span class="note">${probeNote()}</span>
@@ -577,6 +584,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       else if (t.name === "trayOnlyAlert") settings.trayOnlyAlert = t.value === "alert";
       else if (t.name === "trayClick") settings.trayClick = t.value;
       else if (t.name === "hideOnBlur") settings.hideOnBlur = t.checked;
+      else if (t.name === "autostart") {
+        try { autostartOn = await desktop.autostart.set(t.checked); } catch (e) { console.warn(e); autostartOn = await desktop.autostart.get().catch(() => null); }
+        fillSettings();
+        return;
+      }
       else if (t.name === "fallback") { await toggleFallback(t.checked); return; }
       else if (t.name === "probe") {
         try { await core(["config", "usage_probe", t.checked ? "on" : "off"]); } catch (e) { console.warn(e); }
@@ -598,8 +610,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return "Bisher nicht nötig gewesen.";
   }
 
-  function openSettings() {
+  async function openSettings() {
     if (!desktop || !desktop.core) return;
+    autostartOn = await desktop.autostart.get().catch(() => null);
     fillSettings();
     const dlg = $("settingsDlg");
     if (!dlg.open) dlg.showModal();

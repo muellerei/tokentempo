@@ -704,8 +704,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     // window: treat that as the closing click instead of reopening it right away.
     if (Date.now() - hiddenByBlurAt < 500) return;
     if (windowShown()) { await desktop.window.hide().catch(() => {}); return; }
-    await desktop.window.show().catch(() => {});
     await desktop.window.place({ anchor: "top_right", margin: 8 }).catch(() => {});
+    await desktop.window.show().catch(() => {});
   }
 
   window.addEventListener("blur", () => {

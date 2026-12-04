@@ -14,11 +14,15 @@ function load(handler = async () => null, { withTauri = true } = {}) {
   const calls = [];
   const win = {};
   win.window = win;
+  // Minimal event target: emit(detail) stands for the shell's CustomEvent("desktop").
+  const listeners = [];
+  win.addEventListener = (type, fn) => { if (type === "desktop") listeners.push(fn); };
+  const emit = detail => listeners.forEach(fn => fn({ detail }));
   if (withTauri) {
     win.__TAURI__ = { core: { invoke: (op, args) => { calls.push(JSON.parse(JSON.stringify([op, args ?? null]))); return handler(op, args); } } };
   }
   vm.runInNewContext(adapterSrc, win);
-  return { win, calls };
+  return { win, calls, emit };
 }
 
 async function desktopOf(env) {
@@ -60,18 +64,13 @@ test("coreInstalled() maps to the Rust name core_installed", async () => {
 
 // Every stub resolves and never reaches the shell.
 const stubs = [
-  ["tray.set", d => d.tray.set({ title: "x" }), false],
   ["app.dock.setBadge", d => d.app.dock.setBadge("↗"), undefined],
   ["app.dock.setIcon", d => d.app.dock.setIcon("data:image/png;base64,"), undefined],
   ["notification.show", d => d.notification.show({ body: "x" }), undefined],
   ["globalShortcut.register", d => d.globalShortcut.register("Alt+Shift+T", () => {}), undefined],
   ["Menu.setApplicationMenu", d => d.Menu.setApplicationMenu([]), undefined],
-  ["permissions.state('menu-bar')", d => d.permissions.state("menu-bar"), "unavailable"],
   ["permissions.request", d => d.permissions.request(["menu-bar"]), null],
   ["permissions.manage", d => d.permissions.manage(), undefined],
-  ["window.show", d => d.window.show(), undefined],
-  ["window.hide", d => d.window.hide(), undefined],
-  ["window.place", d => d.window.place({ anchor: "top_right", margin: 8 }), undefined],
 ];
 for (const [name, call, expected] of stubs) {
   test(`stub ${name} resolves ${JSON.stringify(expected)} without invoke`, async () => {
@@ -83,6 +82,131 @@ for (const [name, call, expected] of stubs) {
     assert.deepEqual(env.calls, []);
   });
 }
+
+test("tray.set sends icon, title, toolTip and a menu without click functions; returns the shell's answer", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  const ok = await d.tray.set({
+    icon: "data:image/png;base64,AA==", title: "↗ 42 %", toolTip: "tip",
+    menu: [
+      { label: "Status", enabled: false },
+      { type: "separator" },
+      { label: "Details öffnen", click: () => {} },
+    ],
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(env.calls, [["tray_set", { options: {
+    icon: "data:image/png;base64,AA==", title: "↗ 42 %", toolTip: "tip",
+    menu: [{ label: "Status", enabled: false }, { type: "separator" }, { label: "Details öffnen" }],
+  } }]]);
+});
+
+test("tray.set without menu is the click mode: no menu key is sent", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  await d.tray.set({ title: "x", click: () => {} });
+  assert.ok(!("menu" in env.calls[0][1].options));
+});
+
+test("a menu event calls the click at that index, separators and disabled entries count", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.tray.set({ title: "t", menu: [
+    { label: "Status", enabled: false },
+    { type: "separator" },
+    { label: "Details", click: () => hits.push("details") },
+    { label: "Refresh", click: async () => hits.push("refresh") },
+    { type: "separator" },
+    { label: "Settings", click: () => hits.push("settings") },
+  ] });
+  env.emit({ type: "menu", index: 3 });
+  env.emit({ type: "menu", index: 5 });
+  env.emit({ type: "menu", index: 0 });
+  env.emit({ type: "menu", index: 99 });
+  assert.deepEqual(hits, ["refresh", "settings"]);
+});
+
+test("a menu event uses the menu of the last tray.set", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.tray.set({ menu: [{ label: "A", click: () => hits.push("old") }] });
+  await d.tray.set({ menu: [{ label: "B", click: () => hits.push("new") }] });
+  env.emit({ type: "menu", index: 0 });
+  assert.deepEqual(hits, ["new"]);
+});
+
+test("a rejected tray.set keeps the old click targets", async () => {
+  let fail = false;
+  const env = load(async () => { if (fail) throw "boom"; return true; });
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.tray.set({ menu: [{ label: "A", click: () => hits.push("old") }] });
+  fail = true;
+  await assert.rejects(d.tray.set({ menu: [{ label: "B", click: () => hits.push("new") }] }), /boom/);
+  env.emit({ type: "menu", index: 0 });
+  assert.deepEqual(hits, ["old"]);
+});
+
+test("a tray click event calls the click of the click mode, and only then", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  let n = 0;
+  await d.tray.set({ title: "t", click: () => { n++; } });
+  env.emit({ type: "tray-click" });
+  env.emit({ type: "tray-click" });
+  assert.equal(n, 2);
+  await d.tray.set({ title: "t", menu: [{ label: "A", click: () => { n += 10; } }] });
+  env.emit({ type: "tray-click" });
+  assert.equal(n, 2);
+});
+
+test("a throwing or rejecting click does not break later events", async () => {
+  const env = load(async () => true);
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.tray.set({ menu: [
+    { label: "A", click: () => { throw new Error("x"); } },
+    { label: "B", click: async () => { throw new Error("y"); } },
+    { label: "C", click: () => hits.push("c") },
+  ] });
+  env.emit({ type: "menu", index: 0 });
+  env.emit({ type: "menu", index: 1 });
+  env.emit({ type: "menu", index: 2 });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(hits, ["c"]);
+});
+
+test("unknown shell events are ignored", async () => {
+  const env = load(async () => true);
+  await desktopOf(env);
+  env.emit({ type: "something" });
+  env.emit(undefined);
+});
+
+test("window.show, hide and place map to the commands window_show, window_hide, window_place", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.window.show();
+  await d.window.hide();
+  await d.window.place({ anchor: "top_right", margin: 8 });
+  await d.window.place();
+  assert.deepEqual(env.calls, [
+    ["window_show", null],
+    ["window_hide", null],
+    ["window_place", { anchor: "top_right", margin: 8 }],
+    ["window_place", { anchor: "top_right", margin: 0 }],
+  ]);
+});
+
+test("permissions.state asks the shell by name: menu-bar granted", async () => {
+  const env = load(async (op, args) => (op === "permission_state" && args.name === "menu-bar" ? "granted" : "unavailable"));
+  const d = await desktopOf(env);
+  assert.equal(await d.permissions.state("menu-bar"), "granted");
+  assert.equal(await d.permissions.state("notifications"), "unavailable");
+  assert.deepEqual(env.calls, [["permission_state", { name: "menu-bar" }], ["permission_state", { name: "notifications" }]]);
+});
 
 test("only desktop.js knows window.__TAURI__", () => {
   assert.ok(!html.includes("__TAURI__"));
@@ -119,6 +243,14 @@ test("index.html: the four calls use argument lists", () => {
 test("index.html: setup hint is the terminal command without a button", () => {
   assert.ok(html.includes("bash ~/Documents/tokentempo/install.sh --no-swiftbar"));
   assert.ok(!html.includes('id="installBtn"'));
+});
+
+test("index.html: togglePopover places the window before it shows it", () => {
+  const fn = html.match(/async function togglePopover\(\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(fn, "togglePopover not found");
+  const place = fn[0].indexOf("window.place(");
+  const show = fn[0].indexOf("window.show(");
+  assert.ok(place > 0 && show > place, "place must come before show");
 });
 
 test("index.html: drag strip is a Tauri drag region", () => {

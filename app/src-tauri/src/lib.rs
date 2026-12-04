@@ -1,5 +1,10 @@
 pub mod commands;
 pub mod core;
+pub mod icon;
+pub mod layout;
+pub mod menu;
+pub mod tray;
+pub mod window;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -41,7 +46,16 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::core, commands::core_installed])
+        .manage(window::Popover::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::core,
+            commands::core_installed,
+            commands::tray_set,
+            commands::window_show,
+            commands::window_hide,
+            commands::window_place,
+            commands::permission_state
+        ])
         .menu(|app| app_menu(app))
         .on_menu_event(|app, event| {
             if event.id().as_ref() == CLOSE_ID {

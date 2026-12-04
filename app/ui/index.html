@@ -107,7 +107,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 (() => {
   "use strict";
 
-  const REFRESH_MS = 3 * 60 * 1000;
   const SHORTCUT = "Alt+Shift+T";
   const SYMBOLS = { room: "↗", onpace: "→", ease: "↘", limited: "■", early: "…" };
   const WORDS = { room: "Luft nach oben", onpace: "im Plan", ease: "bremsen", limited: "Limit erreicht", early: "zu früh" };
@@ -128,7 +127,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   let desktop = null;
   let lastStatus = null;
-  let timer = null;
 
   // ---------------------------------------------------------------- texts
 
@@ -759,6 +757,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     s.innerHTML = html || "";
   }
 
+  function onShellEvent(ev) {
+    const d = ev && ev.detail;
+    if (d && d.type === "tick") refresh(false);
+  }
+
   async function start() {
     if (!(await desktop.coreInstalled())) {
       showSetup(`<h1>Einrichtung</h1><p class="note">TokenTempo braucht einmal den kleinen Datenkern auf deinem Mac. Führe im Terminal diesen Befehl aus: Er kopiert den Kern nach „Application Support“, plant den Hintergrund-Sammler ein und trägt die Statusline in <span class="num">~/.claude/settings.json</span> ein (vorher mit Sicherung). Eine vorhandene Statusline bleibt erhalten. Öffne die App danach neu.</p>
@@ -779,9 +782,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     document.addEventListener("keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.key === ",") { ev.preventDefault(); openSettings(); }
     });
+    // The shell keeps the beat (a JS timer is throttled while the window is hidden).
+    window.addEventListener("desktop", onShellEvent);
     await refresh(false);
-    clearInterval(timer);
-    timer = setInterval(() => refresh(false), REFRESH_MS);
     try { await desktop.globalShortcut.register(SHORTCUT, () => desktop.window.show().catch(() => {})); } catch (e) { console.warn("shortcut", e); }
   }
 

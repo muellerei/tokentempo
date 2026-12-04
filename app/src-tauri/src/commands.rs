@@ -1,7 +1,7 @@
 //! Thin Tauri commands: they only call modules without a Tauri dependency.
 
 use crate::core;
-use crate::{menu, tray, window};
+use crate::{appmenu, menu, system, tray, window};
 use serde_json::{json, Value};
 
 /// Runs one of the fixed core calls. A rejected argument list is an error.
@@ -41,6 +41,36 @@ pub fn window_place(app: tauri::AppHandle, anchor: String, margin: f64) -> Resul
 }
 
 #[tauri::command]
-pub fn permission_state(name: String) -> &'static str {
-    menu::permission_state(&name)
+pub fn permission_state(app: tauri::AppHandle, name: String) -> String {
+    match name.as_str() {
+        "notifications" => system::notification_state(&app),
+        _ => menu::permission_state(&name).to_string(),
+    }
+}
+
+/// Opens the notification pane of the system settings.
+#[tauri::command]
+pub fn permission_manage() -> Result<(), String> {
+    system::open_notification_settings()
+}
+
+#[tauri::command]
+pub fn dock_set_badge(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    system::set_badge(&app, &text)
+}
+
+#[tauri::command]
+pub fn notification_show(app: tauri::AppHandle, body: String) -> Result<(), String> {
+    system::notify(&app, &body)
+}
+
+#[tauri::command]
+pub fn shortcut_register(app: tauri::AppHandle, accelerator: String) -> Result<(), String> {
+    system::register_shortcut(&app, &accelerator)
+}
+
+/// Replaces the application menu.
+#[tauri::command]
+pub fn app_menu_set(app: tauri::AppHandle, items: Value) -> Result<(), String> {
+    appmenu::set(&app, &items)
 }

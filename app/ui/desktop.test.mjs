@@ -64,13 +64,8 @@ test("coreInstalled() maps to the Rust name core_installed", async () => {
 
 // Every stub resolves and never reaches the shell.
 const stubs = [
-  ["app.dock.setBadge", d => d.app.dock.setBadge("↗"), undefined],
   ["app.dock.setIcon", d => d.app.dock.setIcon("data:image/png;base64,"), undefined],
-  ["notification.show", d => d.notification.show({ body: "x" }), undefined],
-  ["globalShortcut.register", d => d.globalShortcut.register("Alt+Shift+T", () => {}), undefined],
-  ["Menu.setApplicationMenu", d => d.Menu.setApplicationMenu([]), undefined],
   ["permissions.request", d => d.permissions.request(["menu-bar"]), null],
-  ["permissions.manage", d => d.permissions.manage(), undefined],
 ];
 for (const [name, call, expected] of stubs) {
   test(`stub ${name} resolves ${JSON.stringify(expected)} without invoke`, async () => {
@@ -82,6 +77,85 @@ for (const [name, call, expected] of stubs) {
     assert.deepEqual(env.calls, []);
   });
 }
+
+test("app.dock.setBadge maps to dock_set_badge, empty text included", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.app.dock.setBadge("↗ 42 %");
+  await d.app.dock.setBadge("");
+  assert.deepEqual(env.calls, [["dock_set_badge", { text: "↗ 42 %" }], ["dock_set_badge", { text: "" }]]);
+});
+
+test("notification.show sends only the body", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.notification.show({ body: "■ Limit", title: "ignored" });
+  assert.deepEqual(env.calls, [["notification_show", { body: "■ Limit" }]]);
+});
+
+test("permissions.manage maps to permission_manage", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.permissions.manage();
+  assert.deepEqual(env.calls, [["permission_manage", null]]);
+});
+
+test("globalShortcut.register invokes the shell and the shortcut event runs the handler", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  let n = 0;
+  await d.globalShortcut.register("Alt+Shift+T", () => { n++; });
+  assert.deepEqual(env.calls, [["shortcut_register", { accelerator: "Alt+Shift+T" }]]);
+  env.emit({ type: "shortcut", accelerator: "Alt+Shift+T" });
+  env.emit({ type: "shortcut", accelerator: "Alt+Shift+Y" });
+  assert.equal(n, 1);
+});
+
+test("a rejected shortcut registration does not keep the handler", async () => {
+  const env = load(async () => { throw "shortcut not allowed"; });
+  const d = await desktopOf(env);
+  let n = 0;
+  await assert.rejects(d.globalShortcut.register("Alt+Shift+Y", () => { n++; }), /not allowed/);
+  env.emit({ type: "shortcut", accelerator: "Alt+Shift+Y" });
+  assert.equal(n, 0);
+});
+
+test("Menu.setApplicationMenu sends the menu without click functions; app-menu events call the click at that index", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.Menu.setApplicationMenu([
+    { label: "TokenTempo", submenu: [
+      { label: "Einstellungen …", click: () => hits.push("settings") },
+      { type: "separator" },
+      { label: "Jetzt aktualisieren", click: () => hits.push("refresh") },
+    ] },
+    { role: "editMenu" },
+  ]);
+  assert.deepEqual(env.calls, [["app_menu_set", { items: [
+    { label: "TokenTempo", submenu: [
+      { label: "Einstellungen …" }, { type: "separator" }, { label: "Jetzt aktualisieren" },
+    ] },
+    { role: "editMenu" },
+  ] }]]);
+  env.emit({ type: "app-menu", index: 2 });
+  env.emit({ type: "app-menu", index: 0 });
+  env.emit({ type: "app-menu", index: 1 });
+  env.emit({ type: "menu", index: 0 });
+  assert.deepEqual(hits, ["refresh", "settings"]);
+});
+
+test("a rejected Menu.setApplicationMenu keeps the old click targets", async () => {
+  let fail = false;
+  const env = load(async () => { if (fail) throw "bad"; return null; });
+  const d = await desktopOf(env);
+  const hits = [];
+  await d.Menu.setApplicationMenu([{ label: "A", submenu: [{ label: "x", click: () => hits.push("old") }] }]);
+  fail = true;
+  await assert.rejects(d.Menu.setApplicationMenu([{ label: "A", submenu: [{ label: "x", click: () => hits.push("new") }] }]), /bad/);
+  env.emit({ type: "app-menu", index: 0 });
+  assert.deepEqual(hits, ["old"]);
+});
 
 test("tray.set sends icon, title, toolTip and a menu without click functions; returns the shell's answer", async () => {
   const env = load(async () => true);
@@ -223,11 +297,26 @@ test("index.html: artifact head, installer and access flow are gone", () => {
   }
 });
 
-test("index.html: loads desktop.js before its own script, timer stays", () => {
+test("index.html: loads desktop.js before its own script, the shell keeps the beat", () => {
   const adapter = html.indexOf('<script src="desktop.js"></script>');
   const own = html.indexOf("(() => {");
   assert.ok(adapter > 0 && adapter < own);
-  assert.ok(html.includes("setInterval(() => refresh(false), REFRESH_MS)"));
+  assert.ok(!html.includes("setInterval"), "the JS timer is gone");
+  assert.ok(!html.includes("REFRESH_MS"));
+});
+
+test("index.html: start() listens for the desktop event and refreshes only on the tick type", () => {
+  const fn = html.match(/function onShellEvent\(ev\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(fn, "onShellEvent not found in index.html");
+  assert.ok(html.includes('window.addEventListener("desktop", onShellEvent)'));
+  const calls = [];
+  const onShellEvent = vm.runInNewContext(`(() => { ${fn[0]}; return onShellEvent; })()`, { refresh: f => calls.push(f) });
+  onShellEvent({ detail: { type: "tick" } });
+  onShellEvent({ detail: { type: "menu", index: 0 } });
+  onShellEvent({ detail: { type: "shortcut" } });
+  onShellEvent({});
+  onShellEvent(undefined);
+  assert.deepEqual(calls, [false]);
 });
 
 test("index.html: the four calls use argument lists", () => {

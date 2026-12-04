@@ -2,6 +2,7 @@
 //! Clicks go back to the UI as `CustomEvent("desktop")`; the adapter maps them to the
 //! `click` functions the UI handed over.
 
+use crate::events::dispatch;
 use crate::icon;
 use crate::menu::{self, Entry};
 use crate::window;
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Wry};
 
 const ID: &str = "main";
 
@@ -22,14 +23,6 @@ pub struct Options {
     pub tool_tip: Option<String>,
     /// Present: menu mode. Absent: click mode.
     pub menu: Option<Value>,
-}
-
-/// Sends an event to the UI. Works while the window is hidden.
-fn dispatch(app: &AppHandle, detail: Value) {
-    if let Some(w) = app.get_webview_window(window::MAIN) {
-        let js = format!("window.dispatchEvent(new CustomEvent('desktop', {{ detail: {detail} }}))");
-        let _ = w.eval(js);
-    }
 }
 
 fn build(app: &AppHandle) -> Result<TrayIcon, String> {

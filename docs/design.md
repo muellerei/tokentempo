@@ -30,4 +30,4 @@ Darunter eine Legende mit Werten und ein Satz zur Plan-Marke.
 
 ## Sprache
 
-Oberfläche Deutsch und Englisch (Kern automatisch nach Systemsprache, Artefakt-App derzeit Deutsch). Code und Kommentare Englisch.
+Oberfläche Deutsch und Englisch (Kern automatisch nach Systemsprache, Mac-App derzeit Deutsch). Code und Kommentare Englisch.

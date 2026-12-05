@@ -6,12 +6,12 @@ Kommando zeigt mit `--help` seine Optionen.
 | Kommando | Wer ruft es auf | Was es tut |
 |---|---|---|
 | `statusline` | Claude Code nach jeder Antwort | liest das Statusline-JSON von stdin, speichert die Limits, aktualisiert `budget.json`, gibt die Statusline-Zeile aus |
-| `collect [--force]` | launchd alle 15 Minuten | Ausweichweg, wenn die Statusline länger nichts geliefert hat |
+| `collect [--force]` | launchd alle 15 Minuten, Mac-App (`--force`) | Ausweichweg, wenn die Statusline länger nichts geliefert hat |
 | `menu` | SwiftBar | Menü für die Menüleiste |
-| `json` | Desktop-App | alle Daten als JSON, darunter `guard_stats` (Bremse) und `costs` (Kosten), siehe `guard-stats` und `costs` unten |
+| `json` | Mac-App | alle Daten als JSON, Felder und Schema im Abschnitt `json` unten; darunter `guard_stats` (Bremse) und `costs` (Kosten) |
 | `bootstrap [--force]` | Installer, Sammler | Startverlauf aus den Session-Logs |
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
-| `config KEY VALUE` | von Hand | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
+| `config KEY VALUE` | von Hand, Mac-App (`usage_probe`, `api_fallback`) | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
 | `budget --reserve PROZENT [--json]` | Agenten über MCP, von Hand | Wochenfaktor nach einem geplanten Verbrauch (unten) |
 | `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
@@ -22,6 +22,92 @@ Kommando zeigt mit `--help` seine Optionen.
 | `doctor [--json]` | von Hand, nach dem Einrichten | prüft die Einrichtung je Punkt mit ok, Warnung oder Fehler (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
+
+## `json`: alle Daten für die Oberfläche
+
+`tokentempo json` gibt ein JSON-Objekt auf stdout aus: alles, was die Mac-App anzeigt. Die Oberfläche liest nur dieses
+Objekt und ruft sonst nur `collect --force` und `config` auf. Ein Kern, der diese Felder liefert, ersetzt den
+Python-Kern, ohne dass die Oberfläche sich ändert. Ein unbekanntes Feld ignoriert die Oberfläche (tolerant lesen).
+
+Verschachtelte Felder stehen mit Punkt (`week.factor`). `snapshot`, `week`, `five` und `rhythm` sind `null`, solange
+es dafür keine Daten gibt; dann fehlen auch ihre Unterfelder. Zeiten sind Unix-Sekunden. Prozentwerte sind Punkte
+des Limits (0 bis 100, bei der Prognose auch darüber). Einzelwerte sind auf drei Nachkommastellen gerundet, Verläufe auf zwei; was nicht endlich ist
+(etwa ein Faktor ohne erwarteten Verbrauch), steht als `null`.
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `version` | Zahl | Schema, 1 (Regel unten) |
+| `now` | Zahl | Zeitpunkt der Ausgabe |
+| `api_fallback` | Wahrheitswert | Einstellung `api_fallback` (inoffizieller Usage-Endpunkt an oder aus) |
+| `usage_probe` | Wahrheitswert | Einstellung `usage_probe` (Ausweichweg `/usage` an oder aus) |
+| `snapshot` | Objekt oder `null` | zuletzt gespeicherter Stand der Limits; `null` ohne Stand |
+| `snapshot.observed_at` | Zahl | Zeit der Messung |
+| `snapshot.source` | Text | Quelle: `statusline`, `shared-cache`, `usage-probe` oder `api` |
+| `snapshot.plan` | Text oder `null` | Tarifname, nur bekannt, wenn der Endpunkt ihn geliefert hat |
+| `snapshot.age_seconds` | Zahl | Alter der Messung in Sekunden |
+| `week` | Objekt oder `null` | Prognose des 7-Tage-Fensters; `null` ohne aktives Wochenfenster |
+| `five` | Objekt oder `null` | Prognose des 5-Stunden-Fensters; `null` ohne aktives Fenster |
+| `collector` | Objekt | Zustand des Sammlers aus `collector-state.json`; jedes Unterfeld `null`, solange es nie gesetzt wurde |
+| `collector.last_run` | Zahl oder `null` | Zeit des letzten Sammlerlaufs |
+| `collector.last_outcome` | Text oder `null` | Ergebnis des letzten Laufs, etwa `fresh`, `waiting`, `idle`, `probe-changed`, `stale-no-fallback` |
+| `collector.next_poll_at` | Zahl oder `null` | frühester Zeitpunkt der nächsten Abfrage |
+| `collector.last_probe_at` | Zahl oder `null` | Zeit des letzten `/usage`-Versuchs |
+| `collector.probe_error` | Text oder `null` | Fehler des letzten `/usage`-Versuchs; weg nach dem nächsten Erfolg |
+| `collector.probe_disabled` | Text, Wahrheitswert oder `null` | gesetzt (Text), wenn der Sammler `/usage` als zu teuer abgeschaltet hat; dann läuft es nicht mehr von selbst |
+| `rhythm` | Objekt oder `null` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten |
+| `rhythm.matrix` | Liste | 7 × 24 Zahlen, Felder siehe `rhythm`: Felder |
+| `rhythm.days` | Zahl | Tage mit Daten, siehe `rhythm`: Felder |
+| `rhythm.source` | Text | nur bei `"logs"` vorhanden, siehe `rhythm`: Felder |
+| `guard_stats` | Objekt | Rückblick auf die Bremse der letzten 7 Tage, Schema im Abschnitt `guard-stats` |
+| `costs` | Objekt oder `null` | kompakter Kostenbericht, Schema und Zwischenspeicher unter „Feld `costs` in `json`“ |
+
+### `week` und `five`: Felder der Prognose
+
+Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die ersten Felder; was für das
+5-Stunden-Fenster nicht gerechnet wird, ist `null` oder eine leere Liste. Stunden zählen ab Beginn des Fensters
+(`week`: 0 bis 168).
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `week.window`, `five.window` | Text | Name des Fensters: `seven_day` oder `five_hour` |
+| `week.status`, `five.status` | Text | Lage: `early` (zu früh), `room` (Faktor ab 1,25), `onpace` (ab 1), `ease` (unter 1, das Limit wird vor dem Zurücksetzen erreicht), `limited` (Limit erreicht) |
+| `week.stage`, `five.stage` | Zahl | Güte der Prognose: 1 ohne Vorwissen, 2 mit gelernten Wochen, 3 mit geprüfter Treffsicherheit (`accuracy`) |
+| `week.used`, `five.used` | Zahl | verbrauchter Anteil des Limits in Prozent |
+| `week.elapsed`, `five.elapsed` | Zahl | vergangener Anteil des Fensters in Prozent |
+| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent |
+| `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`; `null` ohne Prognose aus dem Rhythmus |
+| `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`; `null` ohne Prognose aus dem Rhythmus |
+| `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird |
+| `week.target_now`, `five.target_now` | Zahl | fairer Stand jetzt (Prozent): was verbraucht sein dürfte, wenn das Fenster genau auf 100 % endet |
+| `week.limit_at`, `five.limit_at` | Zahl oder `null` | Zeit, zu der die Prognose 100 % erreicht; `null`, wenn das Limit nicht erwartet wird |
+| `week.daily_budget`, `five.daily_budget` | Zahl oder `null` | Prozentpunkte je verbleibendem Tag, bis das Limit erreicht ist; nur `week` |
+| `week.pace_24h`, `five.pace_24h` | Zahl oder `null` | Verbrauch der letzten 24 Stunden in Prozentpunkten; nur `week` |
+| `week.pace_avg_24h`, `five.pace_avg_24h` | Zahl oder `null` | mittlerer Verbrauch je 24 Stunden seit Beginn des Fensters; nur `week`, ab einer Stunde Fensterzeit |
+| `week.typical_now`, `five.typical_now` | Zahl oder `null` | typischer Stand jetzt aus den abgeschlossenen Wochen (Prozent); nur `week` |
+| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Wochenprognose in Prozentpunkten, geprüft an früheren Wochen; nur `week`, ab fünf Wochen |
+| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, gemessenen Wochen, auf denen die Prognose beruht |
+| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche |
+| `week.log_weeks`, `five.log_weeks` | Zahl | Zahl der Wochen, die aus den Session-Logs rekonstruiert sind |
+| `week.resets_at`, `five.resets_at` | Zahl | Zeit, zu der das Fenster zurückgesetzt wird |
+| `week.starts_at`, `five.starts_at` | Zahl | Beginn des Fensters |
+| `week.curve`, `five.curve` | Liste | erwarteter Verlauf als Paare `[Stunde, Prozent]` ab jetzt bis zum Ende; `five` leer |
+| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`; `five` leer |
+| `week.fair_curve`, `five.fair_curve` | Liste | gelernter fairer Verlauf als Paare `[Stunde, Prozent]`; leer, solange nichts gelernt ist, dann gilt gleichmäßiges Tempo |
+| `week.current_hourly`, `five.current_hourly` | Liste | Verbrauch des laufenden Fensters je Stunde (kumuliert, Prozent), Stunde 0 bis jetzt; `five` leer |
+| `week.reconstructed_until`, `five.reconstructed_until` | Zahl | Stunden vor diesem Wert in `current_hourly` sind geschätzt, nicht gemessen (die Messung begann mitten in der Woche); 0 ohne Schätzung |
+| `week.reconstructed_value`, `five.reconstructed_value` | Zahl | erster gemessener Wert, wenn `reconstructed_until` größer 0 ist, sonst 0 |
+| `week.pace_24h_estimated`, `five.pace_24h_estimated` | Wahrheitswert | `pace_24h` reicht in den geschätzten Teil hinein |
+| `week.past_weeks`, `five.past_weeks` | Liste | Endstände früherer gemessener Wochen als Paare `[Zeit des Zurücksetzens, Prozent]`, höchstens die letzten 8; `five` leer |
+| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs, gleiche Form; nur für Wochen ohne eigene Messung, `five` leer |
+
+Die Tabelle nennt `week.…` und `five.…` in einer Zeile; die Oberfläche liest beide Objekte gleich.
+
+### Versionierung
+
+`version` ist das Schema von `json` (heute 1). Wie bei `budget --json`: Ein Feld, das wegfällt, umbenannt wird oder
+Typ oder Bedeutung ändert, erhöht `version`. Ein neues Feld erhöht sie nicht; die Oberfläche ignoriert Felder, die
+sie nicht kennt. Ein Vertragstest (`tests/test_app.py`) vergleicht die Feldnamen dieser Tabellen mit der Ausgabe
+und fällt, sobald eine der beiden Seiten ein Feld mehr hat.
 
 ## `budget --json`: Vertrag für Agenten
 

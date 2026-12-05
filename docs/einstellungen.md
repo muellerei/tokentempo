@@ -10,12 +10,13 @@
 | Klick auf den Menüleisten-Eintrag | Fenster ein- und ausblenden / Menü öffnen | Fenster |
 | Fenster ausblenden bei Klick daneben oder Esc | an/aus | an |
 | Abzeichen am Dock-Symbol | aus / nur bei Handlungsbedarf / nur Pfeil / Pfeil und Prozent | nur Pfeil |
+| Bei Anmeldung starten | an/aus | an (beim ersten Start) |
 | Claude Code `/usage` abfragen | an/aus | an |
 | Inoffizieller Usage-Endpunkt | an/aus | aus |
 
-Darstellungsoptionen speichert die App lokal im Fenster (Browser-Speicher). Die Datenquellen-Schalter gehen an den Kern (`config.json`).
+Darstellungsoptionen speichert die App im eigenen Speicher der Oberfläche (WebKit-`localStorage` der App, nicht im Datenordner des Kerns; ein früheres Claude-Artefakt hatte einen anderen Speicher, seine Einstellungen gelten nicht). „Bei Anmeldung starten“ zeigt und ändert das Login-Item des Systems und steht nicht im Speicher der App. Die Datenquellen-Schalter gehen an den Kern (`config.json`).
 
-Außerdem zeigt der Dialog: Zustand der Menüleisten-Erlaubnis (mit Knopf, falls nötig), letzten `/usage`-Lauf oder -Fehler, App-Version.
+Außerdem zeigt der Dialog: Zustand des Menüleisten-Eintrags, eine Vorschau des Titels (sie ändert sich mit jedem Häkchen sofort), letzten `/usage`-Lauf oder -Fehler, App-Version.
 
 ## Im Kern (`tokentempo config KEY VALUE`)
 

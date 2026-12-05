@@ -1,0 +1,96 @@
+//! `core` against a test program instead of the real core.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tokentempo_app::core::run_at;
+
+fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let p = dir.join(name);
+    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("tt-core-{tag}-{}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn v(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+fn alive(pid: i32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn allowed_call_returns_code_stdout_stderr() {
+    let d = tmp("ok");
+    let p = script(&d, "prog", "echo out; echo err >&2; exit 3");
+    let r = run_at(&p, &v(&["json"]), Duration::from_secs(5)).unwrap();
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (3, "out\n", "err\n"));
+}
+
+#[test]
+fn rejected_calls_start_no_process() {
+    let d = tmp("rej");
+    let marker = d.join("started");
+    let p = script(&d, "prog", &format!("touch '{}'", marker.display()));
+    for a in [
+        v(&["json", "extra"]),
+        v(&["budget", "--json"]),
+        v(&["jso"]),
+        v(&["/bin/ls"]),
+        v(&[]),
+    ] {
+        assert!(run_at(&p, &a, Duration::from_secs(5)).is_err(), "{a:?}");
+    }
+    assert!(!marker.exists());
+    // The allowed form does start it.
+    run_at(&p, &v(&["json"]), Duration::from_secs(5)).unwrap();
+    assert!(marker.exists());
+}
+
+#[test]
+fn environment_reaches_the_core() {
+    let d = tmp("env");
+    let p = script(&d, "prog", "printf %s \"$TOKENTEMPO_HOME\"");
+    std::env::set_var("TOKENTEMPO_HOME", "/some/copy");
+    let r = run_at(&p, &v(&["json"]), Duration::from_secs(5)).unwrap();
+    assert_eq!(r.stdout, "/some/copy");
+}
+
+#[test]
+fn timeout_ends_the_whole_process_group() {
+    let d = tmp("kill");
+    let pids = d.join("pids");
+    // The program starts a child and sleeps 60 s itself.
+    let p = script(
+        &d,
+        "prog",
+        &format!("sleep 60 &\necho $! > '{0}'\necho $$ >> '{0}'\nsleep 60", pids.display()),
+    );
+    let t = Instant::now();
+    let r = run_at(&p, &v(&["json"]), Duration::from_secs(2));
+    assert!(r.is_err(), "{r:?}");
+    assert!(t.elapsed() < Duration::from_secs(10));
+    let list: Vec<i32> = fs::read_to_string(&pids)
+        .unwrap()
+        .lines()
+        .map(|l| l.trim().parse().unwrap())
+        .collect();
+    assert_eq!(list.len(), 2);
+    std::thread::sleep(Duration::from_millis(300));
+    for pid in list {
+        assert!(!alive(pid), "pid {pid} still alive");
+    }
+}

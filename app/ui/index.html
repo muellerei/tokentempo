@@ -1,0 +1,819 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenTempo</title>
+<style>
+/* Layout: one narrow column like a menu bar popover; summary first, then charts. */
+:root {
+  --bg: #eef0f3; --surface: #ffffff; --surface-2: #f4f5f7; --fg: #1b1f24; --muted: #5b6470;
+  --hair: #dde1e6; --band: rgba(60, 70, 85, 0.16); --ok: #1e64a8; --warn: #b35c00;
+  --over: #1b1f24; --over-fg: #ffffff; --focus: #1e64a8;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-num: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181c; --surface: #23272d; --surface-2: #2b3037; --fg: #eceff2; --muted: #a1a9b3; --hair: #3a4048;
+    --band: rgba(200, 210, 225, 0.16); --ok: #74b3ee; --warn: #f2a54a; --over: #eceff2; --over-fg: #15181c;
+    --focus: #74b3ee; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #23272d; --surface-2: #2b3037; --fg: #eceff2; --muted: #a1a9b3; --hair: #3a4048;
+  --band: rgba(200, 210, 225, 0.16); --ok: #74b3ee; --warn: #f2a54a; --over: #eceff2; --over-fg: #15181c;
+  --focus: #74b3ee; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font-ui);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 24px; margin: 0; }
+.drag { position: fixed; inset: 0 0 auto; height: 16px; app-region: drag; -webkit-app-region: drag; }
+.headend { display: inline-flex; align-items: center; gap: 8px; }
+.gear { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  font-size: 15px; line-height: 1; background: transparent; border-color: transparent; color: var(--muted); }
+.gear:hover { color: var(--fg); background: var(--surface-2); }
+dialog { border: 1px solid var(--hair); border-radius: 12px; background: var(--surface); color: var(--fg);
+  padding: 16px; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+dialog h1 { font-size: 17px; margin: 0; }
+dialog form { display: grid; gap: 14px; }
+.dhead { display: flex; justify-content: space-between; align-items: center; }
+main { max-width: 460px; margin: 0 auto; display: grid; gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+p { margin: 0; }
+.note { color: var(--muted); font-size: 12px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.banner { font-size: 12px; background: var(--surface-2); border: 1px dashed var(--hair); border-radius: 8px; padding: 8px 10px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; padding: 3px 10px;
+  border-radius: 999px; border: 1.5px solid currentColor; }
+.badge .sym { font-size: 15px; line-height: 1; }
+.badge.room, .badge.onpace { color: var(--ok); }
+.badge.ease { color: var(--warn); border-style: dashed; }
+.badge.limited { color: var(--over-fg); background: var(--over); border-color: var(--over); }
+.badge.early { color: var(--muted); border-style: dotted; }
+.dirrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.factor { font-family: var(--font-num); color: var(--muted); font-size: 13px; }
+section { display: grid; gap: 8px; border-top: 1px solid var(--hair); padding-top: 12px; }
+svg { display: block; width: 100%; height: auto; }
+svg text { fill: var(--muted); font: 10px var(--font-ui); }
+.keys, .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.keys span, .legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.keys b { color: var(--fg); font-family: var(--font-num); font-weight: 600; }
+.legend svg, .keys svg { width: auto; display: inline-block; }
+.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.kpi { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; min-width: 0; }
+.kpi .l, .kpi .s { font-size: 11px; color: var(--muted); }
+.kpi .v { font-family: var(--font-num); font-weight: 600; font-size: 15px; }
+.empty { font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 10px; }
+.foot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--muted); }
+button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--hair);
+  background: var(--surface-2); color: var(--fg); cursor: pointer; }
+button.primary { background: var(--fg); color: var(--surface); border-color: var(--fg); font-weight: 600; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button:disabled { opacity: 0.55; cursor: default; }
+pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-num); background: var(--surface-2);
+  border-radius: 8px; padding: 8px; white-space: pre-wrap; }
+.opts { display: grid; gap: 10px; font-size: 13px; }
+.opts fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.opts legend { font-size: 12px; color: var(--muted); padding: 0; margin-bottom: 4px; width: 100%; }
+.opts label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.trayrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.sub { font-size: 12px; font-weight: 600; margin-top: 4px; }
+.tblwrap { overflow-x: auto; }
+.tbl { border-collapse: collapse; font-size: 12px; width: 100%; }
+.tbl th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 8px 3px 0; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+.tbl td { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.tbl th.r, .tbl td.r { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl th:last-child, .tbl td:last-child { padding-right: 0; }
+.tbl td.wrap { overflow-wrap: anywhere; }
+@media (max-width: 420px) { .kpis { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head><body>
+<div class="drag" data-tauri-drag-region aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="var(--fg)" stroke-width="1.6" opacity="0.6"/></pattern></defs></svg>
+
+<dialog id="settingsDlg" aria-labelledby="settingsTitle"></dialog>
+<main>
+  <div class="card" id="setup" hidden></div>
+  <div class="card" id="view"></div>
+</main>
+
+<script type="application/json" id="sample-data">{"version":1,"now":1795913496,"api_fallback":false,"snapshot":{"observed_at":1795911080,"source":"statusline","plan":"Max 20x","age_seconds":2416},"week":{"window":"seven_day","status":"room","stage":2,"used":55.1,"elapsed":48.911,"point":81.446,"low":73.825,"high":89.066,"factor":1.704,"target_now":67.652,"limit_at":null,"daily_budget":12.555,"pace_24h":13.214,"pace_avg_24h":16.093,"typical_now":51.077,"accuracy":null,"weeks_of_history":4,"confidence":0.667,"log_weeks":0,"resets_at":1796222480,"starts_at":1795617680,"curve":[[82.17,55.1],[83.0,55.56],[84.0,56.09],[85.0,56.48],[86.0,57.1],[87.0,57.2],[88.0,57.29],[89.0,57.39],[90.0,57.49],[91.0,57.58],[92.0,57.68],[93.0,57.78],[94.0,57.87],[95.0,57.97],[96.0,58.07],[97.0,59.2],[98.0,60.35],[99.0,61.53],[100.0,62.64],[101.0,63.82],[102.0,64.99],[103.0,66.1],[104.0,67.28],[105.0,68.39],[106.0,69.54],[107.0,70.07],[108.0,70.47],[109.0,71.11],[110.0,71.64],[111.0,71.73],[112.0,71.83],[113.0,71.93],[114.0,72.03],[115.0,72.12],[116.0,72.22],[117.0,72.32],[118.0,72.41],[119.0,72.51],[120.0,72.61],[121.0,72.7],[122.0,72.97],[123.0,73.39],[124.0,73.7],[125.0,74.13],[126.0,74.41],[127.0,74.84],[128.0,75.15],[129.0,75.57],[130.0,75.67],[131.0,75.77],[132.0,75.86],[133.0,75.96],[134.0,76.06],[135.0,76.15],[136.0,76.25],[137.0,76.35],[138.0,76.44],[139.0,76.54],[140.0,76.64],[141.0,76.74],[142.0,76.83],[143.0,76.93],[144.0,77.03],[145.0,77.12],[146.0,77.41],[147.0,77.84],[148.0,78.12],[149.0,78.55],[150.0,78.83],[151.0,79.26],[152.0,79.57],[153.0,79.99],[154.0,80.09],[155.0,80.19],[156.0,80.28],[157.0,80.38],[158.0,80.48],[159.0,80.57],[160.0,80.67],[161.0,80.77],[162.0,80.86],[163.0,80.96],[164.0,81.06],[165.0,81.16],[166.0,81.25],[167.0,81.35],[168.0,81.45]],"band":[[82.17,55.1,55.1],[83.0,55.42,55.69],[84.0,55.8,56.37],[85.0,56.08,56.88],[86.0,56.52,57.68],[87.0,56.59,57.8],[88.0,56.66,57.93],[89.0,56.73,58.05],[90.0,56.8,58.18],[91.0,56.87,58.3],[92.0,56.93,58.43],[93.0,57.0,58.55],[94.0,57.07,58.68],[95.0,57.14,58.8],[96.0,57.21,58.93],[97.0,58.01,60.39],[98.0,58.83,61.87],[99.0,59.67,63.39],[100.0,60.46,64.82],[101.0,61.3,66.34],[102.0,62.13,67.85],[103.0,62.92,69.29],[104.0,63.76,70.8],[105.0,64.55,72.23],[106.0,65.37,73.72],[107.0,65.74,74.41],[108.0,66.02,74.91],[109.0,66.48,75.74],[110.0,66.85,76.42],[111.0,66.92,76.55],[112.0,66.99,76.67],[113.0,67.06,76.8],[114.0,67.13,76.92],[115.0,67.2,77.05],[116.0,67.27,77.17],[117.0,67.34,77.3],[118.0,67.41,77.42],[119.0,67.47,77.55],[120.0,67.54,77.67],[121.0,67.61,77.8],[122.0,67.8,78.14],[123.0,68.1,78.68],[124.0,68.32,79.08],[125.0,68.62,79.63],[126.0,68.83,80.0],[127.0,69.13,80.55],[128.0,69.35,80.95],[129.0,69.65,81.49],[130.0,69.72,81.62],[131.0,69.79,81.74],[132.0,69.86,81.87],[133.0,69.93,81.99],[134.0,70.0,82.12],[135.0,70.06,82.24],[136.0,70.13,82.37],[137.0,70.2,82.49],[138.0,70.27,82.62],[139.0,70.34,82.74],[140.0,70.41,82.87],[141.0,70.48,82.99],[142.0,70.55,83.12],[143.0,70.62,83.24],[144.0,70.68,83.37],[145.0,70.75,83.49],[146.0,70.96,83.87],[147.0,71.26,84.41],[148.0,71.46,84.78],[149.0,71.76,85.33],[150.0,71.97,85.7],[151.0,72.27,86.25],[152.0,72.49,86.64],[153.0,72.79,87.19],[154.0,72.86,87.32],[155.0,72.93,87.44],[156.0,73.0,87.57],[157.0,73.07,87.69],[158.0,73.14,87.82],[159.0,73.21,87.94],[160.0,73.27,88.07],[161.0,73.34,88.19],[162.0,73.41,88.32],[163.0,73.48,88.44],[164.0,73.55,88.57],[165.0,73.62,88.69],[166.0,73.69,88.82],[167.0,73.76,88.94],[168.0,73.83,89.07]],"fair_curve":[[0.0,0.0],[1.0,1.42],[2.0,2.81],[3.0,4.23],[4.0,5.61],[5.0,7.03],[6.0,8.48],[7.0,9.84],[8.0,11.28],[9.0,12.73],[10.0,14.09],[11.0,14.74],[12.0,15.22],[13.0,15.99],[14.0,16.66],[15.0,16.78],[16.0,16.9],[17.0,17.02],[18.0,17.14],[19.0,17.26],[20.0,17.37],[21.0,17.49],[22.0,17.61],[23.0,17.73],[24.0,17.85],[25.0,19.21],[26.0,20.66],[27.0,22.08],[28.0,23.46],[29.0,24.88],[30.0,26.27],[31.0,27.69],[32.0,29.11],[33.0,30.5],[34.0,31.92],[35.0,32.4],[36.0,33.19],[37.0,33.84],[38.0,34.32],[39.0,34.44],[40.0,34.56],[41.0,34.68],[42.0,34.8],[43.0,34.91],[44.0,35.03],[45.0,35.15],[46.0,35.27],[47.0,35.39],[48.0,35.51],[49.0,37.07],[50.0,38.48],[51.0,39.85],[52.0,41.29],[53.0,42.65],[54.0,44.1],[55.0,45.54],[56.0,46.9],[57.0,48.35],[58.0,49.77],[59.0,50.25],[60.0,51.01],[61.0,51.49],[62.0,52.28],[63.0,52.4],[64.0,52.52],[65.0,52.64],[66.0,52.76],[67.0,52.88],[68.0,53.0],[69.0,53.11],[70.0,53.23],[71.0,53.35],[72.0,53.47],[73.0,54.92],[74.0,56.28],[75.0,57.7],[76.0,59.14],[77.0,60.5],[78.0,61.95],[79.0,63.31],[80.0,64.76],[81.0,66.17],[82.0,67.54],[83.0,68.21],[84.0,68.86],[85.0,69.35],[86.0,70.11],[87.0,70.23],[88.0,70.34],[89.0,70.46],[90.0,70.58],[91.0,70.7],[92.0,70.82],[93.0,70.94],[94.0,71.06],[95.0,71.18],[96.0,71.3],[97.0,72.69],[98.0,74.1],[99.0,75.55],[100.0,76.91],[101.0,78.35],[102.0,79.8],[103.0,81.16],[104.0,82.61],[105.0,83.97],[106.0,85.39],[107.0,86.04],[108.0,86.52],[109.0,87.31],[110.0,87.96],[111.0,88.08],[112.0,88.2],[113.0,88.31],[114.0,88.43],[115.0,88.55],[116.0,88.67],[117.0,88.79],[118.0,88.91],[119.0,89.03],[120.0,89.15],[121.0,89.27],[122.0,89.59],[123.0,90.11],[124.0,90.49],[125.0,91.01],[126.0,91.37],[127.0,91.89],[128.0,92.27],[129.0,92.79],[130.0,92.91],[131.0,93.03],[132.0,93.15],[133.0,93.26],[134.0,93.38],[135.0,93.5],[136.0,93.62],[137.0,93.74],[138.0,93.86],[139.0,93.98],[140.0,94.1],[141.0,94.22],[142.0,94.34],[143.0,94.45],[144.0,94.57],[145.0,94.69],[146.0,95.05],[147.0,95.57],[148.0,95.92],[149.0,96.44],[150.0,96.79],[151.0,97.31],[152.0,97.69],[153.0,98.21],[154.0,98.33],[155.0,98.45],[156.0,98.57],[157.0,98.69],[158.0,98.81],[159.0,98.93],[160.0,99.05],[161.0,99.17],[162.0,99.29],[163.0,99.4],[164.0,99.52],[165.0,99.64],[166.0,99.76],[167.0,99.88],[168.0,100.0]],"current_hourly":[0.0,1.3,2.5,3.8,5.0,6.3,7.5,8.8,10.1,11.3,12.6,13.1,13.6,14.1,14.6,14.6,14.6,14.6,14.6,14.6,14.6,14.6,14.6,14.6,14.6,15.9,17.1,18.4,19.6,20.9,22.1,23.4,24.7,25.9,27.2,27.7,28.2,28.7,29.2,29.2,29.2,29.2,29.2,29.2,29.2,29.2,29.2,29.2,29.2,30.4,31.7,33.0,34.2,35.5,36.7,38.0,39.3,40.5,41.8,42.3,42.8,43.3,43.8,43.8,43.8,43.8,43.8,43.8,43.8,43.8,43.8,43.8,43.8,45.0,46.3,47.6,48.8,50.1,51.3,52.6,53.8,55.1,55.1],"reconstructed_until":1.0,"reconstructed_value":1.3,"pace_24h_estimated":false,"past_weeks":[[1793803280,77.0],[1794408080,81.0],[1795012880,72.0],[1795617680,72.0]]},"five":{"window":"five_hour","status":"room","stage":1,"used":22.0,"elapsed":68.089,"point":32.311,"low":null,"high":null,"factor":7.565,"target_now":68.089,"limit_at":null,"daily_budget":null,"pace_24h":null,"pace_avg_24h":null,"typical_now":null,"accuracy":null,"weeks_of_history":0,"confidence":0.0,"log_weeks":0,"resets_at":1795919240,"starts_at":1795901240,"curve":[],"band":[],"fair_curve":[],"current_hourly":[],"reconstructed_until":0.0,"reconstructed_value":0.0,"pace_24h_estimated":false,"past_weeks":[]},"rhythm":{"matrix":[[0.1,0.05,0,0,0,0,0.1,0.3,0.7,1,1.2,1.1,0.8,1,1.3,1.4,1.2,1,0.7,0.5,0.4,0.3,0.2,0.1],[0.1,0.05,0,0,0,0,0.1,0.3,0.7,1,1.2,1.1,0.8,1,1.3,1.4,1.2,1,0.7,0.5,0.4,0.3,0.2,0.1],[0.1,0.05,0,0,0,0,0.1,0.3,0.7,1,1.2,1.1,0.8,1,1.3,1.4,1.2,1,0.7,0.5,0.4,0.3,0.2,0.1],[0.1,0.05,0,0,0,0,0.1,0.3,0.7,1,1.2,1.1,0.8,1,1.3,1.4,1.2,1,0.7,0.5,0.4,0.3,0.2,0.1],[0.09,0.05,0,0,0,0,0.09,0.27,0.63,0.9,1.08,0.99,0.72,0.9,1.17,1.26,1.08,0.9,0.63,0.45,0.36,0.27,0.18,0.09],[0.04,0.02,0,0,0,0,0.04,0.12,0.28,0.4,0.48,0.44,0.32,0.4,0.52,0.56,0.48,0.4,0.28,0.2,0.16,0.12,0.08,0.04],[0.03,0.02,0,0,0,0,0.03,0.09,0.21,0.3,0.36,0.33,0.24,0.3,0.39,0.42,0.36,0.3,0.21,0.15,0.12,0.09,0.06,0.03]],"days":32},"collector":{"last_run":null,"last_outcome":null,"next_poll_at":null},"guard_stats":{"window_days":7,"oldest_ts":1796089317.7,"starts":11,"decisions":{"none":0,"hint":11,"ask":0,"ask_unattended":0,"unbekannt":0},"families":{"sonnet":10,"haiku":1},"lagen":{"onpace":11},"decision_by_family":{"hint":{"sonnet":10,"haiku":1}}},"costs":{"window_days":7,"total_weighted":312000000.0,"main":{"weighted":180000000.0,"families":{"opus":{"weighted":140000000.0},"haiku":{"weighted":10000000.0},"sonnet":{"weighted":30000000.0}}},"subagent":{"weighted":132000000.0,"families":{"sonnet":{"weighted":110000000.0},"haiku":{"weighted":22000000.0}}},"features":[{"project":"/Users/x/Documents/beispiel-app","feature":"admin-area","kind":"feature","weighted":45000000.0},{"project":"/Users/x/Documents/tokentempo","feature":"ohne Branch","kind":"no_branch","weighted":21000000.0}],"features_omitted":120,"roles":[{"role":"bauer","family":"sonnet","agents":108,"weighted":70000000.0},{"role":"unbekannt","family":"haiku","agents":12,"weighted":9000000.0}],"roles_omitted":20}}</script>
+<script src="desktop.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const SHORTCUT = "Alt+Shift+T";
+  const SYMBOLS = { room: "↗", onpace: "→", ease: "↘", limited: "■", early: "…" };
+  const WORDS = { room: "Luft nach oben", onpace: "im Plan", ease: "bremsen", limited: "Limit erreicht", early: "zu früh" };
+  const DAYS = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (v, d = 1) => Number(v).toFixed(d).replace(".", ",");
+  const pct = (v, d = 0) => (v == null ? "–" : `${fmt(v, d)} %`);
+  const when = ts => { const d = new Date(ts * 1000); return `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  function duration(sec) {
+    const m = Math.max(0, Math.round(sec / 60));
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    if (h < 48) return m % 60 ? `${h} h ${String(m % 60).padStart(2, "0")} min` : `${h} h`;
+    return `${Math.floor(h / 24)} d ${h % 24} h`;
+  }
+
+  let desktop = null;
+  let lastStatus = null;
+
+  // ---------------------------------------------------------------- texts
+
+  function factorText(fc) {
+    if (fc.status === "early" || fc.status === "limited") return "";
+    return fc.factor == null || fc.factor >= 4 ? "×4+" : `×${fmt(fc.factor, 2)}`;
+  }
+
+  function explain(fc, until) {
+    switch (fc.status) {
+      case "room": return `Du könntest etwa ${fc.factor == null || fc.factor >= 4 ? "4" : fmt(fc.factor)}-mal so schnell weitermachen und kämst ${until} auf 100 %.`;
+      case "onpace": return `Dein Tempo passt: Du landest ${until} knapp unter 100 %.`;
+      case "ease": return `Reduziere auf etwa ${Math.round(fc.factor * 100)} % deines Tempos, sonst ist das Limit vorher erreicht.`;
+      case "limited": return "Das Limit ist erreicht. Weiter geht es nach dem Reset.";
+      default: return "Für eine Richtung ist es noch zu früh.";
+    }
+  }
+
+  function stageNote(fc) {
+    if (fc.status === "early") return "Die Woche hat gerade erst begonnen. Eine Prognose folgt nach etwa 10 % der Zeit.";
+    const own = fc.weeks_of_history || 0, logs = fc.log_weeks || 0, conf = fc.confidence || 0;
+    if (own === 0 && logs === 0) return "Prognose-Sicherheit: niedrig. Noch nichts gelernt, deshalb wird gleichmäßiges Tempo angenommen.";
+    const level = conf < 0.34 ? "niedrig" : conf < 0.67 ? "mittel" : "hoch";
+    let text = `Prognose-Sicherheit: ${level} (${Math.round(conf * 100)} %). Gelernt aus ${own} beobachteten Wochen${logs ? ` und ${logs} Wochen Claude-Code-Verlauf` : ""}.`;
+    if (fc.accuracy != null) text += ` Bisher im Schnitt ±${fmt(fc.accuracy, 0)} Punkte daneben.`;
+    return text;
+  }
+
+  function trayTitle(data) {
+    const main = data.week || data.five;
+    if (!main) return settings.trayIcon ? "" : "TokenTempo ?";
+    const alert = main.status === "ease" || main.status === "limited";
+    if (settings.trayOnlyAlert && !alert) return "";
+    const parts = settings.trayParts, out = [];
+    const showFc = main.status !== "early" && main.status !== "limited";
+    if (parts.arrow) out.push(SYMBOLS[main.status] || "?");
+    if (parts.used) out.push(`${Math.round(main.used)} %`);
+    if (parts.forecast && showFc) out.push(`${parts.used ? "▸ " : "▸ "}${Math.round(Math.min(main.point, 199))} %`);
+    let t = out.join(" ");
+    if (parts.five && data.week && data.five) t += `${t ? " · " : ""}5h ${Math.round(data.five.used)} %`;
+    return t.slice(0, 30);
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  function badge(status) {
+    return `<span class="badge ${status}"><span class="sym" aria-hidden="true">${SYMBOLS[status]}</span>${WORDS[status]}</span>`;
+  }
+
+  // One bar, three values: used (solid), fair-pace target (tick), forecast at reset (hatched).
+  function paceBar(fc, targetLabel, endLabel) {
+    const W = 360, L = 2, R = 2, TY = 14, TH = 12, span = W - L - R;
+    const x = v => L + Math.max(0, Math.min(v, 100)) / 100 * span;
+    const showFc = fc.status !== "early" && fc.status !== "limited";
+    const p = [`<rect x="${L}" y="${TY}" width="${span}" height="${TH}" rx="6" fill="var(--surface-2)" stroke="var(--hair)"/>`];
+    if (showFc && fc.point > fc.used) {
+      p.push(`<rect x="${x(fc.used)}" y="${TY}" width="${x(fc.point) - x(fc.used)}" height="${TH}" fill="url(#hatch)"/>`);
+      if (fc.point > 100) p.push(`<path d="M${W - R - 1} ${TY - 3} l0 ${TH + 6}" stroke="var(--fg)" stroke-width="2.5"/>`);
+    }
+    p.push(`<rect x="${L}" y="${TY}" width="${Math.max(0, x(fc.used) - L)}" height="${TH}" rx="6" fill="var(--fg)"/>`);
+    const tx = x(fc.target_now);
+    p.push(`<rect x="${tx - 1.5}" y="${TY - 6}" width="3" height="${TH + 12}" rx="1.5" fill="var(--fg)" stroke="var(--surface)" stroke-width="1"/>`);
+    p.push(`<path d="M${tx - 5} 2 l10 0 l-5 6 z" fill="var(--fg)"/>`);
+    const keys = [
+      [`<svg width="22" height="10" aria-hidden="true"><rect width="22" height="10" rx="5" fill="var(--fg)"/></svg>`, "verbraucht", pct(fc.used)],
+      [`<svg width="10" height="14" aria-hidden="true"><path d="M0 0 l10 0 l-5 6 z" fill="var(--fg)"/><rect x="3.5" y="5" width="3" height="9" fill="var(--fg)"/></svg>`, targetLabel, pct(fc.target_now)],
+    ];
+    if (showFc) keys.push([`<svg width="22" height="10" aria-hidden="true"><rect width="22" height="10" fill="url(#hatch)" stroke="var(--hair)"/></svg>`, endLabel, `~${pct(fc.point)}`]);
+    return `<svg viewBox="0 0 ${W} 34" role="img" aria-label="verbraucht ${Math.round(fc.used)} %, Plan ${Math.round(fc.target_now)} %">${p.join("")}</svg>
+      <div class="keys">${keys.map(([i, l, v]) => `<span>${i}${l} <b>${v}</b></span>`).join("")}</div>
+      <p class="note">${fc.fair_curve.length
+        ? "Plan: So viel dürftest du jetzt verbraucht haben, um beim Reset genau 100 % zu erreichen. Verteilt nach deinem üblichen Wochenrhythmus, also mit ruhigeren Nächten und Wochenenden."
+        : "Plan: So viel dürftest du jetzt verbraucht haben, um am Ende genau 100 % zu erreichen, gleichmäßig über die Zeit verteilt."}</p>`;
+  }
+
+  function weekChart(fc) {
+    const W = 360, H = 180, L = 32, R = 10, T = 10, B = 24, HOURS = 168;
+    const peak = Math.max(100, fc.point || 0, ...fc.band.map(b => b[2]));
+    const yMax = Math.max(100, Math.min(150, Math.ceil(peak / 25) * 25));
+    const x = h => L + h / HOURS * (W - L - R);
+    const y = v => T + (1 - Math.min(v, yMax) / yMax) * (H - T - B);
+    const p = [];
+    for (let v = 0; v <= yMax; v += 25) {
+      p.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--hair)"/>`);
+      p.push(`<text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${v}</text>`);
+    }
+    for (let d = 0; d <= 7; d++) p.push(`<text x="${x(d * 24)}" y="${H - 8}" text-anchor="middle">${DAYS[new Date((fc.starts_at + d * 86400) * 1000).getDay()]}</text>`);
+    p.push(`<line x1="${L}" x2="${W - R}" y1="${y(100)}" y2="${y(100)}" stroke="var(--fg)" stroke-width="1.2"/>`);
+    if (fc.band.length) {
+      const up = fc.band.map(([h, , hi]) => `${x(h)},${y(hi)}`);
+      const lo = fc.band.slice().reverse().map(([h, l]) => `${x(h)},${y(l)}`);
+      p.push(`<polygon points="${up.concat(lo).join(" ")}" fill="var(--band)"/>`);
+    }
+    if (fc.fair_curve.length) {
+      p.push(`<polyline points="${fc.fair_curve.map(([h, v]) => `${x(h)},${y(v)}`).join(" ")}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="1.5 3.5" stroke-linecap="round"/>`);
+    } else {
+      p.push(`<line x1="${x(0)}" y1="${y(0)}" x2="${x(HOURS)}" y2="${y(100)}" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="1.5 3.5" stroke-linecap="round"/>`);
+    }
+    if (fc.status !== "early" && fc.curve.length) {
+      p.push(`<polyline points="${fc.curve.map(([h, v]) => `${x(h)},${y(v)}`).join(" ")}" fill="none" stroke="var(--fg)" stroke-width="2" stroke-dasharray="6 4"/>`);
+    }
+    const nowH = fc.elapsed / 100 * HOURS;
+    let pts = fc.current_hourly.slice(0, -1).map((v, h) => [h, v]).concat([[nowH, fc.used]]);
+    const cut = fc.reconstructed_until || 0;
+    if (cut > 0) {
+      // Estimated start of the week: thinner and lighter, so it never reads as measured data.
+      const joint = [cut, fc.reconstructed_value];
+      const est = pts.filter(([h]) => h < cut).concat([joint]);
+      pts = [joint].concat(pts.filter(([h]) => h > cut));
+      p.push(`<polyline points="${est.map(([h, v]) => `${x(h)},${y(v)}`).join(" ")}" fill="none" stroke="var(--fg)" stroke-width="1.4" opacity="0.55" stroke-linejoin="round"/>`);
+    }
+    p.push(`<polyline points="${pts.map(([h, v]) => `${x(h)},${y(v)}`).join(" ")}" fill="none" stroke="var(--fg)" stroke-width="2.5" stroke-linejoin="round"/>`);
+    p.push(`<line x1="${x(nowH)}" x2="${x(nowH)}" y1="${T}" y2="${H - B}" stroke="var(--muted)"/>`);
+    p.push(`<circle cx="${x(nowH)}" cy="${y(fc.used)}" r="4" fill="var(--surface)" stroke="var(--fg)" stroke-width="2"/>`);
+    const line = (extra) => `<svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" ${extra}/></svg>`;
+    const legend = [
+      `<span>${line('stroke-width="2.5"')}Verbrauch</span>`,
+      `<span>${line('stroke-width="1.6" stroke-dasharray="1.5 3" stroke-linecap="round"')}${fc.fair_curve.length ? "Plan bis 100 % (nach deinem Rhythmus)" : "Plan bis 100 % (gleichmäßig)"}</span>`,
+      `<span>${line('stroke-width="2" stroke-dasharray="6 4"')}Prognose</span>`,
+    ];
+    if (fc.band.length) legend.push(`<span><svg width="26" height="8" aria-hidden="true"><rect width="26" height="8" fill="var(--band)"/></svg>Unsicherheit</span>`);
+    if (cut > 0) legend.push(`<span>${line('stroke-width="1.4" opacity="0.55"')}vor Messbeginn geschätzt</span>`);
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Verbrauch im Wochenverlauf">${p.join("")}</svg><div class="legend">${legend.join("")}</div>`;
+  }
+
+  function weeksChart(fc) {
+    // Real weeks first; estimates (from session logs) only fill weeks without own measurements.
+    const weeks = fc.past_weeks.map(([r, v]) => [r, v, false]).concat((fc.estimated_weeks || []).map(([r, v]) => [r, v, true]))
+      .sort((a, b) => a[0] - b[0]).slice(-8);
+    if (weeks.length < 2) return `<div class="empty">Erscheint, sobald zwei volle Wochen protokolliert sind.</div>`;
+    const label = r => { const d = new Date((r - 86400) * 1000); return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`; };
+    const bars = weeks.map(([r, v, est]) => [label(r), v, est ? "estimated" : "real"]);
+    if (fc.status !== "early") bars.push(["diese", fc.point, "current"]);
+    const W = 360, H = 110, L = 8, B = 20, T = 14, bw = (W - 2 * L) / bars.length;
+    const y = v => T + (1 - Math.min(v, 130) / 130) * (H - T - B);
+    const styles = {
+      current: 'fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4 3"',
+      estimated: 'fill="url(#hatch)" stroke="var(--muted)" stroke-width="1"',
+      real: 'fill="var(--muted)" opacity="0.55"',
+    };
+    const p = [`<line x1="${L}" x2="${W - L}" y1="${y(100)}" y2="${y(100)}" stroke="var(--fg)"/>`];
+    bars.forEach(([lab, v, kind], i) => {
+      const x0 = L + i * bw + bw * 0.18, w = bw * 0.64;
+      p.push(`<rect x="${x0}" y="${y(v)}" width="${w}" height="${H - B - y(v)}" ${styles[kind]}/>`);
+      p.push(`<text x="${x0 + w / 2}" y="${y(v) - 3}" text-anchor="middle" style="fill:var(--fg)">${kind === "estimated" ? "~" : ""}${Math.round(v)}</text>`);
+      p.push(`<text x="${x0 + w / 2}" y="${H - 6}" text-anchor="middle">${lab}</text>`);
+    });
+    const notes = ["Gestrichelter Balken: Prognose für diese Woche."];
+    if (weeks.some(w => w[2])) notes.push("Schraffiert: geschätzt aus deinem Claude-Code-Verlauf, ohne Nutzung in claude.ai und der Desktop-App. Echte Wochen ersetzen die Schätzung nach und nach.");
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Endstand der letzten Wochen">${p.join("")}</svg><p class="note">${notes.join(" ")}</p>`;
+  }
+
+  function rhythmChart(r) {
+    const days = r ? r.days : 0;
+    const fromLogs = r && r.source === "logs";
+    if (!r || (!fromLogs && days < 14)) return `<div class="empty">Sammelt Daten (${days} von 14 Tagen).</div>`;
+    const peak = Math.max(...r.matrix.flat()) || 1;
+    const W = 360, L = 26, T = 4, ch = 11, cw = (W - L - 4) / 24;
+    const labels = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    const p = [];
+    r.matrix.forEach((row, ri) => {
+      p.push(`<text x="0" y="${T + ri * ch + 8.5}">${labels[ri]}</text>`);
+      row.forEach((v, h) => {
+        const op = v <= 0 ? 0.06 : Math.min(0.9, 0.15 + 0.75 * v / peak);
+        p.push(`<rect x="${L + h * cw}" y="${T + ri * ch}" width="${cw - 1}" height="${ch - 1}" rx="1.5" fill="var(--fg)" opacity="${op.toFixed(2)}"/>`);
+      });
+    });
+    [0, 6, 12, 18].forEach(h => p.push(`<text x="${L + h * cw}" y="${T + 7 * ch + 10}">${h}</text>`));
+    return `<svg viewBox="0 0 ${W} ${T + 7 * ch + 14}" role="img" aria-label="Verbrauch nach Wochentag und Uhrzeit">${p.join("")}</svg><p class="note">${fromLogs ? "Je kräftiger das Feld, desto mehr Aktivität. Vorläufig aus deinem Claude-Code-Verlauf." : "Je kräftiger das Feld, desto mehr Verbrauch."}</p>`;
+  }
+
+  // ---------------------------------------------------------------- guard and costs
+
+  // Both sections only read fields `tokentempo json` already provides; a missing or
+  // malformed field drops the section silently. Every text from the data is escaped.
+  const finite = v => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const isObj = v => v != null && typeof v === "object" && !Array.isArray(v);
+  const int = v => Math.round(v).toLocaleString("de-DE");
+  const share = (part, whole) => `${fmt(whole > 0 ? part / whole * 100 : 0, 1)} %`;
+  const spanText = days => (days === 1 ? "in den letzten 24 Stunden" : `in den letzten ${int(days)} Tagen`);
+
+  function table(head, rows) {
+    // head: [[label, rightAligned]], rows: [[cellHtml, ...]] (cells are already escaped).
+    const th = head.map(([l, r]) => `<th scope="col"${r ? ' class="r"' : ""}>${esc(l)}</th>`).join("");
+    const tr = rows.map(row => `<tr>${row.map((c, i) => `<td class="${head[i][1] ? "r" : "wrap"}">${c}</td>`).join("")}</tr>`).join("");
+    return `<div class="tblwrap"><table class="tbl"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+  }
+
+  function moreNote(n) {
+    const count = finite(n);
+    return count && count > 0 ? `<p class="note">+${int(count)} weitere</p>` : "";
+  }
+
+  const DECISIONS = { none: "nichts getan", hint: "Hinweis", ask: "Rückfrage", ask_unattended: "Rückfrage ohne Dialog (als Hinweis)", unbekannt: "unbekannt" };
+
+  function guardSection(g) {
+    if (!isObj(g)) return "";
+    const days = finite(g.window_days), starts = finite(g.starts);
+    if (days == null || starts == null) return "";
+    const head = "<h2>Bremse</h2>";
+    if (starts === 0) return `<section>${head}<p class="note">Keine Starts ${spanText(days)} protokolliert.</p></section>`;
+    const parts = [head, `<p class="note">Bremse: ${int(starts)} ${starts === 1 ? "Subagent-Start" : "Subagent-Starts"} ${spanText(days)}</p>`];
+    if (isObj(g.decisions)) {
+      const keys = Object.keys(DECISIONS).concat(Object.keys(g.decisions).filter(k => !(k in DECISIONS)));
+      const rows = keys.filter(k => (finite(g.decisions[k]) || 0) > 0)
+        .map(k => [esc(DECISIONS[k] || k), int(g.decisions[k])]);
+      if (rows.length) parts.push(table([["Entscheidung", false], ["Starts", true]], rows));
+    }
+    if (isObj(g.families)) {
+      const fam = Object.entries(g.families).filter(([, v]) => (finite(v) || 0) > 0).sort((a, b) => b[1] - a[1]);
+      if (fam.length) parts.push(`<p class="note">Je angeforderter Familie: ${fam.map(([k, v]) => `${esc(k)} ${int(v)}`).join(", ")}</p>`);
+    }
+    return `<section>${parts.join("")}</section>`;
+  }
+
+  function lastFolder(path) {
+    const segs = String(path).split(/[\\/]/).filter(Boolean);
+    return segs.length ? segs[segs.length - 1] : String(path);
+  }
+
+  function modelMix(c) {
+    const teile = [["Hauptsitzung", c.main], ["Subagenten", c.subagent]]
+      .filter(([, t]) => isObj(t) && (finite(t.weighted) || 0) > 0);
+    if (!teile.length) return "";
+    const famOf = t => (isObj(t.families) ? t.families : {});
+    const famWeight = (t, f) => (isObj(famOf(t)[f]) ? finite(famOf(t)[f].weighted) || 0 : 0);
+    const totals = {};
+    teile.forEach(([, t]) => Object.keys(famOf(t)).forEach(f => { totals[f] = (totals[f] || 0) + famWeight(t, f); }));
+    const families = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+    const head = [["Teil", false], ...families.map(f => [f, true]), ["gewichtet", true]];
+    const rows = teile.map(([label, t]) => [esc(label), ...families.map(f => share(famWeight(t, f), t.weighted)), int(t.weighted)]);
+    return `<p class="sub">Modellmix (Anteil je Teil)</p>${table(head, rows)}`;
+  }
+
+  function costsSection(c) {
+    if (!isObj(c)) return "";
+    const days = finite(c.window_days), total = finite(c.total_weighted);
+    if (days == null || total == null) return "";
+    const head = "<h2>Kosten</h2>";
+    if (total === 0) return `<section>${head}<p class="note">Keine Kosten ${spanText(days)}.</p></section>`;
+    const label = days === 1 ? "Letzte 24 Stunden" : `Letzte ${int(days)} Tage`;
+    const parts = [head, `<p class="note">${label}: <span class="num">${int(total)}</span> gewichtete Tokens</p>`, modelMix(c)];
+    const features = Array.isArray(c.features) ? c.features.filter(f => isObj(f) && finite(f.weighted) != null) : [];
+    if (features.length) {
+      const rows = features.map(f => [`${esc(lastFolder(f.project ?? "?"))} / ${esc(f.feature ?? "?")}`, int(f.weighted)]);
+      parts.push(`<p class="sub">Größte Posten je Feature</p>${table([["Projekt / Branch", false], ["gewichtet", true]], rows)}${moreNote(c.features_omitted)}`);
+    }
+    const roles = Array.isArray(c.roles) ? c.roles.filter(r => isObj(r) && finite(r.weighted) != null) : [];
+    if (roles.length) {
+      const rows = roles.map(r => [esc(r.role ?? "unbekannt"), esc(r.family ?? "–"), finite(r.agents) == null ? "–" : int(r.agents), int(r.weighted)]);
+      parts.push(`<p class="sub">Größte Posten je Rolle</p>${table([["Rolle", false], ["Modell", false], ["Läufe", true], ["gewichtet", true]], rows)}${moreNote(c.roles_omitted)}`);
+    }
+    return `<section>${parts.join("")}</section>`;
+  }
+
+  // ---------------------------------------------------------------- view
+
+  function render(data, opts) {
+    const view = $("view");
+    const now = data.now;
+    const parts = [];
+    if (opts.banner) parts.push(`<p class="banner">${opts.banner}</p>`);
+    const plan = data.snapshot && data.snapshot.plan ? `<span class="note">Abo: ${esc(data.snapshot.plan)}</span>` : "";
+    const fc = data.week;
+    if (!fc) {
+      parts.push(`<div class="row"><h1>Wochenlimit</h1>${plan}</div>`);
+      parts.push(`<div class="empty">Noch keine Daten. Nutze Claude Code einmal, dann erscheinen die Werte nach der ersten Antwort.</div>`);
+    } else {
+      parts.push(`<div class="row"><h1>Wochenlimit</h1>${plan}</div>`);
+      parts.push(`<p class="note num">Reset ${when(fc.resets_at)} · noch ${duration(fc.resets_at - now)} · ${pct(fc.elapsed)} Zeit vergangen</p>`);
+      parts.push(`<div class="dirrow">${badge(fc.status)}<span class="factor">${factorText(fc)}</span></div>`);
+      parts.push(`<p class="note">${explain(fc, "beim Reset")}</p>`);
+      parts.push(paceBar(fc, "Plan bis 100 %", "beim Reset"));
+      parts.push(`<p class="note">${stageNote(fc)}</p>`);
+      parts.push(`<section><h2>Verlauf diese Woche</h2>${weekChart(fc)}</section>`);
+      let reserveL = "Reserve beim Reset", reserveV = fc.status === "early" ? "–" : `${Math.max(0, Math.round(100 - fc.point))} Punkte`;
+      if (fc.status === "ease" && fc.limit_at) { reserveL = "Limit voraussichtlich"; reserveV = when(fc.limit_at); }
+      let paceS = "";
+      if (fc.pace_avg_24h && fc.pace_24h != null && fc.elapsed > 100 / 7) {
+        const ratio = fc.pace_24h / fc.pace_avg_24h;
+        paceS = ratio > 1.15 ? "▲ schneller als dein Schnitt" : ratio < 0.85 ? "▼ langsamer als dein Schnitt" : "● wie dein Schnitt";
+      }
+      if (fc.pace_24h_estimated) paceS = paceS ? `${paceS} (teils geschätzt)` : "teils geschätzt";
+      let cmp = "–", cmpS = "nach 2 beobachteten Wochen";
+      if (fc.typical_now != null) {
+        const d = Math.round(fc.used - fc.typical_now);
+        cmp = pct(fc.typical_now);
+        cmpS = `du: ${d === 0 ? "wie üblich" : `${d > 0 ? "▲ +" : "▼ "}${d} Punkte`}`;
+      }
+      const kpis = [
+        ["Tagesbudget", `${fmt(fc.daily_budget || 0)} % / Tag`, "bis zum Reset"],
+        [reserveL, reserveV, ""],
+        ["Tempo letzte 24 h", pct(fc.pace_24h, 1), paceS],
+        ["Üblich um diese Zeit", cmp, cmpS],
+      ];
+      parts.push(`<section><div class="kpis">${kpis.map(([l, v, s]) => `<div class="kpi"><span class="l">${l}</span><span class="v">${v}</span><span class="s">${s}</span></div>`).join("")}</div></section>`);
+    }
+    if (data.five) {
+      const f = data.five;
+      parts.push(`<section><h2>5-Stunden-Fenster</h2><p class="note num">Reset in ${duration(f.resets_at - now)} · ${pct(f.elapsed)} Zeit vergangen</p>
+        <div class="dirrow">${badge(f.status)}<span class="factor">${factorText(f)}</span></div><p class="note">${explain(f, "am Fensterende")}</p>
+        ${paceBar(f, "Plan bis 100 %", "am Fensterende")}</section>`);
+    }
+    if (fc) {
+      parts.push(`<section><h2>Frühere Wochen (Endstand)</h2>${weeksChart(fc)}</section>`);
+      parts.push(`<section><h2>Dein Rhythmus</h2>${rhythmChart(data.rhythm)}</section>`);
+    }
+    parts.push(guardSection(data.guard_stats), costsSection(data.costs));
+    const src = data.snapshot ? `${{ api: "Usage-Endpunkt", "usage-probe": "Claude Code /usage", "shared-cache": "Cache eines Statusline-Skripts" }[data.snapshot.source] || "Statusline von Claude Code"} · vor ${duration(data.snapshot.age_seconds)}` : "keine Daten";
+    parts.push(`<section class="foot"><span>Quelle: ${src} · Daten nur lokal</span>${opts.live ? `<span>Abgefragt ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span><button type="button" id="refreshBtn">Aktualisieren</button>` : ""}</section>`);
+    if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
+    view.innerHTML = parts.join("");
+    const btn = $("refreshBtn");
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = "Aktualisiere …";
+      await refresh(true);
+    };
+    if (opts.live) wireTrayButtons(view);
+    // Settings gear sits at the right end of the first heading row (below the window's drag strip).
+    const head = view.querySelector(".row");
+    if (showGear && head) {
+      const end = document.createElement("span");
+      end.className = "headend";
+      while (head.children.length > 1) end.appendChild(head.children[1]);
+      const gear = document.createElement("button");
+      gear.type = "button";
+      gear.className = "gear";
+      gear.title = "Einstellungen (⌘,)";
+      gear.setAttribute("aria-label", "Einstellungen");
+      gear.textContent = "⚙︎";
+      gear.onclick = openSettings;
+      end.appendChild(gear);
+      head.appendChild(end);
+    }
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  // Settings are per-viewer conveniences, kept in localStorage (fallback: defaults).
+  const BADGE_MODES = { off: "Aus", alert: "Nur bei Handlungsbedarf", arrow: "Nur Pfeil", full: "Pfeil und Prozent" };
+  const TRAY_PARTS = { arrow: "Richtungspfeil", used: "Verbrauch", forecast: "Prognose beim Reset", five: "5-Stunden-Wert (wenn vorhanden)" };
+  const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
+  const APP_VERSION = "14";
+  let settings = loadSettings();
+  // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
+  let trayState = "unknown";
+  let lastData = null;
+  let showGear = false;
+
+  function loadSettings() {
+    let stored = {};
+    try { stored = JSON.parse(localStorage.getItem("tokentempo.settings") || "{}") || {}; } catch (e) { /* storage unavailable */ }
+    const merged = { ...DEFAULTS, ...stored, trayParts: { ...DEFAULTS.trayParts, ...(stored.trayParts || {}) } };
+    if (!BADGE_MODES[merged.badge]) merged.badge = DEFAULTS.badge;
+    return merged;
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem("tokentempo.settings", JSON.stringify(settings)); } catch (e) { /* storage unavailable */ }
+  }
+
+  function trayText() {
+    if (trayState === "active") return "Menüleiste: aktiv. Nutzt du einen Menüleisten-Manager (z. B. Ice, Bartender, Hidden Bar), kann er den Eintrag verstecken.";
+    if (trayState === "denied") return "Menüleiste: nicht erlaubt.";
+    if (trayState === "prompt") return "Menüleiste: noch nicht erlaubt.";
+    if (trayState === "unavailable") return "Menüleiste: in dieser App nicht verfügbar.";
+    if (trayState.startsWith("error")) return `Menüleiste: Fehler (${esc(trayState.slice(7, 120))}).`;
+    return "Menüleiste: wird eingerichtet …";
+  }
+
+  function trayButton() {
+    if (trayState === "active" || trayState === "unknown") return "";
+    return trayState === "denied"
+      ? '<button type="button" data-tray="manage">Berechtigungen öffnen</button>'
+      : '<button type="button" class="primary" data-tray="allow">Menüleiste erlauben</button>';
+  }
+
+  function trayNotice() {
+    return `<div class="trayrow empty"><span>${trayText()} Erlaube sie, damit TokenTempo oben rechts in der Menüleiste erscheint.</span>${trayButton()}</div>`;
+  }
+
+  function wireTrayButtons(root) {
+    root.querySelectorAll('[data-tray="allow"]').forEach(b => b.onclick = async () => {
+      await desktop.permissions.request(["menu-bar"]).catch(() => null);
+      await afterTrayChange();
+    });
+    root.querySelectorAll('[data-tray="manage"]').forEach(b => b.onclick = async () => {
+      await desktop.permissions.manage().catch(() => {});
+      await afterTrayChange();
+    });
+  }
+
+  async function afterTrayChange() {
+    if (!lastData) return;
+    await updateTray(lastData);
+    render(lastData, { live: true });
+    if ($("settingsDlg").open) fillSettings();
+  }
+
+  function radio(name, value, label, checked) {
+    return `<label><input type="radio" name="${name}" value="${value}"${checked ? " checked" : ""}>${label}</label>`;
+  }
+
+  function check(name, label, checked) {
+    return `<label><input type="checkbox" name="${name}"${checked ? " checked" : ""}>${label}</label>`;
+  }
+
+  // Login item as the system reports it; null while unknown. Never taken from localStorage.
+  let autostartOn = null;
+
+  function fillSettings() {
+    const dlg = $("settingsDlg");
+    const fallback = !!(lastData && lastData.api_fallback);
+    dlg.innerHTML = `<form method="dialog" class="opts">
+      <div class="dhead"><h1 id="settingsTitle">Einstellungen</h1><button type="submit" aria-label="Schließen">Fertig</button></div>
+      <fieldset><legend>Menüleiste</legend>
+        ${check("trayIcon", "Symbol", settings.trayIcon)}
+        ${Object.entries(TRAY_PARTS).map(([k, l]) => check(`part-${k}`, l, settings.trayParts[k])).join("")}
+      </fieldset>
+      <fieldset><legend>Werte in der Menüleiste</legend>
+        ${radio("trayOnlyAlert", "always", "Immer zeigen", !settings.trayOnlyAlert)}
+        ${radio("trayOnlyAlert", "alert", "Nur bei Handlungsbedarf, sonst nur das Symbol", settings.trayOnlyAlert)}
+      </fieldset>
+      <p class="note" id="trayPreview"></p>
+      <fieldset><legend>Klick auf den Menüleisten-Eintrag</legend>
+        ${radio("trayClick", "popover", "Fenster ein- und ausblenden", settings.trayClick !== "menu")}
+        ${radio("trayClick", "menu", "Menü öffnen", settings.trayClick === "menu")}
+        ${check("hideOnBlur", "Fenster ausblenden, wenn ich daneben klicke oder Esc drücke", settings.hideOnBlur)}
+      </fieldset>
+      <div class="trayrow"><span class="note">${trayText()}</span>${trayButton()}</div>
+      <fieldset><legend>Abzeichen am Dock-Symbol</legend>
+        ${Object.entries(BADGE_MODES).map(([k, l]) => radio("badge", k, l, settings.badge === k)).join("")}
+      </fieldset>
+      <fieldset><legend>Start</legend>
+        ${autostartOn == null ? "" : check("autostart", "Bei Anmeldung starten", autostartOn)}
+        ${autostartOn == null ? '<span class="note">Anmeldestart: Zustand nicht lesbar.</span>' : ""}
+      </fieldset>
+      <fieldset><legend>Datenquelle</legend>
+        ${check("probe", "Claude Code /usage abfragen, wenn die Statusline länger als 30 Minuten nichts liefert (höchstens stündlich)", !lastData || lastData.usage_probe !== false)}
+        <span class="note">${probeNote()}</span>
+        ${check("fallback", "Inoffiziellen Usage-Endpunkt als Fallback nutzen", fallback)}
+        <span class="note">Nur wenn die Statusline länger nichts liefert. Undokumentiert und nicht offiziell unterstützt, deshalb standardmäßig aus.</span>
+      </fieldset>
+      <span class="note">App-Version ${APP_VERSION} · Tastenkürzel: ⌥⇧T holt das Fenster nach vorn, ⌘, öffnet die Einstellungen.</span>
+    </form>`;
+    const form = dlg.querySelector("form");
+    const preview = () => { $("trayPreview").textContent = lastData ? `Vorschau: ${trayTitle(lastData) || "(nur Symbol)"}` : ""; };
+    preview();
+    form.onchange = async (ev) => {
+      const t = ev.target;
+      if (t.name === "badge") settings.badge = t.value;
+      else if (t.name === "trayIcon") settings.trayIcon = t.checked;
+      else if (t.name.startsWith("part-")) settings.trayParts[t.name.slice(5)] = t.checked;
+      else if (t.name === "trayOnlyAlert") settings.trayOnlyAlert = t.value === "alert";
+      else if (t.name === "trayClick") settings.trayClick = t.value;
+      else if (t.name === "hideOnBlur") settings.hideOnBlur = t.checked;
+      else if (t.name === "autostart") {
+        try { autostartOn = await desktop.autostart.set(t.checked); } catch (e) { console.warn(e); autostartOn = await desktop.autostart.get().catch(() => null); }
+        fillSettings();
+        return;
+      }
+      else if (t.name === "fallback") { await toggleFallback(t.checked); return; }
+      else if (t.name === "probe") {
+        try { await core(["config", "usage_probe", t.checked ? "on" : "off"]); } catch (e) { console.warn(e); }
+        refresh(false);
+        return;
+      }
+      saveSettings();
+      preview();
+      if (lastData) { updateBadge(lastData); await updateTray(lastData); }
+    };
+    wireTrayButtons(dlg);
+  }
+
+  function probeNote() {
+    const c = (lastData && lastData.collector) || {};
+    if (c.probe_disabled) return `Automatisch abgeschaltet: ${esc(String(c.probe_disabled).slice(0, 120))}`;
+    if (c.probe_error) return `Letzter Versuch fehlgeschlagen: ${esc(String(c.probe_error).slice(0, 120))}`;
+    if (c.last_probe_at) return `Zuletzt abgefragt ${when(c.last_probe_at)}.`;
+    return "Bisher nicht nötig gewesen.";
+  }
+
+  async function openSettings() {
+    if (!desktop || !desktop.core) return;
+    autostartOn = await desktop.autostart.get().catch(() => null);
+    fillSettings();
+    const dlg = $("settingsDlg");
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function updateBadge(data) {
+    const main = data.week || data.five;
+    let text = "";
+    if (main && settings.badge === "arrow") text = SYMBOLS[main.status] || "?";
+    // Only when action is needed: ease off or limit reached.
+    if (main && settings.badge === "alert" && (main.status === "ease" || main.status === "limited")) text = SYMBOLS[main.status];
+    if (main && settings.badge === "full") text = `${SYMBOLS[main.status] || "?"} ${Math.round(main.used)} %`;
+    desktop.app.dock.setBadge(text).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- icons
+
+  function drawDockIcon() {
+    const c = document.createElement("canvas"); c.width = c.height = 256;
+    const g = c.getContext("2d");
+    g.fillStyle = "#1b1f24"; g.beginPath(); g.roundRect(16, 16, 224, 224, 52); g.fill();
+    g.fillStyle = "#3a4048"; g.beginPath(); g.roundRect(44, 150, 168, 30, 15); g.fill();
+    g.fillStyle = "#eceff2"; g.beginPath(); g.roundRect(44, 150, 104, 30, 15); g.fill();
+    g.fillRect(164, 136, 8, 58);
+    g.strokeStyle = "#74b3ee"; g.lineWidth = 16; g.lineCap = "round"; g.lineJoin = "round";
+    g.beginPath(); g.moveTo(70, 112); g.lineTo(186, 64); g.stroke();
+    g.beginPath(); g.moveTo(140, 58); g.lineTo(188, 63); g.lineTo(168, 106); g.stroke();
+    return c.toDataURL("image/png");
+  }
+
+  function drawTrayIcon(main) {
+    // Template icon (black on transparent, macOS tints it): a mini pace bar with the
+    // usage as fill and the plan as a tick, so the icon itself follows the data.
+    const c = document.createElement("canvas"); c.width = c.height = 36;
+    const g = c.getContext("2d");
+    g.fillStyle = "#000"; g.strokeStyle = "#000";
+    const x0 = 2.5, w = 31, y0 = 13, h = 10;
+    g.lineWidth = 2; g.beginPath(); g.roundRect(x0, y0, w, h, 5); g.stroke();
+    if (!main) { g.font = "bold 16px sans-serif"; g.textAlign = "center"; g.fillText("?", 18, 11); return c.toDataURL("image/png"); }
+    const used = Math.max(0, Math.min(100, main.used)) / 100;
+    if (used > 0) { g.beginPath(); g.roundRect(x0, y0, Math.max(h, w * used), h, 5); g.fill(); }
+    if (main.target_now != null) {
+      const tx = x0 + w * Math.max(0, Math.min(100, main.target_now)) / 100;
+      g.clearRect(tx - 2.5, y0 - 6, 5, h + 12);
+      g.fillRect(tx - 1.25, y0 - 6, 2.5, h + 12);
+    }
+    return c.toDataURL("image/png");
+  }
+
+  // ---------------------------------------------------------------- desktop app
+
+  async function core(args) {
+    const r = await desktop.core(args);
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim());
+    return r.stdout;
+  }
+
+  function trayLook(data) {
+    const title = trayTitle(data);
+    // An item needs an icon or a title; fall back to the icon when both would be empty.
+    if (settings.trayIcon || !title) return { icon: drawTrayIcon(data.week || data.five), title };
+    return { title };
+  }
+
+  async function updateTray(data) {
+    const main = data.week || data.five;
+    lastData = data;
+    updateBadge(data);
+    const permission = await desktop.permissions.state("menu-bar").catch(() => "unavailable");
+    if (permission !== "granted") { trayState = permission; return; }
+    const menu = [];
+    if (main) {
+      menu.push({ label: `${SYMBOLS[main.status]} ${WORDS[main.status]} ${factorText(main)}`.trim(), enabled: false });
+      menu.push({ label: `${pct(main.used)} verbraucht · Plan ${pct(main.target_now)}`, enabled: false });
+      if (main.status !== "early" && main.status !== "limited") menu.push({ label: `Prognose beim Reset: ~${pct(main.point)}`, enabled: false });
+      menu.push({ type: "separator" });
+    }
+    menu.push({ label: "Details öffnen", click: () => desktop.window.show().catch(() => {}) });
+    menu.push({ label: "Jetzt aktualisieren", click: () => refresh(true) });
+    menu.push({ type: "separator" });
+    menu.push({ label: "Einstellungen …", click: async () => { await desktop.window.show().catch(() => {}); openSettings(); } });
+    try {
+      // Popover mode: no menu, so a press toggles the window (macOS shows a menu instead of calling click).
+      const behaviour = settings.trayClick === "menu" ? { menu } : { click: togglePopover };
+      const ok = await desktop.tray.set({ ...trayLook(data), toolTip: settings.trayClick === "menu" ? "TokenTempo" : "Klick: TokenTempo ein- und ausblenden", ...behaviour });
+      trayState = ok ? "active" : "error: nicht angenommen";
+    } catch (e) { trayState = `error: ${e.message}`; console.warn("tray", e); }
+  }
+
+  // ---------------------------------------------------------------- popover behaviour
+
+  let hiddenByBlurAt = 0;
+
+  function windowShown() {
+    return document.visibilityState === "visible" && document.hasFocus();
+  }
+
+  async function togglePopover() {
+    // A press on the tray item first takes focus away, which may already have hidden the
+    // window: treat that as the closing click instead of reopening it right away.
+    if (Date.now() - hiddenByBlurAt < 500) return;
+    if (windowShown()) { await desktop.window.hide().catch(() => {}); return; }
+    await desktop.window.place({ anchor: "top_right", margin: 8 }).catch(() => {});
+    await desktop.window.show().catch(() => {});
+  }
+
+  window.addEventListener("blur", () => {
+    if (!desktop || !settings.hideOnBlur || $("settingsDlg").open) return;
+    setTimeout(() => {
+      if (document.hasFocus()) return;
+      hiddenByBlurAt = Date.now();
+      desktop.window.hide().catch(() => {});
+    }, 150);
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && desktop && !$("settingsDlg").open && settings.hideOnBlur) desktop.window.hide().catch(() => {});
+  });
+
+  async function maybeNotify(data) {
+    const main = data.week || data.five;
+    if (!main) return;
+    let previous = lastStatus;
+    try { previous = previous || localStorage.getItem("tokentempo.lastStatus"); } catch (e) { /* storage unavailable */ }
+    if ((main.status === "ease" || main.status === "limited") && previous && previous !== main.status) {
+      const body = main.status === "ease"
+        ? `↘ Bremsen: Reduziere auf etwa ${Math.round(main.factor * 100)} % deines Tempos, sonst ist das Limit vor dem Reset erreicht.`
+        : "■ Das Claude-Limit ist erreicht. Weiter geht es nach dem Reset.";
+      desktop.notification.show({ body }).catch(() => {});
+    }
+    lastStatus = main.status;
+    try { localStorage.setItem("tokentempo.lastStatus", main.status); } catch (e) { /* storage unavailable */ }
+  }
+
+  async function toggleFallback(on) {
+    try { await core(["config", "api_fallback", on ? "on" : "off"]); } catch (e) { console.warn(e); }
+    refresh(false);
+  }
+
+  async function refresh(force) {
+    try {
+      if (force) await core(["collect", "--force"]).catch(() => {});
+      const data = JSON.parse(await core(["json"]));
+      await updateTray(data);
+      render(data, { live: true });
+      await maybeNotify(data);
+    } catch (e) {
+      render(SAMPLE, { banner: `Die echten Werte konnten nicht gelesen werden: ${esc(e.message).slice(0, 200)}` });
+    }
+  }
+
+  function showSetup(html) {
+    const s = $("setup");
+    s.hidden = !html;
+    s.innerHTML = html || "";
+  }
+
+  function onShellEvent(ev) {
+    const d = ev && ev.detail;
+    if (d && d.type === "tick") refresh(false);
+  }
+
+  async function start() {
+    if (!(await desktop.coreInstalled())) {
+      showSetup(`<h1>Einrichtung</h1><p class="note">TokenTempo braucht einmal den kleinen Datenkern auf deinem Mac. Führe im Terminal diesen Befehl aus: Er kopiert den Kern nach „Application Support“, plant den Hintergrund-Sammler ein und trägt die Statusline in <span class="num">~/.claude/settings.json</span> ein (vorher mit Sicherung). Eine vorhandene Statusline bleibt erhalten. Öffne die App danach neu.</p>
+        <pre>bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar</pre>`);
+      render(SAMPLE, { banner: "Beispieldaten. Nach der Einrichtung und einem Neustart der App erscheinen hier deine echten Werte." });
+      return;
+    }
+    showSetup("");
+    showGear = true;
+    // macOS menu bar of the app window: settings and refresh, plus the standard Edit menu.
+    desktop.Menu?.setApplicationMenu([
+      { label: "TokenTempo", submenu: [
+        { label: "Einstellungen …", click: () => openSettings() },
+        { label: "Jetzt aktualisieren", click: () => refresh(true) },
+      ] },
+      { role: "editMenu" },
+    ]).catch((e) => console.warn("menu", e));
+    document.addEventListener("keydown", (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key === ",") { ev.preventDefault(); openSettings(); }
+    });
+    // The shell keeps the beat (a JS timer is throttled while the window is hidden).
+    window.addEventListener("desktop", onShellEvent);
+    await refresh(false);
+    try { await desktop.globalShortcut.register(SHORTCUT, () => desktop.window.show().catch(() => {})); } catch (e) { console.warn("shortcut", e); }
+  }
+
+  const SAMPLE = JSON.parse($("sample-data").textContent);
+
+  async function boot() {
+    render(SAMPLE, { banner: "Beispieldaten. Echte Werte zeigt die TokenTempo-App." });
+    if (!window.claude || !window.claude.use) return;
+    desktop = await window.claude.use("desktop");
+    if (!desktop || !desktop.core) return;
+    desktop.app.dock.setIcon(drawDockIcon()).catch(() => {});
+    await start();
+  }
+
+  boot();
+})();
+</script>
+
+</body></html>

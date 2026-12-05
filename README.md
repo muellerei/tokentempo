@@ -10,6 +10,10 @@ your weekly rhythm over time.
 
 *42 % of the weekly limit used, about 78 % expected at the reset, room to spare.*
 
+The menu bar item, the window, the Dock badge and the notifications come from the Mac app in [`app/`](app/README.md), a
+small Tauri shell around the interface. It only reads what `tokentempo json` returns and makes no network connection. Build
+it with `app/build.sh`.
+
 German documentation (decisions, data sources, forecast logic, troubleshooting): [docs/README.md](docs/README.md).
 
 ## Features
@@ -29,7 +33,9 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
 - **Learns from day one and keeps improving.** On first start, TokenTempo rebuilds a rough weekly rhythm from your
   local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). Every real week it observes
   then counts more than the log estimate, and the detail view shows the forecast confidence instead of fixed stages.
-  After 5 observed weeks it also shows a backtested accuracy figure.
+  After 5 observed weeks it also shows a backtested accuracy figure. A week counts as observed only if tracking
+  covered it from the start, so the first one is usually the first full week after installing. How confidence grows
+  week by week: [docs/prognose.md](docs/prognose.md#wie-die-prognose-mit-jeder-woche-besser-wird) (German).
 - **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
   subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost
   report it also reads `agentType` and `toolUseId` from subagent `meta.json` files and the brake log, never the task
@@ -76,7 +82,8 @@ it.
 
 - macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew Python)
 - [Claude Code](https://code.claude.com) signed in with a Claude subscription
-- [SwiftBar](https://github.com/swiftbar/SwiftBar) for the menu bar (`brew install --cask swiftbar`)
+- For the Mac app: Rust and `cargo install tauri-cli`, then `app/build.sh` (see [app/README.md](app/README.md))
+- Optional: [SwiftBar](https://github.com/swiftbar/SwiftBar) as an alternative menu bar plugin (`brew install --cask swiftbar`)
 
 ## Install
 
@@ -95,6 +102,13 @@ The installer does four things:
 
 Options: `--no-statusline`, `--no-swiftbar`.
 
+Then build and start the Mac app (it needs the installed core):
+
+```bash
+app/build.sh        # installs ~/Applications/TokenTempo.app
+open ~/Applications/TokenTempo.app
+```
+
 ### Settings
 
 ```bash
@@ -108,13 +122,18 @@ BIN="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 
 ```bash
 ./uninstall.sh           # keeps the usage history
-./uninstall.sh --purge   # deletes everything
+./uninstall.sh --purge   # deletes everything, including the Mac app
 ```
+
+`uninstall.sh` quits a running Mac app and always removes its login item; `--purge` also deletes `~/Applications/TokenTempo.app` and the
+app's own data.
 
 ## Development
 
 ```bash
 cd tests && python3 -m unittest
+cd app/src-tauri && cargo test     # shell of the Mac app
+cd app/ui && node --test           # adapter of the Mac app
 ```
 
-The code uses only the Python standard library and stays compatible with Python 3.9.
+The core uses only the Python standard library and stays compatible with Python 3.9.

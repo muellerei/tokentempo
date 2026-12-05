@@ -17,6 +17,34 @@
 | ■ | Limit erreicht | Verbrauch ≥ 100 % |
 | … | zu früh | weniger als 10 % der Zeit vergangen |
 
+## Wie die Prognose mit jeder Woche besser wird
+
+Die Prognose stützt sich auf zwei Quellen, die verschiedene Fragen beantworten:
+
+- **Claude-Code-Verlauf** (Session-Logs der letzten Wochen): zeigt, **wann** in der Woche du arbeitest, etwa
+  „montags wenig, mittwochs viel“. Er misst aber Aktivität, nicht den Limit-Stand. Modell-Mix, Nutzung in claude.ai
+  und in der Desktop-App fehlen darin. Deshalb zählt jede dieser Wochen nur halb.
+- **Beobachtete Woche:** eine Woche, die TokenTempo von Anfang bis Ende selbst gemessen hat. Sie zeigt, **wie viel
+  vom Limit** deine Arbeit tatsächlich kostet, und zählt voll. Sie ersetzt die Woche aus dem Verlauf für denselben
+  Zeitraum: Das Wissen wird nicht nur mehr, sondern genauer.
+
+Eine Woche zählt nur als beobachtet, wenn die Messung höchstens 48 Stunden nach Wochenbeginn oder bei höchstens
+10 % Verbrauch begann. Startet TokenTempo mitten in einer Woche, fehlt deren Anfang, und sie zählt nicht. Die erste
+beobachtete Woche ist deshalb meist die erste volle Woche nach der Installation.
+
+Mit 8 Wochen aus dem Verlauf beginnt die Prognose-Sicherheit bei 67 % und steigt so:
+
+| Beobachtete Wochen | Sicherheit | Was dazukommt |
+|---|---|---|
+| 0 | 67 % | Wochenrhythmus nur aus dem Verlauf |
+| 1 | 69 % | erste echt gemessene Woche im Rhythmus |
+| 3 | 73 % | Unsicherheitsband aus deiner echten Streuung statt nur aus einer Faustformel |
+| 5 | 76 % | Rückblick-Test: Die Prognose wird an früheren Wochen nachgerechnet und ihre Treffergenauigkeit angezeigt |
+| 8 | 80 % | keine Woche aus dem Verlauf mehr, nur noch echte Wochen |
+
+Die Prozentzahl steigt langsam. Der größere Gewinn liegt bei 3 und 5 Wochen: Dann beruht die Spanne auf deinem
+Verhalten, und die Treffsicherheit ist gemessen statt angenommen. Die Formeln dazu stehen im nächsten Abschnitt.
+
 ## Fairer Pace und Lernen
 
 Das Wochenprofil ist ein gewichteter Mittelwert aus kumulierten Anteilskurven (Anteil des Wochenverbrauchs bis Stunde h):

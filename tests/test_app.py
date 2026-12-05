@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from helpers import TempHomeTestCase, WEEK, synthetic_week
+from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
+from test_costs import write_lines, write_meta
 from tokentempo import app, paths
 from tokentempo.config import Config
+from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.sources import RateLimitedError
 from tokentempo.store import Store
@@ -267,6 +271,126 @@ class OutputTests(TempHomeTestCase):
 
     def test_menu_without_data(self) -> None:
         self.assertIn("Claude ?", app.menu(Config(language="en")))
+
+CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
+# Objects with changing keys (or with sub-fields the doc describes only in prose) count as one field: their parent.
+# In `json` that holds for `costs` and `guard_stats`, which have their own sections and tests.
+MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "lagen", "decision_by_family"),
+        "costs": ("raw", "families", "main", "subagent", "filter", "features[].raw", "features[].main",
+                  "features[].subagent", "roles[].raw", "roles[].lagen", "roles[].requested")}
+
+
+def doc_section(heading: str, end: str) -> str:
+    text = CLI_DOC.read_text(encoding="utf-8")
+    match = re.search(r"^## `%s`.*?(?=%s)" % (re.escape(heading), end), text, re.S | re.M)
+    assert match, f"docs/cli.md has no section `{heading}`"
+    return match.group(0)
+
+
+def documented_fields(section: str) -> "set[str]":
+    """First column of the tables of a section of docs/cli.md.
+
+    Short forms resolve like in prose: `features[].project`, `raw` and `.main` in one cell are three fields of
+    `features[]`; `families.<familie>` is the map `families`; a trailing `[]` names the list itself.
+    """
+    names = set()
+    for cell in re.findall(r"^\| (`[^|]+) \|", section, re.M):
+        prefix = ""
+        for number, name in enumerate(re.findall(r"`([^`]+)`", cell)):
+            name = re.sub(r"\.<[^>]+>$", "", name)
+            if number == 0 and "[]." in name:
+                prefix = name[:name.index("[].") + 3]
+            elif prefix and name.startswith("."):
+                name = prefix + name[1:]
+            elif prefix and "." not in name and "[" not in name:
+                name = prefix + name
+            names.add(name)
+    return names
+
+
+def exported_fields(data: dict, maps: "tuple[str, ...]" = (), prefix: str = "") -> "set[str]":
+    """Dotted names of every key; objects are fields too, lists of objects go through their first entry
+    (`features[].project`), maps (see MAPS) have no sub-fields."""
+    names = set()
+    for key, value in data.items():
+        name = prefix + key
+        if isinstance(value, list) and value and isinstance(value[0], dict):
+            names.add(name + "[]")
+            names |= exported_fields(value[0], maps, name + "[].")
+            continue
+        names.add(name)
+        if isinstance(value, dict) and name not in maps:
+            names |= exported_fields(value, maps, name + ".")
+    return names
+
+
+class JsonContractTests(TempHomeTestCase):
+    """`tokentempo json` and its description in docs/cli.md must not drift apart."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = time.time()
+        reset = int(self.now + 3 * DAY)
+        app.save_snapshot(Snapshot(int(self.now), "statusline", {
+            "seven_day": Window("seven_day", 45, reset), "five_hour": Window("five_hour", 22, int(self.now + 7800))},
+            plan="Max"), None)
+        paths.collector_state_file().write_text(json.dumps(
+            {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2, "last_probe_at": 3, "probe_error": "x",
+             "probe_disabled": False}))
+        with paths.guard_log_file().open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "lage": "onpace",
+                                     "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "bauer"}) + "\n")
+        self.root = Path(self._tmp.name) / "logs"
+        write_lines(self.root / "proj" / "s1.jsonl", [response(self.now - DAY, "m1", "claude-opus-5-5")])
+        agents = self.root / "proj" / "s1" / "subagents"
+        write_lines(agents / "agent-a1.jsonl", [response(self.now - DAY, "a1", "claude-sonnet-5-5", sidechain=True)])
+        write_meta(agents / "agent-a1.meta.json", "bauer", "sonnet", "toolu_A")
+        patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def export(self) -> dict:
+        return json.loads(app.export_json(Config(), self.now))
+
+    def exports(self) -> "list[dict]":
+        """An export with own weekly history (rhythm without `source`) and one with logs only (with `source`)."""
+        store = Store(paths.database_file())
+        for k in range(1, 4):
+            for ts, used, r in synthetic_week(int(self.now + 3 * DAY) - k * WEEK, 70 + k):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
+        with_history = self.export()
+        self.assertNotIn("source", with_history["rhythm"])
+        paths.database_file().unlink()
+        write_json_atomic(paths.session_history_file(), {"start_hour": int(self.now // 3600) - 48, "values": [1.0] * 48})
+        from_logs = self.export()
+        self.assertEqual(from_logs["rhythm"]["source"], "logs")
+        return [with_history, from_logs]
+
+    def check(self, exported: "set[str]", documented: "set[str]", where: str) -> None:
+        problems = [f"Feld `{name}` kommt aus export_json, steht aber nicht im Abschnitt {where} von docs/cli.md"
+                    for name in sorted(exported - documented)]
+        problems += [f"Feld `{name}` steht im Abschnitt {where} von docs/cli.md, kommt aber nicht aus export_json"
+                     for name in sorted(documented - exported)]
+        self.assertEqual(problems, [])
+
+    def test_version_is_1(self) -> None:
+        self.assertEqual(self.export()["version"], 1)
+
+    def test_every_exported_field_is_documented_and_the_other_way_round(self) -> None:
+        data = self.exports()
+        exported = set().union(*(exported_fields(d, MAPS["json"]) for d in data))
+        self.check(exported, documented_fields(doc_section("json", r"^## ")), "`json`")
+
+    def test_guard_stats_fields_match_their_section(self) -> None:
+        data = self.exports()[0]["guard_stats"]
+        self.check(exported_fields(data, MAPS["guard_stats"]),
+                   documented_fields(doc_section("guard-stats", r"^## ")), "`guard-stats`")
+
+    def test_costs_fields_match_their_section(self) -> None:
+        data = self.exports()[0]["costs"]
+        self.assertTrue(data["features"] and data["roles"], "test data must fill both lists")
+        self.check(exported_fields(data, MAPS["costs"]),
+                   documented_fields(doc_section("costs", r"^#{2,3} ")), "`costs`")
 
 
 if __name__ == "__main__":

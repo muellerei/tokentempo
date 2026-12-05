@@ -10,10 +10,23 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 APP_LABEL="TokenTempo"
 APP_PLIST="$HOME/Library/LaunchAgents/$APP_LABEL.plist"
 APP_BUNDLE="$HOME/Applications/$APP_LABEL.app"
-# What the app keeps itself, by bundle identifier: the first-run marker, WebKit storage and caches.
-# The marker must go with --purge, or a fresh install would not switch the login item on again.
+# What the app keeps itself, by bundle identifier: the first-run marker, WebKit storage, caches and
+# the macOS preferences file. The marker must go with --purge, or a fresh install would not switch the
+# login item on again.
 APP_ID="io.github.tokentempo.app"
-APP_DIRS=("$HOME/Library/Application Support/$APP_ID" "$HOME/Library/WebKit/$APP_ID" "$HOME/Library/Caches/$APP_ID")
+APP_DIRS=("$HOME/Library/Application Support/$APP_ID" "$HOME/Library/WebKit/$APP_ID" "$HOME/Library/Caches/$APP_ID"
+  "$HOME/Library/Preferences/$APP_ID.plist")
+
+# Quit a running app first (same way as app/build.sh): launchd only knows it when started at login,
+# and a running app would keep showing stale values and write its data and login item back.
+if pgrep -f "$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1; then
+  osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  pkill -f "$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 || true
+fi
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 rm -f "$PLIST"

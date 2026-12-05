@@ -125,7 +125,7 @@ BIN="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 ./uninstall.sh --purge   # deletes everything, including the Mac app
 ```
 
-`uninstall.sh` always removes the Mac app's login item; `--purge` also deletes `~/Applications/TokenTempo.app` and the
+`uninstall.sh` quits a running Mac app and always removes its login item; `--purge` also deletes `~/Applications/TokenTempo.app` and the
 app's own data.
 
 ## Development

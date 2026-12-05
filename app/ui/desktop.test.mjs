@@ -330,7 +330,7 @@ test("index.html: the four calls use argument lists", () => {
 });
 
 test("index.html: setup hint is the terminal command without a button", () => {
-  assert.ok(html.includes("bash ~/Documents/tokentempo/install.sh --no-swiftbar"));
+  assert.ok(html.includes("bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar"));
   assert.ok(!html.includes('id="installBtn"'));
 });
 

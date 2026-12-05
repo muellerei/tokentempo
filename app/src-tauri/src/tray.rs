@@ -13,7 +13,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
 
-const ID: &str = "main";
+pub const ID: &str = "main";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

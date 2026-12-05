@@ -435,7 +435,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       parts.push(`<section><h2>Dein Rhythmus</h2>${rhythmChart(data.rhythm)}</section>`);
     }
     parts.push(guardSection(data.guard_stats), costsSection(data.costs));
-    const src = data.snapshot ? `${{ api: "Usage-Endpunkt", "usage-probe": "Claude Code /usage" }[data.snapshot.source] || "Statusline von Claude Code"} · vor ${duration(data.snapshot.age_seconds)}` : "keine Daten";
+    const src = data.snapshot ? `${{ api: "Usage-Endpunkt", "usage-probe": "Claude Code /usage", "shared-cache": "Cache eines Statusline-Skripts" }[data.snapshot.source] || "Statusline von Claude Code"} · vor ${duration(data.snapshot.age_seconds)}` : "keine Daten";
     parts.push(`<section class="foot"><span>Quelle: ${src} · Daten nur lokal</span>${opts.live ? `<span>Abgefragt ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span><button type="button" id="refreshBtn">Aktualisieren</button>` : ""}</section>`);
     if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
     view.innerHTML = parts.join("");
@@ -697,7 +697,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     try {
       // Popover mode: no menu, so a press toggles the window (macOS shows a menu instead of calling click).
       const behaviour = settings.trayClick === "menu" ? { menu } : { click: togglePopover };
-      const ok = await desktop.tray.set({ ...trayLook(data), toolTip: "Klick: TokenTempo ein- und ausblenden", ...behaviour });
+      const ok = await desktop.tray.set({ ...trayLook(data), toolTip: settings.trayClick === "menu" ? "TokenTempo" : "Klick: TokenTempo ein- und ausblenden", ...behaviour });
       trayState = ok ? "active" : "error: nicht angenommen";
     } catch (e) { trayState = `error: ${e.message}`; console.warn("tray", e); }
   }
@@ -779,7 +779,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     if (!(await desktop.coreInstalled())) {
       showSetup(`<h1>Einrichtung</h1><p class="note">TokenTempo braucht einmal den kleinen Datenkern auf deinem Mac. Führe im Terminal diesen Befehl aus: Er kopiert den Kern nach „Application Support“, plant den Hintergrund-Sammler ein und trägt die Statusline in <span class="num">~/.claude/settings.json</span> ein (vorher mit Sicherung). Eine vorhandene Statusline bleibt erhalten. Öffne die App danach neu.</p>
         <pre>bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar</pre>`);
-      render(SAMPLE, { banner: "Beispieldaten. Nach der Einrichtung erscheinen hier deine echten Werte." });
+      render(SAMPLE, { banner: "Beispieldaten. Nach der Einrichtung und einem Neustart der App erscheinen hier deine echten Werte." });
       return;
     }
     showSetup("");

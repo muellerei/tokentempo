@@ -41,7 +41,7 @@
 | 01.12. | Nur macOS, lokal gebaut, ohne Signieren und Notarisieren | Vorerst ein Nutzer; Verteilung, Windows und Linux sind eigene Specs |
 | 02.12. | Hülle ist Tauri, nicht Swift | Probe vor dem Bau: alle neun Prüfpunkte hielten (Tauri 2.13.0). Tauri hält Windows und Linux offen |
 | 02.12. | Der Takt der Aktualisierung (3 Minuten) kommt aus der Hülle, nicht aus einem JS-Timer | gemessen im verborgenen Fenster: 32 von 32 Ereignissen der Hülle im Takt, der JS-Timer nur 27, viermal erst nach 117 s (WebKit drosselt) |
-| 02.12. | Klick auf den Menüleisten-Eintrag setzt das Fenster aus der Position des Klicks; nach dem Verbergen 400 ms Sperre gegen sofortiges Wiederzeigen | Fokusverlust verbirgt das Fenster vor dem Tray-Klick, sonst öffnete der zweite Klick es sofort wieder |
+| 02.12. | Klick auf den Menüleisten-Eintrag setzt das Fenster aus der Position des Klicks; nach dem Verbergen 500 ms Sperre gegen sofortiges Wiederzeigen | Fokusverlust verbirgt das Fenster vor dem Tray-Klick, sonst öffnete der zweite Klick es sofort wieder |
 | 02.12. | Mitteilungen nur aus der App in `~/Applications` testen | aus `/private/tmp` lehnt macOS sie ohne Nachfrage ab (Tauri und eine Swift-Gegenprobe gleich) |
 | 02.12. | Content-Security-Policy ohne Netzquellen; `style=`-Attribute über `style-src-attr` erlaubt | die App braucht keine Verbindung; Inline-Stile der Oberfläche müssen laufen |
 | 02.12. | Login-Item über das Autostart-Plugin, beim ersten Start an (Marke `first-run-done`); `uninstall.sh` löscht die Plist | Der Zustand kommt vom System; ein geleerter Speicher der Oberfläche schaltet die Anmeldung nicht wieder ein |

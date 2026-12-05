@@ -1,5 +1,4 @@
-//! Events of the shell to the UI: `CustomEvent("desktop")` with a `type`. Used by the tray,
-//! the application menu, the shortcut and the refresh clock.
+//! Events of the shell to the UI: `CustomEvent("desktop")` with a `type`.
 
 use crate::window;
 use serde_json::Value;

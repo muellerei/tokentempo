@@ -45,11 +45,11 @@ pub fn tray_clicked(app: &AppHandle, rect: Rect) {
 fn to_area(r: &Rect, scale: f64) -> Area {
     let p = r.position.to_physical::<f64>(scale);
     let s = r.size.to_physical::<f64>(scale);
-    Area::new(p.x, p.y, s.width as f64, s.height as f64)
+    Area::new(p.x, p.y, s.width, s.height)
 }
 
 fn tray_area(app: &AppHandle, scale: f64) -> Option<Area> {
-    if let Some(Ok(Some(r))) = app.tray_by_id("main").map(|t| t.rect()) {
+    if let Some(Ok(Some(r))) = app.tray_by_id(crate::tray::ID).map(|t| t.rect()) {
         return Some(to_area(&r, scale));
     }
     state(app).tray_area.lock().ok().and_then(|a| *a)

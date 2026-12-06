@@ -83,6 +83,8 @@ getroffen hätte, und liefert die Breite des Bands (`pruefstand.json`); er impor
 | `src/tokentempo/` | Kern (Module siehe unten) |
 | `src/cli.py` | Kommandozeile, Einstieg für alle Aufrufe |
 | `scripts/settings_tool.py` | trägt die Statusline in `~/.claude/settings.json` ein oder aus |
+| `scripts/check.sh` | alle Tests: Kern unter `python3` und `/usr/bin/python3` (3.9), Oberfläche (`node --test`), Hülle (`cargo test`); einzelne Teile mit `python`, `ui`, `rust` |
+| `scripts/hooks/pre-commit` | ruft vor jedem Commit die Teile von `check.sh` auf, die die vorgemerkten Dateien berühren; aktiv mit `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | Installation für den aktuellen macOS-Nutzer |
 | `tests/` | Tests mit `unittest` |
 | `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Satztext `wochentext.js`, Tests), `src-tauri/` (Hülle in Rust), `build.sh` |

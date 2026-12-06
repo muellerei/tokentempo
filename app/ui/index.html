@@ -191,7 +191,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return `<svg viewBox="0 0 ${W} 34" role="img" aria-label="verbraucht ${Math.round(fc.used)} %, Plan ${Math.round(fc.target_now)} %">${p.join("")}</svg>
       <div class="keys">${keys.map(([i, l, v]) => `<span>${i}${l} <b>${v}</b></span>`).join("")}</div>
       <p class="note">${fc.fair_curve.length
-        ? "Plan: So viel dürftest du jetzt verbraucht haben, um beim Reset genau 100 % zu erreichen. Verteilt nach deinem üblichen Wochenrhythmus, also mit ruhigeren Nächten und Wochenenden."
+        ? "Plan: So viel dürftest du jetzt verbraucht haben, um beim Reset genau 100 % zu erreichen."
         : "Plan: So viel dürftest du jetzt verbraucht haben, um am Ende genau 100 % zu erreichen, gleichmäßig über die Zeit verteilt."}</p>`;
   }
 

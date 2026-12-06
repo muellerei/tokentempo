@@ -31,11 +31,12 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
 - **Pace bar.** One bar shows the usage (solid), the fair-pace target (tick) and the forecast at the reset
   (hatched).
 - **Learns from day one and keeps improving.** On first start, TokenTempo rebuilds a rough weekly rhythm from your
-  local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). Every real week it observes
-  then counts more than the log estimate, and the detail view shows the forecast confidence instead of fixed stages.
-  After 5 observed weeks it also shows a backtested accuracy figure. A week counts as observed only if tracking
-  covered it from the start, so the first one is usually the first full week after installing. How confidence grows
-  week by week: [docs/prognose.md](docs/prognose.md#wie-die-prognose-mit-jeder-woche-besser-wird) (German).
+  local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). A week you
+  measured counts more than the log estimate, and it counts for the hours it was measured, even if tracking began
+  mid-week. The detail view says what the forecast learned from (measured days, weeks from the logs). The band
+  narrows to your real spread once three past weeks measured the current hour, and a look-back figure ("off by ±X
+  points") appears once enough weeks can be checked. How the forecast improves week by week:
+  [docs/prognose.md](docs/prognose.md#wie-die-prognose-mit-jeder-woche-besser-wird) (German).
 - **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
   subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost
   report it also reads `agentType` and `toolUseId` from subagent `meta.json` files and the brake log, never the task

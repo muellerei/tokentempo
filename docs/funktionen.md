@@ -48,7 +48,7 @@ Die Abschnitte 10 (Bremse) und 11 (Kosten) liefert `tokentempo json` als Felder 
 1. **Kopf:** Reset-Zeitpunkt, Restzeit, Anteil vergangener Zeit, Abo (aus den Claude-Code-Zugangsdaten).
 2. **Richtung:** Abzeichen mit Pfeil und Wort, dazu der Tempo-Faktor (z. B. `×1,06`) und ein erklärender Satz.
 3. **Pace-Balken:** Verbrauch (voll), Plan bis 100 % (Marke), Prognose beim Reset (schraffiert), darunter die Erklärung der Plan-Marke.
-4. **Prognose-Sicherheit:** in Worten und Prozent, mit Herkunft (beobachtete Wochen, Wochen aus dem Claude-Code-Verlauf), ab 5 Wochen mit Treffergenauigkeit.
+4. **Lernstand:** ein Satz, woraus die Prognose lernt (gemessene Tage, Wochen aus dem Claude-Code-Verlauf ohne claude.ai), ab 5 Wochen mit Treffergenauigkeit. Keine Prozentzahl.
 5. **Verlauf diese Woche:** Verbrauchskurve, Plan-Kurve nach deinem Rhythmus, Prognose mit Unsicherheitsband. Vor dem Messbeginn geschätzte Stunden sind dünner und heller gezeichnet.
 6. **Kacheln:** Tagesbudget bis zum Reset, Reserve beim Reset (oder voraussichtlicher Limit-Zeitpunkt), Tempo der letzten 24 h, üblicher Wert um diese Zeit der Woche.
 7. **5-Stunden-Fenster:** nur wenn die Daten es enthalten (bei Ultra in der Regel nicht).

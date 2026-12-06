@@ -475,6 +475,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "pace_avg_24h": _json_number(fc.pace_avg_24h), "typical_now": _json_number(fc.typical_now),
         "accuracy": _json_number(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
         "confidence": _json_number(fc.confidence), "log_weeks": fc.log_weeks,
+        "measured_days": _json_number(fc.measured_days),
         "resets_at": window_resets_at, "starts_at": window_starts_at,
         "curve": [[round(h, 2), round(v, 2)] for h, v in fc.curve],
         "band": [[round(h, 2), round(lo, 2), round(hi, 2)] for h, lo, hi in fc.band],

@@ -1,9 +1,10 @@
 """Trend status and forecasts for rate limit windows.
 
 The weekly rhythm is learned continuously: an even-pace prior blended with weeks
-rebuilt from Claude Code session logs (cold start) and fully observed weeks. A
-confidence value (0..1) and the band width follow the amount of evidence; after
-enough observed weeks a backtested accuracy figure is added.
+rebuilt from Claude Code session logs (cold start) and measured weeks. A
+confidence value (0..1) and the band width follow the amount of evidence. Wherever a
+week is measured it counts, however late tracking started: for the typical value, the
+band and the backtested accuracy figure alike.
 """
 
 from __future__ import annotations
@@ -64,10 +65,16 @@ def status_for(elapsed_pct: float, used: float, forecast_pct: float) -> str:
 class WeekHistory:
     resets_at: int
     hourly: List[float]  # cumulative usage per hour index 0..168
+    # First hour index with a measurement; earlier hours are unknown. 0 for fully observed weeks.
+    first_idx: int = 0
 
     @property
     def end_value(self) -> float:
         return self.hourly[-1]
+
+    def measured_at(self, h: float) -> bool:
+        """Whether hour `h` lies in the measured part of this week (earlier hours are unknown)."""
+        return h >= self.first_idx
 
 
 @dataclass
@@ -94,6 +101,7 @@ class Forecast:
     weeks_of_history: int = 0
     confidence: float = 0.0  # 0..1, grows with every learned week
     log_weeks: int = 0       # weeks rebuilt from Claude Code session logs
+    measured_days: float = 0.0  # own measured hours of all past weeks in the profile, in days
     current_hourly: List[float] = field(default_factory=list)
     # Hours [0, reconstructed_until) of current_hourly are estimated, not measured
     # (tracking started mid-week). reconstructed_value is the first measured value.
@@ -125,34 +133,44 @@ def _same_window(resets_a: int, resets_b: int) -> bool:
     return abs(resets_a - resets_b) <= RESET_TOLERANCE_SECONDS
 
 
-def completed_weeks(samples: Sequence[Sample], now: float) -> List[WeekHistory]:
-    """Group weekly samples into fully observed, finished windows (oldest first)."""
+def _finished_groups(samples: Sequence[Sample], now: float) -> List[List[Sample]]:
     groups: List[List[Sample]] = []
     for sample in sorted(samples, key=lambda s: (s[2], s[0])):
         if groups and _same_window(groups[-1][-1][2], sample[2]):
             groups[-1].append(sample)
         else:
             groups.append([sample])
+    return [g for g in groups if max(s[2] for s in g) <= now]
+
+
+def _observed_late(group: Sequence[Sample]) -> bool:
+    start = max(s[2] for s in group) - WEEK_HOURS * 3600
+    first = min(group)
+    return (first[0] - start) / 3600 > MAX_FIRST_SAMPLE_DELAY_HOURS and first[1] > MAX_FIRST_SAMPLE_USED_PCT
+
+
+def measured_weeks(samples: Sequence[Sample], now: float) -> List[WeekHistory]:
+    """Every finished window with at least one sample (oldest first).
+
+    The last sample is its end value, however long before the reset it was taken: samples are
+    stored only on change, so a gap after the last one means no change was seen.
+    """
     weeks: List[WeekHistory] = []
-    for group in groups:
+    for group in _finished_groups(samples, now):
         resets_at = max(s[2] for s in group)
-        if resets_at > now:
-            continue
         start = resets_at - WEEK_HOURS * 3600
-        first = min(group)
-        delay_h = (first[0] - start) / 3600
-        if delay_h > MAX_FIRST_SAMPLE_DELAY_HOURS and first[1] > MAX_FIRST_SAMPLE_USED_PCT:
-            continue  # tracking started mid-week, shape unknown
-        weeks.append(WeekHistory(resets_at, hourly_series(group, start, WEEK_HOURS)))
+        hourly = hourly_series(group, start, WEEK_HOURS)
+        hourly[-1] = max(group)[1]
+        first_idx = 0
+        if _observed_late(group):
+            first_idx = min(WEEK_HOURS, max(0, int(math.ceil((min(group)[0] - start) / 3600))))
+        weeks.append(WeekHistory(resets_at, hourly, first_idx))
     return weeks
 
 
-def _profile(weeks: Sequence[WeekHistory]) -> Optional[List[float]]:
-    """Average cumulative share of weekly usage per hour index (0..1)."""
-    shares = [[v / w.end_value for v in w.hourly] for w in weeks if w.end_value > 0]
-    if not shares:
-        return None
-    return [statistics.mean(col) for col in zip(*shares)]
+def completed_weeks(samples: Sequence[Sample], now: float) -> List[WeekHistory]:
+    """Fully observed, finished windows (oldest first)."""
+    return [w for w in measured_weeks(samples, now) if w.first_idx == 0]
 
 
 def _interp(series: Sequence[float], h: float) -> float:
@@ -175,18 +193,26 @@ def _quantile(values: Sequence[float], q: float) -> float:
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (pos - lower)
 
 
+MIN_BACKTEST_ERRORS = 3
+
+
 def _backtest(weeks: Sequence[WeekHistory]) -> Optional[float]:
-    """Mean absolute error of mid-week profile forecasts against actual week ends."""
+    """Mean absolute error of mid-week forecasts against actual week ends.
+
+    A week is checked only at an hour it measured, against its measured end, with the profile
+    of the weeks before it (no look-ahead, no checking a week against itself).
+    """
     errors = []
     mid = WEEK_HOURS // 2
     for i in range(MIN_WEEKS_STAGE2, len(weeks)):
-        profile = _profile(weeks[:i])
         week = weeks[i]
-        if not profile or profile[mid] <= 0.05 or week.hourly[mid] <= 0:
+        if not week.measured_at(mid) or week.hourly[mid] <= 0 or week.end_value <= 0:
             continue
-        predicted = week.hourly[mid] / profile[mid]
-        errors.append(abs(predicted - week.end_value))
-    return statistics.mean(errors) if len(errors) >= 3 else None
+        profile, _ = blended_profile(weeks[:i], None, 0, [])
+        if profile[mid] <= 0.05:
+            continue
+        errors.append(abs(week.hourly[mid] / profile[mid] - week.end_value))
+    return statistics.mean(errors) if len(errors) >= MIN_BACKTEST_ERRORS else None
 
 
 # Weights for the blended weekly rhythm (in "weeks of evidence").
@@ -196,31 +222,72 @@ CONFIDENCE_HALF = 2.0    # evidence at which confidence reaches 50 %
 MAX_LOG_WEEKS = 8
 
 
+def _log_week_curve(log_hours: Dict[str, object], start: int) -> Optional[List[float]]:
+    """Cumulative share curve of the window starting at `start` from session-log activity, or None."""
+    first_hour = int(log_hours.get("start_hour", 0))
+    values: Sequence[float] = log_hours.get("values") or []  # type: ignore[assignment]
+    offset = start // 3600 - first_hour
+    if offset < 0 or offset + WEEK_HOURS > len(values):
+        return None
+    week = values[offset:offset + WEEK_HOURS]
+    total = sum(week)
+    if total <= 0:
+        return None
+    cumulative, curve = 0.0, [0.0]
+    for v in week:
+        cumulative += v
+        curve.append(cumulative / total)
+    return curve
+
+
 def log_week_shares(log_hours: Optional[Dict[str, object]], window_start: int,
                     skip_resets: Sequence[int] = ()) -> List[List[float]]:
     """Cumulative share curves of past windows, rebuilt from hourly session-log activity."""
     if not log_hours:
         return []
-    first_hour = int(log_hours.get("start_hour", 0))
-    values: Sequence[float] = log_hours.get("values") or []  # type: ignore[assignment]
     shares: List[List[float]] = []
     for k in range(1, MAX_LOG_WEEKS + 1):
         start = window_start - k * WEEK_HOURS * 3600
         if any(_same_window(r, start + WEEK_HOURS * 3600) for r in skip_resets):
             continue
-        offset = start // 3600 - first_hour
-        if offset < 0 or offset + WEEK_HOURS > len(values):
-            continue
-        week = values[offset:offset + WEEK_HOURS]
-        total = sum(week)
-        if total <= 0:
-            continue
-        cumulative, curve = 0.0, [0.0]
-        for v in week:
-            cumulative += v
-            curve.append(cumulative / total)
-        shares.append(curve)
+        curve = _log_week_curve(log_hours, start)
+        if curve is not None:
+            shares.append(curve)
     return shares
+
+
+def blended_profile(weeks: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]], window_start: int,
+                    log_shares: Sequence[Sequence[float]]) -> Tuple[List[float], float]:
+    """Weekly rhythm (cumulative share per hour 0..168) and the evidence behind it, in weeks.
+
+    Each hour is the weighted mean over the curves that know that hour. A week that was only
+    measured from some hour on contributes its measurement from there; before that, its own
+    session-log curve if there is one, else nothing. Evidence counts the hours a curve knows.
+    """
+    n = WEEK_HOURS + 1
+    entries: List[Tuple[Sequence[Optional[float]], float]] = [([h / WEEK_HOURS for h in range(n)], PRIOR_WEIGHT)]
+    entries += [(curve, LOG_WEEK_WEIGHT) for curve in log_shares]
+    for w in weeks:
+        if w.end_value <= 0:
+            continue
+        entries.append(([v / w.end_value if h >= w.first_idx else None for h, v in enumerate(w.hourly)], 1.0))
+        if w.first_idx > 0 and log_hours:
+            curve = _log_week_curve(log_hours, w.resets_at - WEEK_HOURS * 3600)
+            if curve is not None:
+                entries.append(([v if h < w.first_idx else None for h, v in enumerate(curve)], LOG_WEEK_WEIGHT))
+    profile: List[float] = []
+    for h in range(n):
+        known = [(curve[h], weight) for curve, weight in entries if curve[h] is not None]
+        profile.append(sum(v * weight for v, weight in known) / sum(weight for _, weight in known))
+    # Hours are averaged over different sets of weeks with different totals, so the mean can dip.
+    # Cumulative usage never falls and every week ends at its own total, i.e. share 1.
+    peak = 0.0
+    for h in range(n):
+        peak = max(peak, min(1.0, profile[h]))
+        profile[h] = peak
+    profile[-1] = 1.0
+    evidence = sum(weight * sum(1 for v in curve if v is not None) / n for curve, weight in entries[1:])
+    return profile, evidence
 
 
 def _log_shape(log_hours: Optional[Dict[str, object]], window_start: int, hours: int) -> Optional[List[float]]:
@@ -312,16 +379,11 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     current_hourly = hourly_series(current_samples, start, int(math.floor(now_h)))
     if current_hourly:
         current_hourly[-1] = used
-    weeks = completed_weeks([s for s in samples if s[2] < window.resets_at - RESET_TOLERANCE_SECONDS],
-                            current_time)
-    log_shares = log_week_shares(log_hours, start, [w.resets_at for w in weeks])
-
-    weighted: List[Tuple[List[float], float]] = [([h / WEEK_HOURS for h in range(WEEK_HOURS + 1)], PRIOR_WEIGHT)]
-    weighted += [(curve, LOG_WEEK_WEIGHT) for curve in log_shares]
-    weighted += [([v / w.end_value for v in w.hourly], 1.0) for w in weeks if w.end_value > 0]
-    total_weight = sum(weight for _, weight in weighted)
-    profile = [sum(curve[h] * weight for curve, weight in weighted) / total_weight for h in range(WEEK_HOURS + 1)]
-    evidence = total_weight - PRIOR_WEIGHT
+    past = [s for s in samples if s[2] < window.resets_at - RESET_TOLERANCE_SECONDS]
+    measured = measured_weeks(past, current_time)
+    full_weeks = [w for w in measured if w.first_idx == 0]
+    log_shares = log_week_shares(log_hours, start, [w.resets_at for w in measured])
+    profile, evidence = blended_profile(measured, log_hours, start, log_shares)
     confidence = evidence / (evidence + CONFIDENCE_HALF)
 
     # Tracking may have started mid-week: estimate the unobserved start instead of drawing zeros.
@@ -335,11 +397,12 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         reconstructed_until = min(first_h, now_h)
 
     result = Forecast(window=window.name, used=used, elapsed=elapsed, status=STATUS_EARLY,
-                      stage=1 if evidence == 0 else 2, point=used, weeks_of_history=len(weeks),
+                      stage=1 if evidence == 0 else 2, point=used, weeks_of_history=len(full_weeks),
                       current_hourly=current_hourly, confidence=confidence, log_weeks=len(log_shares),
+                      measured_days=round(sum(WEEK_HOURS - w.first_idx for w in measured) / 24, 1),
                       reconstructed_until=reconstructed_until,
                       reconstructed_value=first_value if reconstructed_until else 0.0,
-                      past_weeks=[(w.resets_at, w.end_value) for w in weeks[-8:]])
+                      past_weeks=[(w.resets_at, w.end_value) for w in measured][-8:])
 
     remaining_days = max((WEEK_HOURS - now_h) / 24, 1 / 24)
     result.daily_budget = max(0.0, (100.0 - used) / remaining_days)
@@ -348,8 +411,8 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     past_value = _interp(current_hourly, now_h - 24) if now_h >= 24 and current_hourly else 0.0
     result.pace_24h = used - past_value
     result.pace_24h_estimated = reconstructed_until > 0 and now_h - 24 < reconstructed_until
-    all_resets = [w.resets_at for w in completed_weeks(samples, current_time)] + [w.resets_at for w in weeks]
-    result.estimated_weeks = estimate_log_weeks(log_hours, start, current_hourly, now_h, all_resets)
+    result.estimated_weeks = estimate_log_weeks(log_hours, start, current_hourly, now_h,
+                                                [w.resets_at for w in measured_weeks(samples, current_time)])
 
     grid = [now_h] + [float(h) for h in range(int(math.floor(now_h)) + 1, WEEK_HOURS + 1)]
     share_now = _interp(profile, now_h)
@@ -357,14 +420,17 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if evidence > 0:
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
+    # Every past week with a measured end that also measured this hour speaks for "now".
+    at_now = [w for w in measured if w.end_value > 0 and w.measured_at(now_h)]
     if share_now >= 0.03 and elapsed >= EARLY_ELAPSED_PCT:
         point = used / share_now
-        ratios = [w.end_value / _interp(w.hourly, now_h) for w in weeks if _interp(w.hourly, now_h) >= 1]
+        ratios = [w.end_value / _interp(w.hourly, now_h) for w in at_now if _interp(w.hourly, now_h) >= 1]
         if len(ratios) >= 3:
             low, high = used * _quantile(ratios, 0.2), used * _quantile(ratios, 0.8)
         else:
             low = high = point
-        # The less we know, the wider the band; never narrower than 2 points.
+        # Rule of thumb, not measured: it only keeps the band from looking more certain than the data
+        # allows, so it is wide while little is learned and never narrower than 2 points.
         half_width = 2.0 + max(0.0, point - used) * (0.08 + 0.4 * (1 - confidence))
         low, high = min(low, point - half_width), max(high, point + half_width)
         low = max(low, used)
@@ -381,12 +447,11 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.curve = [(h, used + rate * (h - now_h)) for h in grid]
         result.point = result.curve[-1][1]
 
-    if weeks:
-        result.typical_now = share_now * statistics.mean(w.end_value for w in weeks)
-    if len(weeks) >= MIN_WEEKS_STAGE3:
-        result.accuracy = _backtest(weeks)
-        if result.accuracy is not None:
-            result.stage = 3
+    if at_now:
+        result.typical_now = share_now * statistics.mean(w.end_value for w in at_now)
+    result.accuracy = _backtest(measured)
+    if result.accuracy is not None:
+        result.stage = 3
 
     result.factor = pace_factor(used, result.point)
     result.status = status_for(elapsed, used, result.point)

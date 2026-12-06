@@ -83,22 +83,23 @@ Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die e
 | `week.daily_budget`, `five.daily_budget` | Zahl oder `null` | Prozentpunkte je verbleibendem Tag, bis das Limit erreicht ist; nur `week` |
 | `week.pace_24h`, `five.pace_24h` | Zahl oder `null` | Verbrauch der letzten 24 Stunden in Prozentpunkten; nur `week` |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | Zahl oder `null` | mittlerer Verbrauch je 24 Stunden seit Beginn des Fensters; nur `week`, ab einer Stunde Fensterzeit |
-| `week.typical_now`, `five.typical_now` | Zahl oder `null` | typischer Stand jetzt aus den abgeschlossenen Wochen (Prozent); nur `week` |
-| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Wochenprognose in Prozentpunkten, geprüft an früheren Wochen; nur `week`, ab fünf Wochen |
-| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, gemessenen Wochen, auf denen die Prognose beruht |
-| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche |
+| `week.typical_now`, `five.typical_now` | Zahl oder `null` | typischer Stand jetzt (Prozent) aus jeder vergangenen Woche mit gemessenem Endstand, die diese Stunde gemessen hat (auch angebrochene); `null` ohne so eine Woche; nur `week` |
+| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Wochenprognose in Prozentpunkten, geprüft an früheren Wochen, jede nur an der Wochenmitte und nur, wenn sie diese Stunde gemessen hat; `null`, solange weniger als drei Wochen prüfbar sind (mindestens fünf Wochen mit Messung); nur `week` |
+| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, voll beobachteten Wochen (angebrochene Wochen fließen in `confidence`, `measured_days`, `typical_now`, `band` und `accuracy` ein, werden hier aber nicht gezählt) |
+| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche; die Anzeige nennt es nicht mehr, es steuert nur Band und Budget-Entscheidung |
+| `week.measured_days`, `five.measured_days` | Zahl | gemessene Tage, aus denen die Prognose lernt: Summe der eigenen gemessenen Stunden aller vergangenen Wochen im Profil (ab erstem Messwert, volle Woche 7,0) geteilt durch 24, eine Nachkommastelle; die laufende Woche zählt nicht; `five` immer 0 |
 | `week.log_weeks`, `five.log_weeks` | Zahl | Zahl der Wochen, die aus den Session-Logs rekonstruiert sind |
 | `week.resets_at`, `five.resets_at` | Zahl | Zeit, zu der das Fenster zurückgesetzt wird |
 | `week.starts_at`, `five.starts_at` | Zahl | Beginn des Fensters |
 | `week.curve`, `five.curve` | Liste | erwarteter Verlauf als Paare `[Stunde, Prozent]` ab jetzt bis zum Ende; `five` leer |
-| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`; `five` leer |
+| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`; ab drei vergangenen Wochen, die die aktuelle Stunde gemessen haben, aus ihrer echten Streuung, sonst aus einer Faustformel; `five` leer |
 | `week.fair_curve`, `five.fair_curve` | Liste | gelernter fairer Verlauf als Paare `[Stunde, Prozent]`; leer, solange nichts gelernt ist, dann gilt gleichmäßiges Tempo |
 | `week.current_hourly`, `five.current_hourly` | Liste | Verbrauch des laufenden Fensters je Stunde (kumuliert, Prozent), Stunde 0 bis jetzt; `five` leer |
 | `week.reconstructed_until`, `five.reconstructed_until` | Zahl | Stunden vor diesem Wert in `current_hourly` sind geschätzt, nicht gemessen (die Messung begann mitten in der Woche); 0 ohne Schätzung |
 | `week.reconstructed_value`, `five.reconstructed_value` | Zahl | erster gemessener Wert, wenn `reconstructed_until` größer 0 ist, sonst 0 |
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | Wahrheitswert | `pace_24h` reicht in den geschätzten Teil hinein |
-| `week.past_weeks`, `five.past_weeks` | Liste | Endstände früherer gemessener Wochen als Paare `[Zeit des Zurücksetzens, Prozent]`, höchstens die letzten 8; `five` leer |
-| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs, gleiche Form; nur für Wochen ohne eigene Messung, `five` leer |
+| `week.past_weeks`, `five.past_weeks` | Liste | Endstände früherer Wochen mit mindestens einer Messung (Endstand = letzte Messung, auch bei spätem Messbeginn und egal wie lange vor dem Wechsel) als Paare `[Zeit des Zurücksetzens, Prozent]`, höchstens die letzten 8; `five` leer |
+| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs, gleiche Form; nur für Wochen ganz ohne Messung, `five` leer |
 
 Die Tabelle nennt `week.…` und `five.…` in einer Zeile; die Oberfläche liest beide Objekte gleich.
 
@@ -161,7 +162,7 @@ Mit Daten:
 | `reset_at` | Reset des Fensters (Unix-Sekunden) |
 | `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
 | `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
-| `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst ab 5 beobachteten Wochen, sonst `null` |
+| `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst wenn mindestens drei Wochen prüfbar sind (insgesamt mindestens fünf Wochen mit Messung), sonst `null` |
 | `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, Quelle wie `limit_at` in `json`); `null` bei `early`, bei `limited` (Limit schon erreicht) und wenn er nach `reset_at` läge |
 
 Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)

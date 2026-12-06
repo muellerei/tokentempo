@@ -5,7 +5,7 @@
 - **Nie nur Farbe.** Jeder Zustand hat Symbol und Wort (Rot-Grün-Schwäche). Farben (Blau, Orange) sind nur Zusatz; „bremsen“ hat zusätzlich einen gestrichelten Rahmen, „zu früh“ einen gepunkteten.
 - **Ruhig im Normalfall.** Auffällig wird es nur bei Handlungsbedarf (Optionen „Nur bei Handlungsbedarf“ für Menüleiste und Dock).
 - **Rhythmus statt Uhr.** Die Plan-Marke folgt dem gelernten Wochenrhythmus (fairer Pace), damit Nächte und Wochenenden nicht als „zu langsam“ zählen.
-- **Ehrlich über Unsicherheit.** Prognose-Sicherheit in Worten, Unsicherheitsband, geschätzte Werte gekennzeichnet.
+- **Ehrlich über Unsicherheit.** Die Anzeige nennt, woraus gelernt wurde (gemessene Tage, Wochen aus dem Claude-Code-Verlauf), zeigt ein Unsicherheitsband, das mit echter Streuung enger wird, und einen Rückblick („±X Punkte“), sobald genug Wochen prüfbar sind. Geschätzte Werte sind gekennzeichnet; Vertrauensprozente zeigt die App nicht.
 
 ## Pace-Balken (drei Werte in einem)
 

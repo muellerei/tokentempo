@@ -175,14 +175,20 @@ def forecast_text(t: Translator, fc: Forecast) -> str:
 
 
 def stage_note(t: Translator, fc: Forecast) -> str:
-    """Confidence of the weekly forecast in words."""
+    """What the weekly forecast learned from, in words (no confidence figure)."""
     if fc.status == "early":
         return t("stage.early")
-    if fc.weeks_of_history == 0 and fc.log_weeks == 0:
-        return t("conf.none")
-    level = t("conf.low") if fc.confidence < 0.34 else t("conf.mid") if fc.confidence < 0.67 else t("conf.high")
-    key = "conf.text" if fc.log_weeks else "conf.own"
-    text = t(key, level=level, pct=t.pct(fc.confidence * 100), own=fc.weeks_of_history, logs=fc.log_weeks)
+    days = int(fc.measured_days + 0.5)
+    if fc.measured_days > 0:
+        days = max(1, days)
+    parts = []
+    if days:
+        parts.append(t("note.days.one") if days == 1 else t("note.days.many", n=days))
+    if fc.log_weeks:
+        parts.append(t("note.logs.one") if fc.log_weeks == 1 else t("note.logs.many", n=fc.log_weeks))
+    if not parts:
+        return t("note.none")
+    text = t("note.learned", parts=t("note.join", a=parts[0], b=parts[1]) if len(parts) == 2 else parts[0])
     if fc.accuracy is not None:
         text += t("conf.accuracy", acc=t.number(fc.accuracy, 0))
     return text

@@ -28,22 +28,31 @@ Die Prognose stützt sich auf zwei Quellen, die verschiedene Fragen beantworten:
   vom Limit** deine Arbeit tatsächlich kostet, und zählt voll. Sie ersetzt die Woche aus dem Verlauf für denselben
   Zeitraum: Das Wissen wird nicht nur mehr, sondern genauer.
 
-Eine Woche zählt nur als beobachtet, wenn die Messung höchstens 48 Stunden nach Wochenbeginn oder bei höchstens
-10 % Verbrauch begann. Startet TokenTempo mitten in einer Woche, fehlt deren Anfang, und sie zählt nicht. Die erste
-beobachtete Woche ist deshalb meist die erste volle Woche nach der Installation.
+Eine Woche zählt als voll beobachtet, wenn die Messung höchstens 48 Stunden nach Wochenbeginn oder bei höchstens
+10 % Verbrauch begann. Startet TokenTempo mitten in einer Woche, fehlt deren Anfang. Eine solche Woche zählt mit
+dem Teil, den sie gemessen hat, und ihr Endstand ist ihre letzte Messung:
 
-Mit 8 Wochen aus dem Verlauf beginnt die Prognose-Sicherheit bei 67 % und steigt so:
+- **Rhythmus:** ab der Stunde ihrer ersten Messung trägt sie bei, mit dem Anteil dieser Stunden als Gewicht (eine
+  Woche, die bei Stunde 120 beginnt, zählt etwa 0,29). Für die Stunden davor gilt ihre eigene Claude-Code-Kurve mit
+  halbem Gewicht, falls es sie gibt, sonst nichts.
+- **Üblich um diese Zeit:** jede vergangene Woche mit Endstand, die die aktuelle Stunde gemessen hat.
+- **Band aus echter Streuung:** jede vergangene Woche, die die aktuelle Stunde gemessen hat.
+- **Rückblick:** jede Woche wird nur an der Wochenmitte geprüft, nur wenn sie diese Stunde gemessen hat, gegen ihren
+  Endstand und mit dem Rhythmus der Wochen davor.
 
-| Beobachtete Wochen | Sicherheit | Was dazukommt |
-|---|---|---|
-| 0 | 67 % | Wochenrhythmus nur aus dem Verlauf |
-| 1 | 69 % | erste echt gemessene Woche im Rhythmus |
-| 3 | 73 % | Unsicherheitsband aus deiner echten Streuung statt nur aus einer Faustformel |
-| 5 | 76 % | Rückblick-Test: Die Prognose wird an früheren Wochen nachgerechnet und ihre Treffergenauigkeit angezeigt |
-| 8 | 80 % | keine Woche aus dem Verlauf mehr, nur noch echte Wochen |
+Nur `weeks_of_history` zählt weiter allein die voll beobachteten Wochen. Die Prozentzahl des Vertrauens ist intern
+und erscheint nirgends. Was die Anzeige ab wann zeigt, gezählt in Wochen, die die jeweilige Stunde gemessen haben:
 
-Die Prozentzahl steigt langsam. Der größere Gewinn liegt bei 3 und 5 Wochen: Dann beruht die Spanne auf deinem
-Verhalten, und die Treffsicherheit ist gemessen statt angenommen. Die Formeln dazu stehen im nächsten Abschnitt.
+| Wochen mit Messung | Was erscheint |
+|---|---|
+| 0 | Rhythmus nur aus dem Claude-Code-Verlauf, Spanne aus einer Faustformel (eine Annahme) |
+| 1 | „Üblich um diese Zeit“, sobald diese Woche die aktuelle Stunde gemessen hat; die Woche prägt den Rhythmus |
+| 3 | Unsicherheitsband aus deiner echten Streuung statt nur aus der Faustformel |
+| 5 | Rückblick „±X Punkte“, sobald drei dieser Wochen prüfbar sind (gemessen zur Wochenmitte); Stufe 3 |
+| 8 | keine Woche aus dem Verlauf mehr, nur noch echte Wochen |
+
+Der größere Gewinn liegt bei 3 und 5 Wochen: Dann beruht die Spanne auf deinem Verhalten, und die Treffsicherheit
+ist gemessen statt angenommen. Die Formeln dazu stehen im nächsten Abschnitt.
 
 ## Fairer Pace und Lernen
 
@@ -54,12 +63,18 @@ Das Wochenprofil ist ein gewichteter Mittelwert aus kumulierten Anteilskurven (A
 | gleichmäßiges Tempo (Vorannahme) | 1,0 |
 | Woche aus dem Claude-Code-Verlauf (bis 8) | je 0,5 |
 | selbst beobachtete Woche | je 1,0 |
+| angebrochene Woche (Messbeginn mitten in der Woche) | 1,0 je gemessener Stunde, 0,5 je Stunde mit eigener Claude-Code-Kurve davor |
+
+Das Profil wird je Stunde über die Kurven gemittelt, die diese Stunde kennen. Weil die Stunden über unterschiedliche
+Wochen mit unterschiedlichen Wochenmengen gemittelt werden, kann der Mittelwert stellenweise fallen. Danach wird er
+deshalb monoton gemacht (laufendes Maximum) und bei Stunde 168 auf genau 1 gesetzt: Der Verbrauch fällt nie, und jede
+Woche endet bei ihrem eigenen Gesamtwert.
 
 - Jede neue Woche verschiebt das Profil ein Stück: Die Prognose wird **kontinuierlich** besser, ohne feste Stufen.
-- **Prognose-Sicherheit** = Evidenz / (Evidenz + 2), Evidenz = Summe der Gewichte ohne Vorannahme. Anzeige: niedrig < 34 %, mittel < 67 %, hoch.
+- **Vertrauen** (`confidence`) = Evidenz / (Evidenz + 2), Evidenz = Summe der Gewichte ohne Vorannahme. Es bestimmt die Breite des Bands und die Budget-Entscheidung, wird aber nicht angezeigt: Die Zahl ist eine Materialmenge, keine Trefferwahrscheinlichkeit. Der Hinweis über der Kurve nennt stattdessen die Menge: „Gelernt aus X gemessenen Tagen und N Wochen Claude-Code-Verlauf (ohne claude.ai).“ (`measured_days` in `docs/cli.md`).
 - **Prognose:** `Verbrauch / Profilanteil(jetzt)`.
-- **Unsicherheitsband:** halbe Breite `2 + (Prognose − Verbrauch) · (0,08 + 0,4 · (1 − Sicherheit))`; ab 3 eigenen Wochen zusätzlich aus den Quantilen (20 %/80 %) der Wochenverläufe.
-- **Treffergenauigkeit** (Rückblick-Test): ab 5 eigenen Wochen, mittlere Abweichung der Prognose zur Wochenmitte.
+- **Unsicherheitsband:** halbe Breite `2 + (Prognose − Verbrauch) · (0,08 + 0,4 · (1 − Vertrauen))`; ab 3 Wochen, die die aktuelle Stunde gemessen haben, zusätzlich aus den Quantilen (20 %/80 %) ihrer Verhältnisse Endstand / Stand zu dieser Stunde. Die Faustformel ist eine Annahme, kein Messwert: Sie verhindert nur, dass das Band sicherer wirkt, als die Daten tragen.
+- **Treffergenauigkeit** (Rückblick-Test): mittlere Abweichung der Prognose zur Wochenmitte, geprüft an Wochen, die diese Stunde gemessen haben, mit dem Rhythmus der jeweils früheren Wochen; erst wenn mindestens drei Wochen prüfbar sind (also bei mindestens fünf Wochen mit Messung).
 
 ## Kaltstart aus den Session-Logs
 
@@ -75,9 +90,11 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
 1. **Wochenanfang vor Messbeginn:** Beginnt die Messung mitten in der Woche, wird der Verlauf davor aus der Claude-Code-Aktivität dieser Woche (sonst aus dem Profil) rekonstruiert und auf den ersten echten Wert skaliert. Darstellung dünner und heller, Legende „vor Messbeginn geschätzt“. Gilt nur, wenn der erste Wert ≥ 1 % ist.
 2. **Tempo letzte 24 h:** nutzt diese Rekonstruktion und trägt dann den Hinweis „teils geschätzt“.
 3. **Frühere Wochen:** Kalibrierung `aktueller Verbrauch / Claude-Code-Aktivität dieser Woche` (ab 5 % Verbrauch und 24 h Daten), multipliziert mit der Aktivität früherer Wochen. Darstellung schraffiert mit „~“. Fehlt dort die Nutzung in claude.ai und der Desktop-App, sind die Werte zu niedrig.
-4. **Ersetzen:** Für jede selbst gemessene Woche entfällt die Schätzung. Nach etwa 8 Wochen ist nichts mehr geschätzt.
+4. **Ersetzen:** Jede Woche mit mindestens einer Messung hat als Endstand ihre letzte Messung, ohne Grenze für Beginn
+   oder Ende der Messung (nicht schraffiert). Gespeichert wird nur bei Änderung, eine Lücke danach heißt also „keine
+   Änderung gesehen“. Nur Wochen ganz ohne Messung bleiben geschätzt. Nach etwa 8 Wochen ist nichts mehr geschätzt.
 
-„Üblich um diese Zeit“ zeigt bewusst keine Schätzung, sondern erst nach 2 beobachteten Wochen echte Werte.
+„Üblich um diese Zeit“ zeigt bewusst keine Schätzung, sondern nur echte Werte aus Wochen, die die aktuelle Stunde gemessen haben.
 
 ## 5-Stunden-Fenster
 

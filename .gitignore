@@ -2,6 +2,8 @@ __pycache__/
 *.pyc
 .DS_Store
 local/
+# Agent setup for the issue tracker: names local paths
+docs/agents/
 .idea/
 .claude/
 CLAUDE.md

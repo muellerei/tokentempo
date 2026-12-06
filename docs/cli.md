@@ -47,7 +47,7 @@ des Limits (0 bis 100, bei der Prognose auch darüber). Einzelwerte sind auf dre
 | `snapshot.age_seconds` | Zahl | Alter der Messung in Sekunden |
 | `week` | Objekt oder `null` | Prognose des 7-Tage-Fensters; `null` ohne aktives Wochenfenster |
 | `five` | Objekt oder `null` | Prognose des 5-Stunden-Fensters; `null` ohne aktives Fenster |
-| `collector` | Objekt | Zustand des Sammlers aus `collector-state.json`; jedes Unterfeld `null`, solange es nie gesetzt wurde |
+| `collector` | Objekt | Zustand des Sammlers aus `collector.json`; jedes Unterfeld `null`, solange es nie gesetzt wurde |
 | `collector.last_run` | Zahl oder `null` | Zeit des letzten Sammlerlaufs |
 | `collector.last_outcome` | Text oder `null` | Ergebnis des letzten Laufs, etwa `fresh`, `waiting`, `idle`, `probe-changed`, `stale-no-fallback` |
 | `collector.next_poll_at` | Zahl oder `null` | frühester Zeitpunkt der nächsten Abfrage |

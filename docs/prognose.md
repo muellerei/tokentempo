@@ -4,7 +4,7 @@
 
 - **Verbrauch:** aktueller Prozentwert des Fensters.
 - **Plan bis 100 %:** so viel dürftest du jetzt verbraucht haben, um beim Reset genau 100 % zu erreichen, verteilt nach deinem üblichen Wochenrhythmus (fairer Pace). Ohne gelernten Rhythmus: gleichmäßig über die Zeit.
-- **Prognose beim Reset:** wo du landest, wenn du so weitermachst wie üblich.
+- **Prognose beim Reset:** wo du landest, wenn du so weitermachst wie üblich. Sie ist eine Mischung aus der Menge, die in früheren Wochen noch kam, und dem Anteil, den du bisher erreicht hast (Abschnitt „Prognose: Mischung aus Menge und Anteil“).
 - **Tempo-Faktor:** `(100 − Verbrauch) / (Prognose − Verbrauch)`. Wie viel schneller (>1) oder langsamer (<1) du sein dürftest.
 
 ## Richtung
@@ -36,23 +36,26 @@ dem Teil, den sie gemessen hat, und ihr Endstand ist ihre letzte Messung:
   Woche, die bei Stunde 120 beginnt, zählt etwa 0,29). Für die Stunden davor gilt ihre eigene Claude-Code-Kurve mit
   halbem Gewicht, falls es sie gibt, sonst nichts.
 - **Üblich um diese Zeit:** jede vergangene Woche mit Endstand, die die aktuelle Stunde gemessen hat.
-- **Band aus echter Streuung:** jede vergangene Woche, die die aktuelle Stunde gemessen hat.
-- **Rückblick:** jede Woche wird nur an der Wochenmitte geprüft, nur wenn sie diese Stunde gemessen hat, gegen ihren
-  Endstand und mit dem Rhythmus der Wochen davor.
+- **Mischung:** jede frühere Woche, gemessen oder geschätzt, geht mit ihrer Höhe je Stunde ein. Bei einer spät
+  gestarteten Woche gilt vor dem Messbeginn der erste Messwert mal der Log-Anteil dieser Stunden, ohne Log der Anteil
+  des Profils.
+- **Treffergenauigkeit (`accuracy`):** jede Woche wird nur an der Wochenmitte geprüft, nur wenn sie diese Stunde
+  gemessen hat, gegen ihren Endstand und mit den Höhen und dem `k` der Wochen davor.
 
 Nur `weeks_of_history` zählt weiter allein die voll beobachteten Wochen. Die Prozentzahl des Vertrauens ist intern
 und erscheint nirgends. Was die Anzeige ab wann zeigt, gezählt in Wochen, die die jeweilige Stunde gemessen haben:
 
 | Wochen mit Messung | Was erscheint |
 |---|---|
-| 0 | Rhythmus nur aus dem Claude-Code-Verlauf, Spanne aus einer Faustformel (eine Annahme) |
-| 1 | „Üblich um diese Zeit“, sobald diese Woche die aktuelle Stunde gemessen hat; die Woche prägt den Rhythmus |
-| 3 | Unsicherheitsband aus deiner echten Streuung statt nur aus der Faustformel |
-| 5 | Rückblick „±X Punkte“, sobald drei dieser Wochen prüfbar sind (gemessen zur Wochenmitte); Stufe 3 |
+| 0 | Rhythmus nur aus dem Claude-Code-Verlauf; Band aus Tabelle B (an Log-Wochen gemessen, nicht an deinen Messungen) |
+| 1 | „Üblich um diese Zeit“, sobald diese Woche die aktuelle Stunde gemessen hat; die Woche prägt den Rhythmus, und `k` kommt aus ihren gemessenen Stunden |
+| ab dem ersten gemessenen Tag | das Band lernt täglich aus deinen Messungen (Prüfstand, siehe unten), ohne Mindestzahl an Wochen |
+| 5 | Treffergenauigkeit `accuracy`, sobald drei dieser Wochen prüfbar sind (gemessen zur Wochenmitte); Stufe 3. Sie steuert das Hochstufen für Agenten und steht nicht in der Anzeige |
 | 8 | keine Woche aus dem Verlauf mehr, nur noch echte Wochen |
 
-Der größere Gewinn liegt bei 3 und 5 Wochen: Dann beruht die Spanne auf deinem Verhalten, und die Treffsicherheit
-ist gemessen statt angenommen. Die Formeln dazu stehen im nächsten Abschnitt.
+Der größere Gewinn liegt bei den ersten Wochen: Das Band wird mit jedem gemessenen Tag enger, wo deine Wochen
+regelmäßig sind, und `k` hält frühere Wochen fest, statt sie mit der laufenden Woche wandern zu lassen. Die Formeln
+dazu stehen in den nächsten Abschnitten.
 
 ## Fairer Pace und Lernen
 
@@ -71,14 +74,88 @@ deshalb monoton gemacht (laufendes Maximum) und bei Stunde 168 auf genau 1 geset
 Woche endet bei ihrem eigenen Gesamtwert.
 
 - Jede neue Woche verschiebt das Profil ein Stück: Die Prognose wird **kontinuierlich** besser, ohne feste Stufen.
-- **Vertrauen** (`confidence`) = Evidenz / (Evidenz + 2), Evidenz = Summe der Gewichte ohne Vorannahme. Es bestimmt die Breite des Bands und die Budget-Entscheidung, wird aber nicht angezeigt: Die Zahl ist eine Materialmenge, keine Trefferwahrscheinlichkeit. Der Hinweis über der Kurve nennt stattdessen die Menge: „Gelernt aus X gemessenen Tagen und N Wochen Claude-Code-Verlauf (ohne claude.ai).“ (`measured_days` in `docs/cli.md`).
-- **Prognose:** `Verbrauch / Profilanteil(jetzt)`.
-- **Unsicherheitsband:** halbe Breite `2 + (Prognose − Verbrauch) · (0,08 + 0,4 · (1 − Vertrauen))`; ab 3 Wochen, die die aktuelle Stunde gemessen haben, zusätzlich aus den Quantilen (20 %/80 %) ihrer Verhältnisse Endstand / Stand zu dieser Stunde. Die Faustformel ist eine Annahme, kein Messwert: Sie verhindert nur, dass das Band sicherer wirkt, als die Daten tragen.
-- **Treffergenauigkeit** (Rückblick-Test): mittlere Abweichung der Prognose zur Wochenmitte, geprüft an Wochen, die diese Stunde gemessen haben, mit dem Rhythmus der jeweils früheren Wochen; erst wenn mindestens drei Wochen prüfbar sind (also bei mindestens fünf Wochen mit Messung).
+- **Vertrauen** (`confidence`) = Evidenz / (Evidenz + 2), Evidenz = Summe der Gewichte ohne Vorannahme. Es steuert die Budget-Entscheidung (`decision_allowed`), geht nicht in die Breite des Bands ein und wird nicht angezeigt: Die Zahl ist eine Materialmenge, keine Trefferwahrscheinlichkeit (`measured_days` und `log_weeks` bleiben im JSON, siehe [cli.md](cli.md)).
+- **Profil-Anteil:** `Verbrauch / Profilanteil(jetzt)` ist der Anteil-Wert. Er bleibt als Rückfall und als unterer Anker des oberen Bandrands (nächster Abschnitt).
+
+## Prognose: Mischung aus Menge und Anteil
+
+Der Anteil allein schließt aus einem ruhigen Wochenbeginn auf eine ruhige Woche und aus einem starken auf eine
+starke. Die Menge allein (Verbrauch plus der Rest, der in früheren Wochen noch kam) ignoriert, wie diese Woche läuft.
+Die Mischung verbindet beide:
+
+`Endwert = Verbrauch + R̄ · (Verbrauch / S̄)^β`
+
+`S̄` ist der mittlere Stand früherer Wochen zur aktuellen Stunde, `R̄` ihr mittlerer Rest bis zum Wochenende, beides
+in Prozent aus den Höhen je Stunde (höchstens die letzten 10 Wochen, gemessene und geschätzte). `β = 0` ist die
+Menge, `β = 1` fast der Anteil. β ist fest 0,5: Auf zehn Log-Wochen lag die Mischung mit 0,5 bei 15,9 % mittlerem
+Fehler, der Anteil bei 27,2 % und die Menge bei 52,0 %; rollierend gewählt lag β in den ersten Wochen zwischen 0,10
+und 0,25 (siehe [entscheidungen.md](entscheidungen.md)). Der Prüfstand meldet nur, wenn ein anderes β klar besser
+trifft; die Rechnung ändert er nie.
+
+Reihenfolge: Mischung, sonst der Anteil-Wert, sonst linear (Verbrauch ÷ verstrichene Stunden × 168). Die Mischung
+entfällt ohne frühere Wochen, bei `S̄ ≤ 0` und wenn `S̄` unter 3 % des mittleren Endstands liegt (ein ruhiger Beginn
+darf den Faktor nicht hochtreiben: Verbrauch 10, `S̄` 0,5 gäbe Faktor 4,5). Der Anteil-Wert braucht mindestens 3 %
+Profilanteil. In den ersten 10 % der Zeit gibt es keine Prognose (`early`). Richtung, Faktor, Limit-Zeit, Reserve
+und Balken rechnen aus `point`, dem Endwert der Mischung; die Vorsicht nach oben steckt allein im Band.
+
+Die Kurve läuft von `Verbrauch` zu `point` entlang der Form des Profils.
+
+## Band: Breite nach Tagen bis zum Reset
+
+Der obere Rand ist `max(Anteil-Wert, point + w)`, der untere `max(Verbrauch, point − w)`. Die halbe Breite
+`w = max(2, e)` hat ein Minimum von 2 Punkten. `e` hängt von den ganzen Tagen `h` bis zum Reset ab
+(`h = aufrunden((168 − Stunde) / 24)`, 1 bis 7):
+
+| Tage bis zum Reset | 7 und 6 | 5 | 4 | 3 | 2 | 1 |
+|---|---|---|---|---|---|---|
+| Tabelle B, Anteil von `point` | 0,41 | 0,17 | 0,09 | 0,09 | 0,09 | 0,08 |
+
+Tabelle B beruht auf zehn Log-Wochen, acht davon bewertet. Sie ist die Vorannahme, nicht die Anzeige: Mit jedem
+gemessenen Tag mischt sich der gemessene Fehler des Prüfstands (`by_distance`) dazu:
+
+`e(h) = (n · e_gemessen + 7 · Tabelle(7 − h) · point) / (n + 7)`
+
+`n` zählt Starttage mit diesem Abstand, `e_gemessen` ist ihr mittlerer Fehler in Punkten. Das Gewicht 7 für die
+Tabelle ist gesetzt, nicht gemessen. Ohne gültige Prüfstand-Datei gilt allein die Tabelle. Das Vertrauen
+(`confidence`) geht nicht mehr in die Breite ein.
+
+## Prüfstand: wie gut hätte jede Regel getroffen
+
+Einmal am Tag rechnet der Sammler (`collect`) im Hintergrund nach, wie genau jede Regel auf deinen Daten getroffen
+hätte, ohne Blick nach vorn: Ein Fall sieht nur Daten bis zu seinem Startpunkt. `k` kommt aus gemessenen Stunden vor
+dem Start (die geprüfte Woche zählt nur im Kaltstart, nur bis zum Start), und die Höhen früherer Wochen enthalten nie
+die Zielwoche. Ergebnis ist `pruefstand.json` (Format in [cli.md](cli.md)); `tokentempo pruefstand` zeigt es als
+Tabelle.
+
+- **Feste Kandidaten:** Mischung (β 0,5), Anteil (β 1), Menge (β 0), linear, Endwert der Vorwoche und Mittel früherer
+  Endwerte. Neue Kandidaten gibt es nur über eine Spec. Der Fehler ist relativ zum Endstand, an den Stunden 24 bis
+  156 im Abstand von 6 Stunden, je Tag der Woche und je Woche.
+- **Fälle nach Abstand:** von jedem gemessenen Zeitpunkt zu jedem späteren gemessenen Zeitpunkt desselben Fensters,
+  in Punkten. `e_gemessen(h)` mittelt je Starttag (24-Stunden-Block ab Fensterbeginn) und dann über die Starttage.
+  Ein Fall mit Abstand `h` passt nur in die Starttage 0 bis 7 − `h`: Die zweite Wochenhälfte lernt in Tagen, der
+  Wochenbeginn in Wochen.
+- **Abdeckung:** Anteil der Fälle je Starttag, deren gemessener Wert unter dem oberen Rand lag, wobei `e` nur aus
+  früheren Starttagen kommt.
+- **Hinweis:** Senkt ein anderes β (0,3 bis 0,7) den mittleren Fehler zum Wochenende über mindestens vier gemessene
+  Wochen um mehr als 2 Punkte, steht es im Ergebnis. β bleibt fest; der Hinweis ändert keine Rechnung.
+- **Sprünge (`jump_share`):** Summe der Zuwächse von mindestens 2 Punkten zwischen zwei Messungen desselben Fensters
+  geteilt durch den Verbrauch der Woche. Obere Schätzung für Verbrauch außerhalb von Claude Code (siehe
+  [datenquellen.md](datenquellen.md)).
+- **Version und Alter:** Die Prognose liest die Datei nur, wenn `bench_version` stimmt und `generated_at` höchstens
+  48 Stunden zurückliegt. Sonst gilt Tabelle B. Ändert sich Fallbildung oder Fehlermaß, steigt `bench_version`, und
+  die Zahlen der alten Version stehen neben den neuen.
+
+## Satz unter dem Balken
+
+Die Detailansicht und die App zeigen einen Satz statt einer Aufzählung des Gelernten:
+„Beim Reset wahrscheinlich 80 %, im ungünstigen Fall 95 %.“ Wird der obere Rand auf ganze Prozent gerundet 100 oder
+mehr, steht „im ungünstigen Fall ist das Limit vor dem Reset erreicht“, ohne oberen Rand nur der erste Teil. Zu früh
+in der Woche bleibt der Satz „Die Woche hat gerade erst begonnen.“, am Limit entfällt er. Halbe Werte werden
+aufgerundet (52,5 gibt 53). Die Kopfzeile zeigt weiter die Spanne `low` bis `high`.
 
 ## Kaltstart aus den Session-Logs
 
-- Beim ersten Start (und dann höchstens täglich, bis 5 eigene Wochen vorliegen) liest TokenTempo `~/.claude/projects/**/*.jsonl` der letzten 12 Wochen.
+- Beim ersten Start (und dann höchstens täglich, bis 5 voll beobachtete Wochen vorliegen) liest TokenTempo `~/.claude/projects/**/*.jsonl` der letzten 12 Wochen.
 - Gewicht pro Antwort: `input + output + cache_creation + 0,1 · cache_read`, entdoppelt über `message.id` + `requestId`.
 - Gespeichert werden nur stündliche Summen in `session_history.json`.
 - Daraus entstehen: der Rhythmus (Heatmap), Profil-Wochen (Gewicht 0,5) und die folgenden Schätzungen.
@@ -89,7 +166,7 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
 
 1. **Wochenanfang vor Messbeginn:** Beginnt die Messung mitten in der Woche, wird der Verlauf davor aus der Claude-Code-Aktivität dieser Woche (sonst aus dem Profil) rekonstruiert und auf den ersten echten Wert skaliert. Darstellung dünner und heller, Legende „vor Messbeginn geschätzt“. Gilt nur, wenn der erste Wert ≥ 1 % ist.
 2. **Tempo letzte 24 h:** nutzt diese Rekonstruktion und trägt dann den Hinweis „teils geschätzt“.
-3. **Frühere Wochen:** Kalibrierung `aktueller Verbrauch / Claude-Code-Aktivität dieser Woche` (ab 5 % Verbrauch und 24 h Daten), multipliziert mit der Aktivität früherer Wochen. Darstellung schraffiert mit „~“. Fehlt dort die Nutzung in claude.ai und der Desktop-App, sind die Werte zu niedrig.
+3. **Frühere Wochen ohne Messung:** Aktivität der Woche mal `k`, dem Prozent je Einheit Claude-Code-Aktivität. `k` ist die Summe der gemessenen Zuwächse geteilt durch die Aktivität derselben Stunden, über alle fertigen gemessenen Wochen, jede für sich und ab ihrer ersten Messung (ein Rückgang und sein Ausgleich heben sich auf, der Sprung beim Reset zählt nie). So wandern diese Wochen nicht mehr, wenn die laufende Woche Messwerte dazubekommt. Nur ohne eine solche Woche, und solange keine fertige gemessene Woche Log-Aktivität mit Zuwachs liefert, kalibriert die laufende Woche (`Verbrauch / Aktivität`, ab 5 % Verbrauch und 24 h Daten); dann bewegt sich `k` mit jeder Stunde. Darstellung schraffiert mit „~“. Fehlt dort die Nutzung in claude.ai und der Desktop-App, sind die Werte zu niedrig.
 4. **Ersetzen:** Jede Woche mit mindestens einer Messung hat als Endstand ihre letzte Messung, ohne Grenze für Beginn
    oder Ende der Messung (nicht schraffiert). Gespeichert wird nur bei Änderung, eine Lücke danach heißt also „keine
    Änderung gesehen“. Nur Wochen ganz ohne Messung bleiben geschätzt. Nach etwa 8 Wochen ist nichts mehr geschätzt.

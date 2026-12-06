@@ -63,7 +63,8 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 
 - `io.github.tokentempo.collector`, alle 15 Minuten, mit eigener Pause bei Fehlern (verdoppelt bis 240 min).
 - Liest zuerst die Caches (Rang 2). Fragt nichts im Netz ab, wenn Statusline oder Cache frisch sind (< 30 min) oder der Mac länger als 30 Minuten unbenutzt ist.
-- Startet einmal täglich den Kaltstart aus den Session-Logs, solange weniger als 5 eigene Wochen vorliegen.
+- Startet einmal täglich den Kaltstart aus den Session-Logs, solange weniger als 5 voll beobachtete Wochen vorliegen.
+- Rechnet einmal täglich den Prüfstand (`pruefstand.json`, [cli.md](cli.md)), nach jedem Lauf außer „waiting“. Ein Fehler oder ein Lauf über 5 Sekunden hält den Sammler nicht auf.
 
 ## Kosten je Feature und Rolle (`costs`)
 
@@ -75,7 +76,17 @@ Für die Rolle eines Subagenten kommen zwei weitere Quellen dazu: `agent-<id>.me
 und Auftragstext bleiben ungelesen. Felder und Ausgabe: [cli.md](cli.md).
 
 `budget --reserve-like` nutzt denselben Bericht und zusätzlich `session_history.json` (stündliche Aktivität der
-letzten 12 Wochen, gleiche Gewichtung) für die Kalibrierung der typischen Woche.
+letzten 12 Wochen, gleiche Gewichtung) für die Kalibrierung der typischen Woche. Das Verhältnis Prozent je Aktivität (`k`)
+kommt aus den gemessenen Stunden fertiger Wochen, nur ohne solche Wochen aus der laufenden Woche.
+
+## Verbrauch außerhalb von Claude Code
+
+Die Session-Logs sehen nur Claude Code, das Limit zählt auch claude.ai und die Desktop-App. Der Prüfstand meldet
+deshalb `jump_share`: den Anteil des Wochenverbrauchs, der in Sprüngen von mindestens 2 Punkten zwischen zwei
+Messungen desselben Fensters kam. Es ist eine obere Schätzung: Ein langer Zug mit vielen Subagenten oder ein Wechsel
+zwischen Cache und Statusline kann auch als Sprung zählen. Eine Tabelle der Beobachtungszeiträume gibt es nicht, weil
+jede Pause mit einem kleinen Zuwachs endet. Der letzte Wert einer Woche gilt als ihr Wochenende, auch wenn er lange vor
+dem Reset kam (gespeichert wird nur bei Änderung, eine Lücke heißt „keine Änderung gesehen“).
 
 ## Grenzen
 

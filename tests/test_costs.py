@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from helpers import DAY, SECRET, TempHomeTestCase, iso, response
+from helpers import DAY, SECRET, TempHomeTestCase, iso, response, synthetic_week
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
@@ -679,6 +679,18 @@ class ReserveTests(TempHomeTestCase):
         text = self.run_cli("--reserve-like", "f1")
         self.assertIn("grobe Schätzung", text)
         self.assertIn("5 gemessene Features", text)
+
+    def test_typical_week_uses_the_calibration_of_a_finished_measured_week(self) -> None:
+        from tokentempo.forecasts import store
+        from tokentempo.model import Snapshot, Window
+        self.state(used=40, forecast=80)
+        previous_reset = self.now + self.WEEK // 2 - self.WEEK
+        for observed_at, used, resets_at in synthetic_week(previous_reset, 70):
+            store().record(Snapshot(observed_at, "statusline", {"seven_day": Window("seven_day", used, resets_at)}))
+        self.features(["f1", "f2", "f3", "f4", "f5"])
+        data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
+        # 70 % per 168000 tokens of the measured week, not the 80 % the half-used current week would suggest
+        self.assertAlmostEqual(data["typical_week_pct"], 70.0, delta=1.0)
 
     def test_without_calibration_there_is_no_value(self) -> None:
         self.state(history=False)

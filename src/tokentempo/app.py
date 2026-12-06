@@ -9,12 +9,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
-from . import budget, costs, doctor as doctor_module, guardstats, paths
+from . import budget, costs, doctor as doctor_module, guardstats, paths, pruefstand
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
-from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, store
+from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
 from .i18n import STATUS_SYMBOLS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
@@ -206,6 +206,50 @@ def mac_idle_seconds() -> Optional[float]:
     return None
 
 
+BENCH_MAX_SECONDS = 5.0
+
+
+def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] = time.monotonic,
+               run: Optional[Callable[..., Dict[str, object]]] = None) -> None:
+    """Run the bench once a day and store its result; never raises (SystemExit aside).
+
+    The day is written before the run, so an attempt the app cancels after its time limit counts too
+    and `collect --force` does not repeat it. The 5 seconds do not limit the run, they only discard a
+    result that took longer.
+    """
+    try:
+        _bench_once(state, now, clock, run)
+    except OSError:
+        # The collector's own result is already stored; a full disk or missing permission only costs the bench.
+        pass
+
+
+def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float],
+                run: Optional[Callable[..., Dict[str, object]]]) -> None:
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    if state.get("bench_day") == today:
+        return
+    state["bench_day"] = today
+    write_json_atomic(paths.collector_state_file(), state)
+    started = clock()
+    try:
+        history, log_hours = rhythm_inputs(now)
+        result = (run or pruefstand.run)(history, log_hours, now)
+    except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
+        state["bench_error"] = str(exc)
+        write_json_atomic(paths.collector_state_file(), state)
+        return
+    elapsed = clock() - started
+    if elapsed > BENCH_MAX_SECONDS:
+        state["bench_slow"] = round(elapsed, 1)
+        write_json_atomic(paths.collector_state_file(), state)
+        return
+    write_json_atomic(paths.pruefstand_file(), result)
+    stale = [state.pop("bench_error", None), state.pop("bench_slow", None)]
+    if any(value is not None for value in stale):
+        write_json_atomic(paths.collector_state_file(), state)
+
+
 def collect(force: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Run one collector cycle (started by launchd every 15 minutes).
 
@@ -223,6 +267,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
                      last_run=current, last_outcome=outcome)
         write_json_atomic(paths.collector_state_file(), state)
         _update_budget(load_snapshot(), current, config)
+        _run_bench(state, current)
         return outcome
 
     try:
@@ -526,6 +571,21 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
 def rhythm_json(now: Optional[float] = None) -> str:
     """Weekly rhythm as in `tokentempo json` ("rhythm"), also without a snapshot; `null` without data."""
     return json.dumps(current_rhythm(now if now is not None else time.time()), ensure_ascii=False)
+
+
+def pruefstand_data(now: Optional[float] = None) -> Dict[str, object]:
+    """The bench computed fresh from the stored samples and session history (no time limit)."""
+    current = now if now is not None else time.time()
+    history, log_hours = rhythm_inputs(current)
+    return pruefstand.run(history, log_hours, current)
+
+
+def pruefstand_json(now: Optional[float] = None) -> str:
+    return json.dumps(pruefstand_data(now), ensure_ascii=False)
+
+
+def pruefstand_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
+    return pruefstand.format_table(pruefstand_data(now), Translator(detect_language((config or load_config()).language)))
 
 
 def guard_stats_json(days: object = guardstats.DEFAULT_DAYS, now: Optional[float] = None) -> str:

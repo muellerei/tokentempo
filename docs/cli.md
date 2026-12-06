@@ -19,6 +19,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `costs --compare-baseline [--days N] [--json]` | von Hand, Agenten über MCP | Modellanteile jetzt neben der Baseline (unten) |
 | `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
+| `pruefstand [--json]` | von Hand | rechnet nach, wie genau jede Regel der Wochenprognose getroffen hätte (unten); der Sammler schreibt dasselbe einmal am Tag nach `pruefstand.json` |
 | `doctor [--json]` | von Hand, nach dem Einrichten | prüft die Einrichtung je Punkt mit ok, Warnung oder Fehler (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
@@ -74,9 +75,9 @@ Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die e
 | `week.stage`, `five.stage` | Zahl | Güte der Prognose: 1 ohne Vorwissen, 2 mit gelernten Wochen, 3 mit geprüfter Treffsicherheit (`accuracy`) |
 | `week.used`, `five.used` | Zahl | verbrauchter Anteil des Limits in Prozent |
 | `week.elapsed`, `five.elapsed` | Zahl | vergangener Anteil des Fensters in Prozent |
-| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent |
-| `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`; `null` ohne Prognose aus dem Rhythmus |
-| `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`; `null` ohne Prognose aus dem Rhythmus |
+| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent; `week`: Mischung aus Menge und Anteil, ohne Vergleichswochen der Anteil-Wert, sonst linear (siehe [prognose.md](prognose.md)) |
+| `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`: `point` minus halbe Bandbreite (mindestens 2 Punkte), nicht unter dem Verbrauch; `null` ohne Prognose aus dem Rhythmus |
+| `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`: `point` plus halbe Bandbreite, mindestens der Anteil-Wert; `null` ohne Prognose aus dem Rhythmus |
 | `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird |
 | `week.target_now`, `five.target_now` | Zahl | fairer Stand jetzt (Prozent): was verbraucht sein dürfte, wenn das Fenster genau auf 100 % endet |
 | `week.limit_at`, `five.limit_at` | Zahl oder `null` | Zeit, zu der die Prognose 100 % erreicht; `null`, wenn das Limit nicht erwartet wird |
@@ -84,22 +85,22 @@ Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die e
 | `week.pace_24h`, `five.pace_24h` | Zahl oder `null` | Verbrauch der letzten 24 Stunden in Prozentpunkten; nur `week` |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | Zahl oder `null` | mittlerer Verbrauch je 24 Stunden seit Beginn des Fensters; nur `week`, ab einer Stunde Fensterzeit |
 | `week.typical_now`, `five.typical_now` | Zahl oder `null` | typischer Stand jetzt (Prozent) aus jeder vergangenen Woche mit gemessenem Endstand, die diese Stunde gemessen hat (auch angebrochene); `null` ohne so eine Woche; nur `week` |
-| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Wochenprognose in Prozentpunkten, geprüft an früheren Wochen, jede nur an der Wochenmitte und nur, wenn sie diese Stunde gemessen hat; `null`, solange weniger als drei Wochen prüfbar sind (mindestens fünf Wochen mit Messung); nur `week` |
-| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, voll beobachteten Wochen (angebrochene Wochen fließen in `confidence`, `measured_days`, `typical_now`, `band` und `accuracy` ein, werden hier aber nicht gezählt) |
-| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche; die Anzeige nennt es nicht mehr, es steuert nur Band und Budget-Entscheidung |
+| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Mischung (`point`) in Prozentpunkten, geprüft an früheren Wochen, jede nur an der Wochenmitte und nur, wenn sie diese Stunde gemessen hat; `null`, solange weniger als drei Wochen prüfbar sind (mindestens fünf Wochen mit Messung); nur `week` |
+| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, voll beobachteten Wochen (angebrochene Wochen fließen in `confidence`, `measured_days`, `typical_now` und `accuracy` ein, werden hier aber nicht gezählt) |
+| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche; die Anzeige nennt es nicht, es steuert nur die Budget-Entscheidung (die Bandbreite hängt nicht davon ab) |
 | `week.measured_days`, `five.measured_days` | Zahl | gemessene Tage, aus denen die Prognose lernt: Summe der eigenen gemessenen Stunden aller vergangenen Wochen im Profil (ab erstem Messwert, volle Woche 7,0) geteilt durch 24, eine Nachkommastelle; die laufende Woche zählt nicht; `five` immer 0 |
 | `week.log_weeks`, `five.log_weeks` | Zahl | Zahl der Wochen, die aus den Session-Logs rekonstruiert sind |
 | `week.resets_at`, `five.resets_at` | Zahl | Zeit, zu der das Fenster zurückgesetzt wird |
 | `week.starts_at`, `five.starts_at` | Zahl | Beginn des Fensters |
 | `week.curve`, `five.curve` | Liste | erwarteter Verlauf als Paare `[Stunde, Prozent]` ab jetzt bis zum Ende; `five` leer |
-| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`; ab drei vergangenen Wochen, die die aktuelle Stunde gemessen haben, aus ihrer echten Streuung, sonst aus einer Faustformel; `five` leer |
+| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`, skaliert wie `curve` zwischen `low` und `high`; die Breite folgt den Tagen bis zum Reset (Tabelle und täglich gelernter Fehler, [prognose.md](prognose.md)); `five` leer |
 | `week.fair_curve`, `five.fair_curve` | Liste | gelernter fairer Verlauf als Paare `[Stunde, Prozent]`; leer, solange nichts gelernt ist, dann gilt gleichmäßiges Tempo |
 | `week.current_hourly`, `five.current_hourly` | Liste | Verbrauch des laufenden Fensters je Stunde (kumuliert, Prozent), Stunde 0 bis jetzt; `five` leer |
 | `week.reconstructed_until`, `five.reconstructed_until` | Zahl | Stunden vor diesem Wert in `current_hourly` sind geschätzt, nicht gemessen (die Messung begann mitten in der Woche); 0 ohne Schätzung |
 | `week.reconstructed_value`, `five.reconstructed_value` | Zahl | erster gemessener Wert, wenn `reconstructed_until` größer 0 ist, sonst 0 |
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | Wahrheitswert | `pace_24h` reicht in den geschätzten Teil hinein |
 | `week.past_weeks`, `five.past_weeks` | Liste | Endstände früherer Wochen mit mindestens einer Messung (Endstand = letzte Messung, auch bei spätem Messbeginn und egal wie lange vor dem Wechsel) als Paare `[Zeit des Zurücksetzens, Prozent]`, höchstens die letzten 8; `five` leer |
-| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs, gleiche Form; nur für Wochen ganz ohne Messung, `five` leer |
+| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs (Aktivität mal `k`, dem Prozent je Aktivität aus den gemessenen Stunden fertiger Wochen), gleiche Form; nur für Wochen ganz ohne Messung, `five` leer |
 
 Die Tabelle nennt `week.…` und `five.…` in einer Zeile; die Oberfläche liest beide Objekte gleich.
 
@@ -162,7 +163,7 @@ Mit Daten:
 | `reset_at` | Reset des Fensters (Unix-Sekunden) |
 | `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
 | `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
-| `accuracy` | mittlerer Backtest-Fehler in Prozentpunkten, erst wenn mindestens drei Wochen prüfbar sind (insgesamt mindestens fünf Wochen mit Messung), sonst `null` |
+| `accuracy` | mittlerer Fehler der Mischung (Backtest) in Prozentpunkten, erst wenn mindestens drei Wochen prüfbar sind (insgesamt mindestens fünf Wochen mit Messung), sonst `null` |
 | `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, Quelle wie `limit_at` in `json`); `null` bei `early`, bei `limited` (Limit schon erreicht) und wenn er nach `reset_at` läge |
 
 Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
@@ -180,8 +181,8 @@ Verbrauch und Prognose steigen um den Anteil, der erwartete Restverbrauch bleibt
 
 `--reserve-like BRANCH` schätzt den Anteil aus den gewichteten Tokens des Branches im Kosten-Bericht (gleiche
 Gewichtung wie `costs`): Branch-Tokens ÷ Tokens einer typischen Woche × Prozent des Limits, das diese Woche
-verbrauchte (Kalibrierung wie bei der Prognose, `forecast.estimate_log_weeks`, Median über die rekonstruierten
-Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Satz „grobe Schätzung“). Gemessene
+verbrauchte (Kalibrierung wie bei der Prognose: dasselbe `k` aus den gemessenen Stunden fertiger Wochen, im Kaltstart aus der
+laufenden Woche, `forecast.estimate_log_weeks`, Median über die rekonstruierten Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Satz „grobe Schätzung“). Gemessene
 Features sind Branch-Posten (`kind` `feature`) mit Tokens im Fenster, in allen Projekten; „ohne Feature“ und „ohne
 Branch“ zählen nicht. Unter 5 gibt es keinen Zahlenwert („keine Grundlage“). Kommt der Branch in mehreren Projekten
 vor, gilt das Projekt, das das Arbeitsverzeichnis enthält (oder darin liegt); mit `--project PFAD` ist es
@@ -409,6 +410,38 @@ Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ei
 Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis zur Umstellung nur 7 Tage und führt die
 Entscheidung erst seit ihrer Einführung. `window_days` ist das angefragte Fenster, nicht die Abdeckung; die Abdeckung
 beginnt bei `oldest_ts`.
+
+## `pruefstand`: wie genau hätte jede Regel getroffen
+
+Rechnet auf den gemessenen Wochen und den Session-Logs nach, wie gut jede Regel der Wochenprognose zu den Stunden 24
+bis 156 getroffen hätte, ohne Blick nach vorn (Verfahren: [prognose.md](prognose.md)). Ohne `--json` eine Tabelle
+(Sprache nach der Einstellung `language`) mit Fehler je Kandidat und Tag der Prognose, Abdeckung des oberen Rands je
+Starttag (Tag 0 bis 6), Fehler nach Abstand, Hinweis und Sprunganteil; mit `--json` das Objekt unten. Keine
+Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe Objekt einmal am Tag nach
+`pruefstand.json` im Datenordner, nur Zahlen. Neue Felder sind optional, ein Leser ignoriert Unbekanntes.
+
+| Feld | Bedeutung |
+|---|---|
+| `bench_version` | Version von Fallbildung und Fehlermaß, 1; die Prognose liest nur diese Version |
+| `generated_at` | Zeit der Rechnung (Unix-Sekunden); die Prognose verwirft Dateien, die mehr als 48 Stunden zurückliegen |
+| `by_distance` | je Abstand `"1"` bis `"7"` (ganze Tage zwischen Start- und Zielstunde, nur Abstände mit Fällen): `e` mittlerer Fehler in Punkten, `n` Zahl der Starttage; nur diese beiden Felder liest `error_for_day`, ein fehlender Abstand heißt `n` = 0 |
+| `candidates` | je Kandidat `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 Werte, Tag 1 bis 6 = Stunde ÷ 24, mittlerer Fehler in Prozent des Endstands), `by_week` (Reset-Zeit als Text, mittlerer Fehler der Woche) und bei `blend`, `share`, `amount`, `linear` zusätzlich `by_day_log` (nur Log-Wochen) |
+| `coverage_by_day` | 7 Werte für Starttag 0 bis 6: Anteil der Fälle, deren gemessener Wert unter dem oberen Rand lag; `null` ohne Fälle |
+| `skipped` | Fälle ohne Vergleichswochen (Mischung nicht berechenbar) |
+| `hint` | `null` oder `{beta, gain, weeks}`: ein anderes β senkt den mittleren Fehler zum Wochenende über mindestens 4 gemessene Wochen um mehr als 2 Punkte |
+| `jump_share` | `total` und `by_week`: Anteil des Verbrauchs, der in Sprüngen von mindestens 2 Punkten zwischen zwei Messungen kam (obere Schätzung für Verbrauch außerhalb von Claude Code) |
+
+```json
+{"bench_version": 1, "generated_at": 1796835600,
+ "by_distance": {"1": {"e": 1.4, "n": 7}, "2": {"e": 2.9, "n": 6}},
+ "candidates": {"blend": {"by_day": [41.0, 17.2], "by_week": {"1796230800": 6.1}}},
+ "coverage_by_day": [0.83, 0.9], "skipped": 3, "hint": null,
+ "jump_share": {"total": 0.0, "by_week": {"1796230800": 0.0}}}
+```
+
+Das Beispiel kürzt die Listen. Der Sammler schreibt außerdem `bench_day` (lokaler Tag des letzten Versuchs, vor dem
+Lauf gesetzt), bei einem Fehler `bench_error` und bei mehr als 5 Sekunden Laufzeit `bench_slow` (das Ergebnis wird
+dann verworfen) in `collector.json`.
 
 ## `doctor`: Einrichtung prüfen
 

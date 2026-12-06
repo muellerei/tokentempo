@@ -45,6 +45,11 @@
 | 02.12. | Mitteilungen nur aus der App in `~/Applications` testen | aus `/private/tmp` lehnt macOS sie ohne Nachfrage ab (Tauri und eine Swift-Gegenprobe gleich) |
 | 02.12. | Content-Security-Policy ohne Netzquellen; `style=`-Attribute über `style-src-attr` erlaubt | die App braucht keine Verbindung; Inline-Stile der Oberfläche müssen laufen |
 | 02.12. | Login-Item über das Autostart-Plugin, beim ersten Start an (Marke `first-run-done`); `uninstall.sh` löscht die Plist | Der Zustand kommt vom System; ein geleerter Speicher der Oberfläche schaltet die Anmeldung nicht wieder ein |
+| 06.12. | Endwert der Woche aus einer Mischung von Menge und Anteil (`Verbrauch + R̄ · (Verbrauch / S̄)^β`), nicht aus dem Anteil allein; der Anteil bleibt Rückfall und unterer Anker des oberen Bandrands | Eine ruhige Woche erschien knapp, eine starke zu mild; auf zehn Log-Wochen 15,9 % Fehler gegen 27,2 % (Anteil) und 52,0 % (Menge) |
+| 06.12. | β ist fest 0,5; der Prüfstand meldet nur, wenn ein anderes β klar besser trifft | Bei einer gemessenen Woche und 5 bis 7 Testwochen liegt 1 % Verbesserung im Rauschen; rollierend gewählt lag β zu Beginn bei 0,10 bis 0,25 |
+| 06.12. | Band nach Tagen bis zum Reset (Tabelle B), mit dem täglich gemessenen Fehler des Prüfstands gemischt, Mindestbreite 2 Punkte | Das Band soll mit jedem Tag genauer werden, nicht erst nach Wochen; `confidence` fällt aus der Breite heraus |
+| 06.12. | Frühere Wochen ohne Messung mit festem `k` aus gemessenen Stunden fertiger Wochen, nicht mehr aus der laufenden Woche | Die schraffierten Vorwochen wanderten mit jeder neuen Stunde der laufenden Woche |
+| 06.12. | Satz „Beim Reset wahrscheinlich X %, im ungünstigen Fall Y %.“ statt „Gelernt aus …“ und „Bisher im Schnitt ±X“ | Der Satz beantwortet, ob die Tokens bis zum Reset reichen; die Aufzählung des Gelernten und die Trefferzahl taten es nicht |
 | 04.12. | Das Artefakt ist abgelöst; SwiftBar-Plugin und `render.py` bleiben, bis darüber eigens entschieden ist | Bremse und Kosten gibt es dadurch zweimal (`render.py` und `index.html`); eine Änderung an einem dieser Abschnitte betrifft beide |
 
 ## Schätzung des Anteils am Limit trotz fehlender Modelltrennung
@@ -66,7 +71,27 @@ Schätzung dennoch vertretbar, aus drei Gründen:
 
 Umsetzung: Anteil = Branch-Tokens ÷ Tokens einer typischen Woche × Limit-Prozent dieser Woche. Der Faktor „Prozent
 des Limits je Woche“ kommt aus der Kalibrierung der Prognose; ohne ihn wäre das Ergebnis nur ein Anteil an einer
-Durchschnittswoche, nicht am Limit. Als „typisch“ gilt der Median der rekonstruierten Vorwochen (bis zu 8).
+Durchschnittswoche, nicht am Limit. Als „typisch“ gilt der Median der rekonstruierten Vorwochen (bis zu 8), umgerechnet mit
+demselben `k` wie die schraffierten Vorwochen der Prognose (gemessene Stunden fertiger Wochen, im Kaltstart die laufende Woche).
+
+## Verworfen bei der Wochenkurve
+
+- **Modellsuche** (Ridge, Konformal-Intervall, bis zu 30 Experimente): bei einer gemessenen Woche und 5 bis 7
+  Testwochen läge 1 % Verbesserung im Rauschen. Ridge widerspricht „nur Standardbibliothek“, und ein rollierend
+  gewähltes β lag in den ersten Wochen bei 0,10 bis 0,25 (Überanpassung). Deshalb β fest 0,5 und ein Prüfstand, der
+  nur meldet.
+- **Tabelle der Beobachtungszeiträume:** hätte fast jede Pause als „Verbrauch nach Lücke“ gezählt (jede Pause endet
+  mit +1 aus dem Bruchteil davor), und `parse_statusline` setzt `observed_at` auf die Aufrufzeit, auch wenn eine
+  untätige Sitzung einen alten Wert schickt. Stattdessen `jump_share` als obere Schätzung.
+- **Sicheres Lesen vor dem Reset** (erzwungenes Lesen 30 Minuten vorher, Marke „Ende unsicher“): hätte eine Woche,
+  deren letzte Nutzung Mittwoch früh lag (etwa 07:53), fälschlich als unsicher markiert. Der letzte Wert ist das
+  Wochenende, wie `measured_weeks` es annimmt.
+- **Bandbreiten aus früheren Wochen zur selben Stunde** (49 / 24 / 15 / 6 / 9 / 7 % je Tag): beruhten auf nur 2 bis 7
+  früheren Wochen je Zeitpunkt, zu dünn. Tabelle B (0,41 / 0,17 / 0,09 / 0,09 / 0,09 / 0,08) beruht auf 10 Log-Wochen,
+  8 davon bewertet.
+- **Kalender als Eingabe:** nicht jetzt; erst messen, ob die Rechnung ohne Kalender gut genug wird.
+- **Trefferanzeige in der App** („Bisher im Schnitt ±X“): beantwortet nicht, ob die Tokens bis zum Reset reichen, und
+  nur das zählt beim Blick in die App.
 
 ## Gemessen für die Bremse
 
@@ -93,6 +118,16 @@ Python 3.11.8, 01.12.2026, Kopie des echten Datenordners, Grenze 50 ms Zusatzarb
 | ganzer Aufruf mit und ohne Segment (25 Läufe je Variante, verkettete Statusline) | 180 ms und 174 ms, Unterschied im Rauschen |
 
 Schlimmster Fall also etwa 6 ms. Die Laufzeit des ganzen Aufrufs geht fast vollständig auf das verkettete Statusline-Kommando. `statusline_warning: false` blendet nur das Segment aus, `budget.json` schreibt die Statusline weiter.
+
+Wochenprognose nach dem Umbau auf die Mischung (06.12.2026, je Median über 50 Aufrufe). Ohne verkettetes Statusline-Kommando rechnet die Statusline die Prognose selbst (`menu_title` → `build_forecasts`); der Rückblick (`accuracy`) baut dabei die Höhen je gemessener Woche neu auf und wächst mit der Zahl der Wochen.
+
+| Messung | Python 3.11.8 | Python 3.9.6 |
+|---|---|---|
+| `forecast_week`, Kopie des echten Datenordners (eine fertige gemessene Woche, 69 Samples) | 1,06 ms (vorher 0,82 ms) | |
+| `forecast_week`, schlimmster Fall synthetisch (10 fertige gemessene Wochen, 18 Wochen Log, `pruefstand.json` vorhanden) | 1,98 ms | 3,45 ms |
+| `build_forecasts` samt Lesen von `pruefstand.json` und der Samples, schlimmster Fall | 3,33 ms | 5,32 ms |
+
+Mehr als 10 Wochen kommen nicht vor: Die Prognose liest Samples der letzten 70 Tage. Der Prüfstand selbst läuft nie in der Statusline, nur einmal am Tag in `collect`.
 
 ## Wann ein Modell als teuer gilt
 

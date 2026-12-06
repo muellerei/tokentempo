@@ -174,24 +174,24 @@ def forecast_text(t: Translator, fc: Forecast) -> str:
     return t.pct(fc.point)
 
 
+def _round_half_up(value: float) -> int:
+    # round() goes to even (52.5 gives 52); the app rounds half up, and both must print the same words
+    return int(math.floor(value + 0.5))
+
+
 def stage_note(t: Translator, fc: Forecast) -> str:
-    """What the weekly forecast learned from, in words (no confidence figure)."""
+    """Where the week most likely ends and where in the worst case; empty once the limit is reached."""
     if fc.status == "early":
         return t("stage.early")
-    days = int(fc.measured_days + 0.5)
-    if fc.measured_days > 0:
-        days = max(1, days)
-    parts = []
-    if days:
-        parts.append(t("note.days.one") if days == 1 else t("note.days.many", n=days))
-    if fc.log_weeks:
-        parts.append(t("note.logs.one") if fc.log_weeks == 1 else t("note.logs.many", n=fc.log_weeks))
-    if not parts:
-        return t("note.none")
-    text = t("note.learned", parts=t("note.join", a=parts[0], b=parts[1]) if len(parts) == 2 else parts[0])
-    if fc.accuracy is not None:
-        text += t("conf.accuracy", acc=t.number(fc.accuracy, 0))
-    return text
+    if fc.status == "limited":
+        return ""
+    point = _round_half_up(fc.point)
+    if fc.high is None:
+        return t("note.range.point", point=point)
+    high = _round_half_up(fc.high)
+    if high >= 100:
+        return t("note.range.limit", point=point)
+    return t("note.range", point=point, high=high)
 
 
 def week_chart(t: Translator, fc: Forecast, start: int) -> str:
@@ -377,7 +377,9 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
         body.append(f'<p class="note num">{_e(t("reset"))} {_e(t.when(window.resets_at))} · {_e(t("remaining"))} '
                     f'{_e(t.duration(window.resets_at - now))} · {_e(t.pct(week.elapsed))} {_e(t("elapsed"))}</p>')
         body.append(direction_block(t, week))
-        body.append(f'<p class="note">{_e(stage_note(t, week))}</p>')
+        note = stage_note(t, week)
+        if note:
+            body.append(f'<p class="note">{_e(note)}</p>')
 
         legend = [("used", t("legend.used")), ("even", t("legend.fair") if week.fair_curve else t("legend.even")),
                   ("forecast", t("legend.forecast"))]

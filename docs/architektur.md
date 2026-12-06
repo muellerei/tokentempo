@@ -57,8 +57,9 @@ Logs der letzten 12 Wochen nur Zeitstempel und Token-Zahlen und baut daraus eine
 
 `forecast.py` rechnet aus Verlauf und Rhythmus, wo der Verbrauch beim Reset landet, den Faktor (was noch passt ÷
 was voraussichtlich kommt) und daraus die Lage: Luft (`↗`), im Plan (`→`), bremsen (`↘`), Limit (`■`), in den
-ersten 10 % eines Fensters „zu früh“. `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus) und ist die
-gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
+ersten 10 % eines Fensters „zu früh“. `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus, Ergebnis des Prüfstands) und ist die
+gemeinsame Stelle für alle Ausgaben. `pruefstand.py` rechnet einmal am Tag im Sammler nach, wie genau jede Regel
+getroffen hätte, und liefert die Breite des Bands (`pruefstand.json`); er importiert aus `forecast.py`, nicht umgekehrt. Einzelheiten: [prognose.md](prognose.md).
 
 ### Anzeigen
 
@@ -84,7 +85,7 @@ gemeinsame Stelle für alle Ausgaben. Einzelheiten: [prognose.md](prognose.md).
 | `scripts/settings_tool.py` | trägt die Statusline in `~/.claude/settings.json` ein oder aus |
 | `install.sh`, `uninstall.sh` | Installation für den aktuellen macOS-Nutzer |
 | `tests/` | Tests mit `unittest` |
-| `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Adapter-Test), `src-tauri/` (Hülle in Rust), `build.sh` |
+| `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Satztext `wochentext.js`, Tests), `src-tauri/` (Hülle in Rust), `build.sh` |
 | `docs/` | diese Dokumentation |
 
 ### Nach der Installation
@@ -98,7 +99,8 @@ erneutem `./install.sh`.
 | `state.json` | letzter bekannter Stand der Limits |
 | `history.sqlite3` | Verlauf, nur Änderungen |
 | `session_history.json` | stündlicher Rhythmus aus den Session-Logs |
-| `collector.json` | Takt und Pausen des Sammlers |
+| `collector.json` | Takt und Pausen des Sammlers, dazu `bench_day`, `bench_error`, `bench_slow` des Prüfstand-Laufs |
+| `pruefstand.json` | Ergebnis des täglichen Prüfstands, [cli.md](cli.md) |
 | `config.json` | Einstellungen (optional), siehe [einstellungen.md](einstellungen.md) |
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
@@ -137,7 +139,8 @@ Die Mac-App legt außerhalb des Datenordners nur an:
 | `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile; Kosten je Projekt, Branch und Rolle (`costs`) |
 | `guard.py` | Bremse für Subagenten (PreToolUse-Hook): effektives Modell, laufende Subagenten, Entscheidung |
 | `mcp.py` | nur lesender MCP-Server auf stdio (JSON-RPC mit Standardbibliothek) über dieselben Funktionen wie die Kommandos |
-| `forecast.py` | Profil, Prognose, Band, Rekonstruktion, Schätzungen, Rhythmus |
+| `forecast.py` | Profil, Prognose (Mischung), Band, `k` und Höhen früherer Wochen, Rekonstruktion, Schätzungen, Rhythmus |
+| `pruefstand.py` | täglicher Prüfstand: Fehler je Regel, Fehler nach Abstand, Abdeckung, Hinweis, `jump_share` |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole, Zahlenformate (Dezimalkomma, Tausenderpunkt) |

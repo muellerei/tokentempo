@@ -38,7 +38,7 @@ Datei: `~/Library/Application Support/tokentempo/config.json`
 | `agent_guard_enabled` | Bremse für Subagenten an/aus, ohne `settings.json` anzufassen | `true` |
 | `agent_parallel_threshold` | ab so vielen laufenden Subagenten fragt die Bremse bei knappem Budget nach | `2` |
 | `agent_min_confidence` | unter dieser Prognose-Konfidenz (0 bis 1) beeinflusst das Budget die Modellwahl nicht | `0.5` |
-| `agent_max_accuracy_error` | Hochstufen nur, wenn der Backtest-Fehler höchstens so viele Prozentpunkte beträgt (0 bis 100) | `10.0` |
+| `agent_max_accuracy_error` | Hochstufen nur, wenn der Backtest-Fehler (`accuracy`, der Fehler der Mischung zur Wochenmitte) höchstens so viele Prozentpunkte beträgt (0 bis 100) | `10.0` |
 | `statusline_warning` | Warnsegment in der Statusline von Claude Code, wenn es knapp wird | `true` |
 
 Zahlen außerhalb des Bereichs lehnt `tokentempo config` ab; in `config.json` gilt dann der Standard. Listen gibt

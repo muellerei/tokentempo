@@ -33,9 +33,9 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
 - **Learns from day one and keeps improving.** On first start, TokenTempo rebuilds a rough weekly rhythm from your
   local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). A week you
   measured counts more than the log estimate, and it counts for the hours it was measured, even if tracking began
-  mid-week. The detail view says what the forecast learned from (measured days, weeks from the logs). The band
-  narrows to your real spread once three past weeks measured the current hour, and a look-back figure ("off by ±X
-  points") appears once enough weeks can be checked. How the forecast improves week by week:
+  mid-week. The detail view puts it in one sentence: where you most likely land at the reset and where in the worst
+  case. The forecast blends what earlier weeks still added with the share you have reached so far, and the band
+  gets tighter with every measured day because a daily check replays each rule on your own weeks. How the forecast improves week by week:
   [docs/prognose.md](docs/prognose.md#wie-die-prognose-mit-jeder-woche-besser-wird) (German).
 - **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
   subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost

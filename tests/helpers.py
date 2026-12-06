@@ -18,6 +18,12 @@ USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 
 SECRET = "geheimer Auftragstext"
 
 
+def shaped_week(resets_at: int, end: float, power: float = 1.0):
+    """Samples of a finished week that gains `end` points following (h / 168) ** power."""
+    start = resets_at - WEEK
+    return [(start + h * 3600, end * (h / 168) ** power, resets_at) for h in range(1, 169)]
+
+
 def iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

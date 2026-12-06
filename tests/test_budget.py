@@ -147,6 +147,14 @@ class FlagTests(unittest.TestCase):
         self.assertFalse(compute(week=fc(**room, accuracy=14.0))["upgrade_allowed"])
         self.assertFalse(compute(week=fc(factor=1.1, accuracy=6.0))["upgrade_allowed"])
 
+    def test_upgrade_reads_only_the_accuracy_value_not_how_it_is_measured(self) -> None:
+        # accuracy is the mean error of the displayed forecast (the mid-week backtest), so a new way of
+        # forecasting changes the value; the limit and the flags derived from it stay as they are
+        room = dict(factor=1.6, status=STATUS_ROOM, confidence=0.7)
+        self.assertTrue(compute(week=fc(**room, accuracy=10.0))["upgrade_allowed"])
+        self.assertFalse(compute(week=fc(**room, accuracy=10.1))["upgrade_allowed"])
+        self.assertTrue(compute(week=fc(**room, accuracy=0.0))["upgrade_allowed"])
+
     def test_missing_week_is_unknown(self) -> None:
         result = budget.compute_budget(snap(week=False, five=True), None, fc(window="five_hour"), None,
                                        Config(), NOW)

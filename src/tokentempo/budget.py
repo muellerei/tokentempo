@@ -291,13 +291,12 @@ def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapsho
     """(weighted tokens, % of the weekly limit) of a typical past week, from the calibration of the forecast.
 
     The calibration (``estimate_log_weeks``) converts the session-log activity of past weeks into percent of
-    the limit with this week's ratio. Both sides are medians over the same weeks. None without calibration.
+    the limit with the forecast's ``k``, so both read the same value. Both sides are medians over the same weeks. None without calibration.
     """
     window = snapshot.windows.get(SEVEN_DAY) if snapshot else None
     if window is None or week is None or not log_hours:
         return None
-    now_h = max(0.0, min(float(WEEK_HOURS), (now - window.starts_at) / 3600))
-    estimates = estimate_log_weeks(log_hours, window.starts_at, week.current_hourly, now_h, [])
+    estimates = estimate_log_weeks(log_hours, window.starts_at, week.k, [])
     values: Sequence[float] = log_hours.get("values") or []
     first_hour = int(log_hours.get("start_hour", 0))
     tokens: List[float] = []

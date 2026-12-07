@@ -3,7 +3,7 @@
 set -euo pipefail
 
 APP_NAME="tokentempo"
-LABEL="io.github.tokentempo.collector"
+LABEL="io.github.muellerei.tokentempo.collector"
 DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 # The Mac app's login item is registered with the system (SMAppService), which only the app itself can
@@ -14,7 +14,7 @@ APP_BUNDLE="$HOME/Applications/$APP_LABEL.app"
 # What the app keeps itself, by bundle identifier: the first-run marker, WebKit storage, caches and
 # the macOS preferences file. The marker must go with --purge, or a fresh install would not switch the
 # login item on again.
-APP_ID="io.github.tokentempo.app"
+APP_ID="io.github.muellerei.tokentempo"
 APP_DIRS=("$HOME/Library/Application Support/$APP_ID" "$HOME/Library/WebKit/$APP_ID" "$HOME/Library/Caches/$APP_ID"
   "$HOME/Library/Preferences/$APP_ID.plist")
 

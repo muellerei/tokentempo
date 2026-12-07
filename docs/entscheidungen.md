@@ -14,7 +14,7 @@
 | 28.11. | Ampel ersetzt durch Richtung (Pfeile) und Pace-Balken mit drei Werten | gefiel in den Entwürfen am besten |
 | 29.11. | Keine To-do-Vorschläge, keine Projektanalyse | ausdrücklicher Wunsch |
 | 29.11. | „Fairer Pace“: Plan folgt dem gelernten Wochenrhythmus | Alleinstellungsmerkmal gegenüber der Konkurrenz |
-| 29.11. | Name **TokenTempo** | Namensrecherche (siehe `recherche/namen-und-konkurrenz.md`) |
+| 29.11. | Name **tokentempo** | Namensrecherche (siehe `recherche/namen-und-konkurrenz.md`) |
 | 29.11. | Erst als Claude-Artefakt-App testen, später über eigenständige Technik entscheiden (am 01.12. und 02.12. gefallen, siehe unten) | schnell ausprobierbar |
 | 29.11. | Kontinuierliches Lernen statt Stufen, Kaltstart aus Session-Logs | „Version, die mit der Zeit besser wird“ |
 | 29.11. | Schätzungen nur als Startbefüllung, gekennzeichnet, durch echte Werte ersetzt | Ehrlichkeit |

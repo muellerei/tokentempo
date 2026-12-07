@@ -24,12 +24,12 @@ Die Prognose stützt sich auf zwei Quellen, die verschiedene Fragen beantworten:
 - **Claude-Code-Verlauf** (Session-Logs der letzten Wochen): zeigt, **wann** in der Woche du arbeitest, etwa
   „montags wenig, mittwochs viel“. Er misst aber Aktivität, nicht den Limit-Stand. Modell-Mix, Nutzung in claude.ai
   und in der Desktop-App fehlen darin. Deshalb zählt jede dieser Wochen nur halb.
-- **Beobachtete Woche:** eine Woche, die TokenTempo von Anfang bis Ende selbst gemessen hat. Sie zeigt, **wie viel
+- **Beobachtete Woche:** eine Woche, die tokentempo von Anfang bis Ende selbst gemessen hat. Sie zeigt, **wie viel
   vom Limit** deine Arbeit tatsächlich kostet, und zählt voll. Sie ersetzt die Woche aus dem Verlauf für denselben
   Zeitraum: Das Wissen wird nicht nur mehr, sondern genauer.
 
 Eine Woche zählt als voll beobachtet, wenn die Messung höchstens 48 Stunden nach Wochenbeginn oder bei höchstens
-10 % Verbrauch begann. Startet TokenTempo mitten in einer Woche, fehlt deren Anfang. Eine solche Woche zählt mit
+10 % Verbrauch begann. Startet tokentempo mitten in einer Woche, fehlt deren Anfang. Eine solche Woche zählt mit
 dem Teil, den sie gemessen hat, und ihr Endstand ist ihre letzte Messung:
 
 - **Rhythmus:** ab der Stunde ihrer ersten Messung trägt sie bei, mit dem Anteil dieser Stunden als Gewicht (eine
@@ -155,7 +155,7 @@ aufgerundet (52,5 gibt 53). Die Kopfzeile zeigt weiter die Spanne `low` bis `hig
 
 ## Kaltstart aus den Session-Logs
 
-- Beim ersten Start (und dann höchstens täglich, bis 5 voll beobachtete Wochen vorliegen) liest TokenTempo `~/.claude/projects/**/*.jsonl` der letzten 12 Wochen.
+- Beim ersten Start (und dann höchstens täglich, bis 5 voll beobachtete Wochen vorliegen) liest tokentempo `~/.claude/projects/**/*.jsonl` der letzten 12 Wochen.
 - Gewicht pro Antwort: `input + output + cache_creation + 0,1 · cache_read`, entdoppelt über `message.id` + `requestId`.
 - Gespeichert werden nur stündliche Summen in `session_history.json`.
 - Daraus entstehen: der Rhythmus (Heatmap), Profil-Wochen (Gewicht 0,5) und die folgenden Schätzungen.

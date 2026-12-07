@@ -2,7 +2,7 @@
 
 ## Grundsätze
 
-- **Alles bleibt lokal.** TokenTempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
+- **Alles bleibt lokal.** tokentempo sendet keine Daten irgendwohin, hat keine Analytik und kein Konto.
 - **Keine Inhalte.** Aus den Claude-Code-Verläufen werden nur Zeitstempel, Token-Zahlen, Modell-ID, Git-Branch (`gitBranch`), die Kennung für Subagenten (`isSidechain`) und das Arbeitsverzeichnis (`cwd`) gelesen, nie Nachrichtentext. Neben Subagenten-Transkripten wird aus `meta.json` nur `agentType` und `toolUseId` gelesen, nie der Auftragstext (`description`). Aus `guard-log.jsonl` liest `costs` nur `toolUseId`, Typ, angeforderte Familie, Lage und Faktor. `tokentempo costs` gibt nur Summen aus und speichert nichts. `tokentempo doctor` liest nur: aus `settings.json` die Einträge für `hooks.PreToolUse`, `permissions.allow` und `statusLine`, aus `~/.claude.json` nur, ob `mcpServers.tokentempo` (user oder Projekt) existiert (nichts sonst, die Datei enthält fremde Daten), aus `guard-log.jsonl` nur `ts`, dazu Existenz des Skill-Links; es gibt keinen dieser Inhalte aus und schreibt nichts (höchstens legt es, wie jedes Kommando, den leeren Datenordner an). Gespeichert werden stündliche Summen und Anteile je Modellfamilie.
 - **MCP-Werkzeuge geben Projektpfade weiter.** `costs` und `reserve` liefern jedem verbundenen Agenten die Projektpfade und Branch-Namen aller Projekte im Fenster samt Token-Summen (kein Nachrichteninhalt). Wurde der Server mit `--scope user` registriert, gilt das für jede Claude-Code-Sitzung, auch in Projekten, die einander nicht sehen sollen.
 - **Die Mac-App liest nur, was `tokentempo json` liefert,** und hat keine Netzverbindung: die Content-Security-Policy der App erlaubt keine Netzquellen. Sie startet nur die feste Liste der Kern-Aufrufe (`json`, `collect --force`, `config api_fallback`), ohne Shell. Eigene Daten der App: die Marke des ersten Starts, die Darstellungs-Einstellungen und der letzte Zustand für die Mitteilung im Speicher der Oberfläche, das Login-Item (siehe unten).
@@ -36,8 +36,8 @@
 
 | Ort | Inhalt |
 |---|---|
-| `~/Library/Application Support/io.github.tokentempo.app/first-run-done` | leere Marke: erster Start schon erfolgt |
-| `~/Library/WebKit/io.github.tokentempo.app`, `~/Library/Caches/io.github.tokentempo.app` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzte Lage für die Mitteilung), Caches von WebKit |
+| `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | leere Marke: erster Start schon erfolgt |
+| `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzte Lage für die Mitteilung), Caches von WebKit |
 | Login-Item beim System (`SMAppService`, in „Anmeldeobjekte“ sichtbar) | nur wenn „Bei Anmeldung starten“ an ist; bei alten Installationen stattdessen `~/Library/LaunchAgents/TokenTempo.plist` bis zum nächsten Start |
 
 Löschen: `./uninstall.sh` entfernt das Login-Item, `./uninstall.sh --purge` zusätzlich die App, ihre eigenen Daten und alle Daten des Kerns.

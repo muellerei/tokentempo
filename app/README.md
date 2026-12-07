@@ -1,7 +1,7 @@
-# TokenTempo Mac-App
+# tokentempo Mac-App
 
 Tauri-Hülle (Tauri 2.13.0) um `ui/index.html`. Der Kern (`tokentempo`) bleibt getrennt installiert; die App ruft ihn nur
-über die Kommandozeile auf (Vertrag: `docs/cli.md`). Sie ist die Oberfläche von TokenTempo und löst das frühere
+über die Kommandozeile auf (Vertrag: `docs/cli.md`). Sie ist die Oberfläche von tokentempo und löst das frühere
 Claude-Artefakt ab.
 
 ## Voraussetzungen

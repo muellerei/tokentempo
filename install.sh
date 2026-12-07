@@ -4,7 +4,7 @@
 set -euo pipefail
 
 APP_NAME="tokentempo"
-LABEL="io.github.tokentempo.collector"
+LABEL="io.github.muellerei.tokentempo.collector"
 DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
 APP_DIR="$DATA_DIR/app"
 BIN="$DATA_DIR/bin/$APP_NAME"
@@ -100,7 +100,7 @@ if [[ "$WITH_SWIFTBAR" == 1 ]]; then
     PLUGIN="$PLUGIN_DIR/tokentempo.2m.sh"
     cat > "$PLUGIN" <<PLUGINSH
 #!/bin/bash
-# <xbar.title>TokenTempo</xbar.title>
+# <xbar.title>tokentempo</xbar.title>
 # <xbar.desc>Claude subscription usage vs. elapsed time, with forecast.</xbar.desc>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
 # <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>

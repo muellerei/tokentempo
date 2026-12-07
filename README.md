@@ -1,4 +1,4 @@
-# TokenTempo
+# tokentempo
 
 Shows how much of your Claude subscription limit (Pro, Max, Ultra) you have used, compared with how much of the
 limit window has passed, right in the macOS menu bar. It forecasts where you will land at the next reset and learns
@@ -30,7 +30,7 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
   - `■ limit reached`
 - **Pace bar.** One bar shows the usage (solid), the fair-pace target (tick) and the forecast at the reset
   (hatched).
-- **Learns from day one and keeps improving.** On first start, TokenTempo rebuilds a rough weekly rhythm from your
+- **Learns from day one and keeps improving.** On first start, tokentempo rebuilds a rough weekly rhythm from your
   local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). A week you
   measured counts more than the log estimate, and it counts for the hours it was measured, even if tracking began
   mid-week. The detail view puts it in one sentence: where you most likely land at the reset and where in the worst

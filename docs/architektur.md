@@ -1,11 +1,11 @@
 # Architektur
 
-Wie TokenTempo heute aufgebaut ist: welche Teile es gibt, wie die Zahlen fließen, wo was liegt und mit welchen
+Wie tokentempo heute aufgebaut ist: welche Teile es gibt, wie die Zahlen fließen, wo was liegt und mit welchen
 Werkzeugen es gebaut ist.
 
 ## Überblick
 
-TokenTempo besteht aus einem **Kern** in Python und mehreren **Anzeigen**, die nur lesen, was der Kern liefert.
+tokentempo besteht aus einem **Kern** in Python und mehreren **Anzeigen**, die nur lesen, was der Kern liefert.
 Der Kern bekommt seine Zahlen auf drei Wegen, speichert sie lokal und rechnet daraus die Prognose.
 
 ```
@@ -154,8 +154,8 @@ Die Mac-App legt außerhalb des Datenordners nur an:
 | `~/Applications/TokenTempo.app` | die gebaute App (`app/build.sh`) |
 | Login-Item (kein Pfad: beim System über `SMAppService` angemeldet) | Einstellung „Bei Anmeldung starten“; Zustand und Umschalten kommen vom System |
 | `~/Library/LaunchAgents/TokenTempo.plist` | nur alte Installationen: frühere Form des Login-Items, wird beim Start umgezogen und gelöscht |
-| `~/Library/Application Support/io.github.tokentempo.app/first-run-done` | Marke des ersten Starts: Ohne sie schaltet die App die Anmeldung einmal ein |
-| `~/Library/WebKit/io.github.tokentempo.app`, `~/Library/Caches/io.github.tokentempo.app` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzter Zustand für die Mitteilung) und Caches |
+| `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | Marke des ersten Starts: Ohne sie schaltet die App die Anmeldung einmal ein |
+| `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzter Zustand für die Mitteilung) und Caches |
 
 `uninstall.sh` entfernt das Login-Item immer, mit `--purge` auch die übrigen Orte der Tabelle.
 
@@ -195,7 +195,7 @@ Beschreibung und Schema: [cli.md](cli.md).
 | Speicher | SQLite (`sqlite3` aus der Standardbibliothek), JSON-Dateien | alles lokal im Datenordner, JSON atomar geschrieben |
 | Zeitsteuerung | launchd (macOS) | LaunchAgent, alle 15 Minuten |
 | Anbindung Claude Code | Statusline-Kommando in `~/.claude/settings.json`, Session-Logs | |
-| Mac-App | HTML, CSS, JavaScript (ohne Bundler, ohne Framework) in einer Tauri-Hülle, Rust | Tauri 2.13.0 mit den Plugins `notification`, `global-shortcut`, `single-instance`, dazu `objc2-service-management` für das Login-Item; nur macOS, lokal gebaut (`app/build.sh`), nur ad hoc signiert mit fester Kennung `io.github.tokentempo.app`, nicht notarisiert; keine Netzquellen (CSP) |
+| Mac-App | HTML, CSS, JavaScript (ohne Bundler, ohne Framework) in einer Tauri-Hülle, Rust | Tauri 2.13.0 mit den Plugins `notification`, `global-shortcut`, `single-instance`, dazu `objc2-service-management` für das Login-Item; nur macOS, lokal gebaut (`app/build.sh`), nur ad hoc signiert mit fester Kennung `io.github.muellerei.tokentempo`, nicht notarisiert; keine Netzquellen (CSP) |
 | Menüleiste alternativ | SwiftBar-Plugin (Shell) | optional |
 | Installation | Bash (`install.sh`, `uninstall.sh`) | nur macOS |
 | Tests | `unittest` | ohne Netz, ohne echte Claude-Daten |

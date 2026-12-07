@@ -15,7 +15,7 @@ cargo tauri build --bundles app
 
 # Quit a running instance (Cmd+Q path first, then by process path).
 if pgrep -f "$dest/Contents/MacOS/" >/dev/null 2>&1; then
-    osascript -e 'tell application id "io.github.tokentempo.app" to quit' >/dev/null 2>&1 || true
+    osascript -e 'tell application id "io.github.muellerei.tokentempo" to quit' >/dev/null 2>&1 || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         pgrep -f "$dest/Contents/MacOS/" >/dev/null 2>&1 || break
         sleep 0.5

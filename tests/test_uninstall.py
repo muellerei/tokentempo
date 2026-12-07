@@ -34,9 +34,9 @@ class UninstallTest(unittest.TestCase):
         self.app = self.home / "Applications/TokenTempo.app"
         self.data = self.home / "Library/Application Support/tokentempo"
         # What the app itself keeps: marker folder, WebKit storage (localStorage) and its caches.
-        self.app_dirs = [self.home / "Library" / sub / "io.github.tokentempo.app"
+        self.app_dirs = [self.home / "Library" / sub / "io.github.muellerei.tokentempo"
                          for sub in ("Application Support", "WebKit", "Caches")]
-        self.prefs = self.home / "Library/Preferences/io.github.tokentempo.app.plist"
+        self.prefs = self.home / "Library/Preferences/io.github.muellerei.tokentempo.plist"
         for d in (self.plist.parent, self.app / "Contents", self.data, self.prefs.parent, *self.app_dirs):
             d.mkdir(parents=True)
         self.prefs.write_text("<plist/>")
@@ -153,7 +153,7 @@ class UninstallTest(unittest.TestCase):
     def test_a_running_app_is_asked_to_quit(self) -> None:
         # Otherwise it keeps showing its last values and writes its data and login item back.
         self.run_script(running="1")
-        self.assertIn('io.github.tokentempo.app" to quit', self.procs.read_text())
+        self.assertIn('io.github.muellerei.tokentempo" to quit', self.procs.read_text())
 
     def test_no_quit_when_the_app_is_not_running(self) -> None:
         self.run_script()

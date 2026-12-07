@@ -20,7 +20,7 @@ Grundsatz: **Lokales zuerst, Netzwerk nur als seltener letzter Ausweg, keine dop
 
 ### Warum 44 statt 45?
 
-Am 29.11. zeigte die Statusline 44 %, `/usage` (damals noch ein Ausweichweg) und der Endpunkt 45 % (Endpunkt mit Nachkommastellen, z. B. 45,2). Die Statusline-Werte sind ganzzahlig und hinken etwas hinterher. Mit Rang 2 übernimmt TokenTempo den genaueren Wert aus dem Cache, ohne selbst abzufragen.
+Am 29.11. zeigte die Statusline 44 %, `/usage` (damals noch ein Ausweichweg) und der Endpunkt 45 % (Endpunkt mit Nachkommastellen, z. B. 45,2). Die Statusline-Werte sind ganzzahlig und hinken etwas hinterher. Mit Rang 2 übernimmt tokentempo den genaueren Wert aus dem Cache, ohne selbst abzufragen.
 
 Die Prozente gelten für das **ganze Konto**, also auch für Nutzung in claude.ai und der Desktop-App. Nur die Aktualität hängt davon ab, ob Claude Code benutzt wird.
 
@@ -28,7 +28,7 @@ Die Prozente gelten für das **ganze Konto**, also auch für Nutzung in claude.a
 
 - Claude Code übergibt nach jeder Antwort ein JSON an den eingestellten Statusline-Befehl. Darin: `rate_limits.five_hour` und `rate_limits.seven_day` mit `used_percentage` und `resets_at` (Unix-Sekunden).
 - Nur für Pro/Max/Ultra-Abos und erst nach der ersten Antwort einer Sitzung.
-- Eine bestehende Statusline bleibt erhalten: TokenTempo verarbeitet das JSON und reicht es an den alten Befehl weiter (Verkettung, `chain_statusline_command`).
+- Eine bestehende Statusline bleibt erhalten: tokentempo verarbeitet das JSON und reicht es an den alten Befehl weiter (Verkettung, `chain_statusline_command`).
 - Geschrieben wird nur bei Änderung oder spätestens alle 5 Minuten.
 
 ### Mehrere Sitzungen
@@ -37,7 +37,7 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 
 ## Rang 2: Cache anderer Skripte
 
-- Liste in `shared_caches`, Vorgabe `["/tmp/claude-usage-cache.json"]`. TokenTempo liest nur, schreibt nie.
+- Liste in `shared_caches`, Vorgabe `["/tmp/claude-usage-cache.json"]`. tokentempo liest nur, schreibt nie.
 - Erwartet wird die rohe Antwort des Usage-Endpunkts (`seven_day.utilization`, `resets_at`, ebenso `five_hour`).
 - Als Messzeit gilt die Änderungszeit der Datei. Ältere Dateien als `stale_after_minutes` (30 min), unbekannter Inhalt oder schon abgelaufene Fenster werden ignoriert. Bei mehreren Dateien gewinnt die frischeste.
 - Hinweis: Manche Skripte setzen die Änderungszeit auch bei fehlgeschlagener Abfrage neu (`touch`). Dann wirkt der Cache frischer, als er ist; durch die Regel „höherer Wert gewinnt“ schadet das nicht.
@@ -45,13 +45,13 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 ## Rang 3: Usage-Endpunkt (aus)
 
 - Header `anthropic-beta: oauth-2025-04-20`, Token aus dem Schlüsselbund-Eintrag `Claude Code-credentials`.
-- Das Token wird nie erneuert; ist es abgelaufen, wartet TokenTempo, bis Claude Code es erneuert.
+- Das Token wird nie erneuert; ist es abgelaufen, wartet tokentempo, bis Claude Code es erneuert.
 - Bei HTTP 429 mindestens 60 Minuten Pause.
 - Abgleich (`api_crosscheck`, an, wenn `api_fallback` an ist): auch bei frischer Statusline alle 15 min abfragen, damit der genauere Wert gilt. Entfällt, solange ein frischer Cache (Rang 2) da ist.
 
 ## Sammler (launchd)
 
-- `io.github.tokentempo.collector`, alle 15 Minuten, mit eigener Pause bei Fehlern (verdoppelt bis 240 min).
+- `io.github.muellerei.tokentempo.collector`, alle 15 Minuten, mit eigener Pause bei Fehlern (verdoppelt bis 240 min).
 - Liest zuerst die Caches (Rang 2). Fragt nichts im Netz ab, wenn Statusline oder Cache frisch sind (< 30 min) oder der Mac länger als 30 Minuten unbenutzt ist.
 - Startet einmal täglich den Kaltstart aus den Session-Logs, solange weniger als 5 voll beobachtete Wochen vorliegen.
 - Rechnet einmal täglich den Prüfstand (`benchmark.json`, [cli.md](cli.md)), nach jedem Lauf außer „waiting“. Ein Fehler oder ein Lauf über 5 Sekunden hält den Sammler nicht auf.

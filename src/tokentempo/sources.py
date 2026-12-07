@@ -17,7 +17,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 OAUTH_BETA_HEADER = "oauth-2025-04-20"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
-USER_AGENT = "TokenTempo/0.1"
+USER_AGENT = "tokentempo/0.1"
 HTTP_TIMEOUT_SECONDS = 10
 
 

@@ -33,11 +33,11 @@ class InstallTest(unittest.TestCase):
         # macOS lists a background item under the file name of its program; a bare interpreter showed as "python3".
         self.install()
         wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
-        with open(self.home / "Library/LaunchAgents/io.github.tokentempo.collector.plist", "rb") as f:
+        with open(self.home / "Library/LaunchAgents/io.github.muellerei.tokentempo.collector.plist", "rb") as f:
             plist = plistlib.load(f)
         self.assertEqual(plist["ProgramArguments"], [str(wrapper), "collect"])
         self.assertTrue(wrapper.is_file() and os.access(wrapper, os.X_OK))
-        self.assertEqual(plist["Label"], "io.github.tokentempo.collector")
+        self.assertEqual(plist["Label"], "io.github.muellerei.tokentempo.collector")
         self.assertEqual(plist["StartInterval"], 900)
 
 

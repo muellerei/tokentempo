@@ -99,8 +99,8 @@ bash ~/Documents/muellerei/tokentempo/uninstall.sh --purge  # alles löschen
 
 `uninstall.sh` beendet eine laufende Mac-App, entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App
 (es ist beim System angemeldet; die App meldet sich mit `--unregister-login-item` selbst ab, bei alten Installationen entfällt zusätzlich `~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
-eigenen Daten der App (`io.github.tokentempo.app` unter `Application Support`, `WebKit` und `Caches` sowie
-`~/Library/Preferences/io.github.tokentempo.app.plist`: Marker für den ersten Start, Darstellungs-Einstellungen und die Position
+eigenen Daten der App (`io.github.muellerei.tokentempo` unter `Application Support`, `WebKit` und `Caches` sowie
+`~/Library/Preferences/io.github.muellerei.tokentempo.plist`: Marker für den ersten Start, Darstellungs-Einstellungen und die Position
 des Menüleisten-Eintrags). Die Abschlussmeldung nennt beides. MCP-Server, Skill-Link und Bremse hast du von Hand
 eingerichtet (siehe oben), also nimmst du sie auch von Hand zurück:
 

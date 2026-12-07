@@ -443,5 +443,5 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
     body.append(f'<footer><span>{_e(source_text(t, snapshot, now))}</span><span>{_e(t("local_only"))}</span></footer>')
     return (f'<!doctype html><html lang="{t.language}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>TokenTempo</title><style>{CSS}</style></head><body>{SHARED_DEFS}<main>'
+            f'<title>tokentempo</title><style>{CSS}</style></head><body>{SHARED_DEFS}<main>'
             + "".join(body) + "</main></body></html>")

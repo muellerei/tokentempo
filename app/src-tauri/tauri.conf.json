@@ -22,5 +22,10 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; style-src-attr 'unsafe-inline'"
     }
   },
-  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.png"],
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.0" }
+  }
 }

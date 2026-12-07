@@ -43,7 +43,7 @@ fn dependencies_are_tauri_serde_and_the_official_plugins() {
         "serde_json",
         "tauri-plugin-notification",
         "tauri-plugin-global-shortcut",
-        "tauri-plugin-autostart",
+        "objc2-service-management",
         "tauri-plugin-single-instance",
     ];
     for n in &names {

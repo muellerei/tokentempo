@@ -6,7 +6,8 @@ APP_NAME="tokentempo"
 LABEL="io.github.tokentempo.collector"
 DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-# The Mac app's login item: the autostart plugin writes <product name>.plist, label = product name.
+# The Mac app's login item is registered with the system (SMAppService), which only the app itself can
+# undo. Installations from before that wrote <product name>.plist, label = product name.
 APP_LABEL="TokenTempo"
 APP_PLIST="$HOME/Library/LaunchAgents/$APP_LABEL.plist"
 APP_BUNDLE="$HOME/Applications/$APP_LABEL.app"
@@ -31,11 +32,35 @@ fi
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 rm -f "$PLIST"
 
-# Unload the login item only when launchd has it loaded from this very file.
+# Old installations: unload the login item only when launchd has it loaded from this very file.
 if launchctl print "gui/$(id -u)/$APP_LABEL" 2>/dev/null | grep -qF "path = $APP_PLIST"; then
   launchctl bootout "gui/$(id -u)/$APP_LABEL" 2>/dev/null || true
 fi
 rm -f "$APP_PLIST"
+
+# Unregister the system login item through the app (it is not running any more, and the switch acts
+# before the single-instance check). A build from before the switch existed ignores it and opens the
+# app normally, so the call gets a time limit. A failure is reported, not fatal.
+UNREGISTER_HINT="Could not unregister the login item; remove TokenTempo under System Settings > General > Login Items."
+if [[ -x "$APP_BUNDLE/Contents/MacOS/tokentempo-app" ]]; then
+  "$APP_BUNDLE/Contents/MacOS/tokentempo-app" --unregister-login-item &
+  app_pid=$!
+  for _ in $(seq 50); do
+    kill -0 "$app_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$app_pid" 2>/dev/null; then
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    echo "$UNREGISTER_HINT" >&2
+  elif ! wait "$app_pid"; then
+    echo "$UNREGISTER_HINT" >&2
+  fi
+elif [[ -e "$HOME/Library/Application Support/$APP_ID/first-run-done" ]]; then
+  # The app is gone but ran once, so it probably registered its login item, which then stays in the
+  # system settings with nobody left to remove it. Must run before --purge deletes the marker.
+  echo "$UNREGISTER_HINT" >&2
+fi
 
 if [[ -f "$DATA_DIR/app/settings_tool.py" ]]; then
   /usr/bin/env python3 "$DATA_DIR/app/settings_tool.py" uninstall "$HOME/.claude/settings.json" "" "$DATA_DIR/config.json" || true

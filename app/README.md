@@ -6,6 +6,7 @@ Claude-Artefakt ab.
 
 ## Voraussetzungen
 
+- macOS 13 oder neuer (das Login-Item braucht `SMAppService`).
 - Der Kern ist installiert (`install.sh`, siehe `docs/installation.md`). Ohne ihn zeigt die App Beispieldaten und den Befehl dafür.
 - Rust (`cargo`, `rustc`) und die Tauri-Kommandozeile: `cargo install tauri-cli`. Versionen: `cargo tauri --version`,
   Bibliotheken in `src-tauri/Cargo.lock`.
@@ -17,6 +18,10 @@ Claude-Artefakt ab.
 Baut die App, beendet eine laufende Instanz und kopiert sie nach `~/Applications/TokenTempo.app`.
 Bei einem Fehler bricht das Skript ab, die installierte App bleibt unverändert. Danach per Doppelklick
 oder `open ~/Applications/TokenTempo.app` starten. Eine Änderung an `ui/index.html` wirkt nach erneutem `app/build.sh`.
+
+Der Bau signiert die App ad hoc mit der Bundle-ID als Kennung (`signingIdentity: "-"` in `tauri.conf.json`).
+Ohne das trägt jede Binärdatei eine neue Kennung aus ihrem Hash, und das Login-Item hinge nach dem nächsten Bau an
+einer veralteten Kennung.
 
 Tests:
 
@@ -31,11 +36,11 @@ Tests:
 - `src-tauri/src/core.rs`: feste Liste der Kern-Aufrufe, ohne Shell, mit Zeitlimit und Prozessgruppe (ohne Tauri, testbar)
 - `src-tauri/src/commands.rs`: dünne Tauri-Befehle; `lib.rs` baut die App (Plugins, Menü, Takt, erster Start)
 - `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: Menüleisten-Eintrag und Fenster unter dem Symbol; `system.rs`: Dock-Abzeichen, Mitteilung, Kürzel `⌥⇧T`; `appmenu.rs`: App-Menü
-- `src-tauri/src/ticker.rs`: Aktualisierung alle 3 Minuten, auch bei verborgenem Fenster; `autostart.rs`: Regel für den ersten Start
+- `src-tauri/src/ticker.rs`: Aktualisierung alle 3 Minuten, auch bei verborgenem Fenster; `autostart.rs`: Login-Item über `SMAppService` (Regel für den ersten Start, Umzug der alten Plist, Schalter `--unregister-login-item`)
 - `src-tauri/tests/`: Kern-Aufruf gegen ein Test-Programm (`core_cli.rs`) und Rechte der App (`capabilities.rs`)
-- Plugins: `notification`, `global-shortcut`, `autostart`, `single-instance`; Rechte in `src-tauri/capabilities/default.json`
+- Plugins: `notification`, `global-shortcut`, `single-instance` (Login-Item direkt über `objc2-service-management`); Rechte in `src-tauri/capabilities/default.json`
 - Fenster 480 × 820 ohne Rahmen; `⌘W` verbirgt, Dock-Klick holt es zurück, `⌘Q` beendet; ein zweiter Start holt das Fenster der laufenden App nach vorn
-- Login-Item: beim ersten Start an; `uninstall.sh` entfernt es, mit `--purge` auch die App
+- Login-Item: beim ersten Start an (System-Login-Item „TokenTempo“); `uninstall.sh` meldet es über die App ab, mit `--purge` auch die App
 
 ## Hinweise
 

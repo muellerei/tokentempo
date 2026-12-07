@@ -53,6 +53,11 @@ class UninstallTest(unittest.TestCase):
         r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
         return r.stdout
 
+    def stderr_of_run(self, *args: str) -> str:
+        env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", LOADED: "", RUNNING: ""}
+        r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
+        return r.stderr
+
     def bootouts(self) -> list:
         return [l for l in (self.log.read_text().splitlines() if self.log.exists() else []) if l.startswith("bootout")]
 
@@ -64,6 +69,58 @@ class UninstallTest(unittest.TestCase):
         self.assertIn("login item", out)
         self.assertIn(str(self.app), out)
         self.assertIn(str(self.data), out)
+
+    def fake_app_binary(self, exit_code: int) -> Path:
+        calls = Path(self.tmp.name) / "app-calls.log"
+        exe = self.app / "Contents/MacOS/tokentempo-app"
+        exe.parent.mkdir(parents=True)
+        exe.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\nexit {exit_code}\n')
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        return calls
+
+    def test_the_app_unregisters_its_system_login_item(self) -> None:
+        # Only the app can undo an SMAppService registration; the shell has no way to.
+        calls = self.fake_app_binary(0)
+        self.run_script()
+        self.assertEqual(calls.read_text().split(), ["--unregister-login-item"])
+
+    def test_a_failed_unregister_is_reported_but_not_fatal(self) -> None:
+        self.fake_app_binary(1)
+        self.run_script()
+        self.assertFalse(self.plist.exists())
+
+    def test_an_app_that_ignores_the_switch_is_stopped_and_the_old_plist_still_goes(self) -> None:
+        # A build from before the switch existed opens the app normally and never returns.
+        exe = self.app / "Contents/MacOS/tokentempo-app"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/bin/sh\nexec sleep 60\n")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+        env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", LOADED: "", RUNNING: ""}
+        # Own session, so a hanging script and its app can be killed together and nothing stays behind.
+        p = subprocess.Popen(["/bin/bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            _, err = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, 9)
+            p.communicate()
+            self.fail("uninstall.sh hung on an app that ignores --unregister-login-item")
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(self.plist.exists())
+        self.assertIn("System Settings", err)
+
+    def test_a_deleted_app_that_had_run_still_gets_the_manual_hint(self) -> None:
+        # The marker proves the app ran and probably registered its login item, which stays in the
+        # system settings once the app is gone.
+        self.assertTrue((self.app_dirs[0] / "first-run-done").exists())
+        self.assertIn("System Settings", self.stderr_of_run())
+
+    def test_the_hint_survives_purge(self) -> None:
+        self.assertIn("System Settings", self.stderr_of_run("--purge"))
+
+    def test_no_hint_when_the_app_never_ran(self) -> None:
+        (self.app_dirs[0] / "first-run-done").unlink()
+        self.assertNotIn("System Settings", self.stderr_of_run())
 
     def test_without_purge_the_apps_own_folders_stay(self) -> None:
         self.run_script()

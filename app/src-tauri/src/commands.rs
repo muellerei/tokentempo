@@ -1,9 +1,8 @@
 //! Thin Tauri commands: they only call modules without a Tauri dependency.
 
 use crate::core;
-use crate::{appmenu, menu, system, tray, window};
+use crate::{appmenu, autostart, menu, system, tray, window};
 use serde_json::{json, Value};
-use tauri_plugin_autostart::ManagerExt;
 
 /// Runs one of the fixed core calls. A rejected argument list is an error.
 #[tauri::command]
@@ -76,16 +75,15 @@ pub fn app_menu_set(app: tauri::AppHandle, items: Value) -> Result<(), String> {
     appmenu::set(&app, &items)
 }
 
-/// State of the login item as the system reports it.
+/// State of the login item as the system reports it (only `Enabled` counts as on).
 #[tauri::command]
-pub fn autostart_get(app: tauri::AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+pub fn autostart_get() -> bool {
+    autostart::LoginItem::is_enabled()
 }
 
 /// Switches the login item on or off and returns the state the system reports afterwards.
 #[tauri::command]
-pub fn autostart_set(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
-    let a = app.autolaunch();
-    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
-    a.is_enabled().map_err(|e| e.to_string())
+pub fn autostart_set(on: bool) -> Result<bool, String> {
+    if on { autostart::LoginItem::enable() } else { autostart::LoginItem::disable() }?;
+    Ok(autostart::LoginItem::is_enabled())
 }

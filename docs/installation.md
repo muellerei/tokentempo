@@ -4,7 +4,7 @@
 
 - macOS mit Python 3.9+ (Xcode Command Line Tools oder Homebrew).
 - Claude Code mit Pro-, Max- oder Ultra-Abo, im Terminal benutzt.
-- Für die Mac-App: Rust (`rustc` 1.94.0 beim Bau der ersten Fassung) und die Tauri-Kommandozeile (`cargo install tauri-cli`, 2.13.0). Die App wird lokal gebaut, nicht verteilt.
+- Für die Mac-App: macOS 13 oder neuer (das Login-Item braucht `SMAppService`), Rust (`rustc` 1.94.0 beim Bau der ersten Fassung) und die Tauri-Kommandozeile (`cargo install tauri-cli`, 2.13.0). Die App wird lokal gebaut, nicht verteilt.
 
 ## Kern installieren oder aktualisieren
 
@@ -77,7 +77,7 @@ Doppelklick oder `open ~/Applications/TokenTempo.app` starten; die Version steht
   Nachfrage ab.
 - **Dock-Abzeichen:** Fehlt es, in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“
   einschalten.
-- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen.
+- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen. Der Eintrag steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte“ als „TokenTempo“. Eine ältere Installation mit `~/Library/LaunchAgents/TokenTempo.plist` wird beim nächsten Start umgezogen: Die App meldet sich beim System an und löscht die Datei.
 - **Fehlt der Kern,** zeigt die App Beispieldaten und den Terminalbefehl für den Installer. Aus der App heraus richtet
   sie nichts ein (macOS schützt den Dokumente-Ordner).
 - **Das SwiftBar-Plugin bleibt optional.** Läuft es neben der App, gibt es zwei Menüleisten-Einträge (siehe
@@ -96,7 +96,7 @@ bash ~/Documents/muellerei/tokentempo/uninstall.sh --purge  # alles löschen
 ```
 
 `uninstall.sh` beendet eine laufende Mac-App, entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App
-(`~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
+(es ist beim System angemeldet; die App meldet sich mit `--unregister-login-item` selbst ab, bei alten Installationen entfällt zusätzlich `~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
 eigenen Daten der App (`io.github.tokentempo.app` unter `Application Support`, `WebKit` und `Caches` sowie
 `~/Library/Preferences/io.github.tokentempo.app.plist`: Marker für den ersten Start, Darstellungs-Einstellungen und die Position
 des Menüleisten-Eintrags). Die Abschlussmeldung nennt beides. MCP-Server, Skill-Link und Bremse hast du von Hand

@@ -58,6 +58,8 @@ echo "Installed to $APP_DIR"
 echo "Start history from Claude Code session logs: $("$BIN" bootstrap --force || echo skipped)"
 
 # 2. Background collector (launchd, every 15 minutes; it backs off on its own)
+# Run it through the wrapper: macOS lists the background item under the file name of the
+# program, and with the interpreter there it showed up as "python3".
 mkdir -p "$(dirname "$PLIST")"
 cat > "$PLIST" <<PLISTXML
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,8 +69,7 @@ cat > "$PLIST" <<PLISTXML
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PYTHON</string>
-    <string>$APP_DIR/cli.py</string>
+    <string>$BIN</string>
     <string>collect</string>
   </array>
   <key>StartInterval</key><integer>900</integer>

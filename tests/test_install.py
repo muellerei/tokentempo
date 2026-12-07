@@ -1,0 +1,45 @@
+"""install.sh in an isolated HOME; launchctl is a shim, so nothing outside the temp HOME is touched."""
+import os
+import plistlib
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.home = root / "home"
+        self.home.mkdir()
+        shims = root / "bin"
+        shims.mkdir()
+        self.launchctl_log = root / "launchctl.log"
+        shim = shims / "launchctl"
+        shim.write_text(f'#!/bin/sh\necho "$@" >> "{self.launchctl_log}"\nexit 0\n')
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        self.env = {"HOME": str(self.home), "PATH": f"{shims}:/usr/bin:/bin"}
+
+    def install(self) -> None:
+        subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline", "--no-swiftbar"],
+                       env=self.env, capture_output=True, text=True, check=True)
+
+    def test_collector_runs_through_the_wrapper(self) -> None:
+        # macOS lists a background item under the file name of its program; a bare interpreter showed as "python3".
+        self.install()
+        wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
+        with open(self.home / "Library/LaunchAgents/io.github.tokentempo.collector.plist", "rb") as f:
+            plist = plistlib.load(f)
+        self.assertEqual(plist["ProgramArguments"], [str(wrapper), "collect"])
+        self.assertTrue(wrapper.is_file() and os.access(wrapper, os.X_OK))
+        self.assertEqual(plist["Label"], "io.github.tokentempo.collector")
+        self.assertEqual(plist["StartInterval"], 900)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,8 @@ bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar
 
 Das Skript kopiert den Kern nach `~/Library/Application Support/tokentempo/app`, legt `bin/tokentempo` an, baut den Kaltstart aus den Session-Logs, plant den Sammler (launchd) ein und trägt die Statusline in `~/.claude/settings.json` ein (mit Sicherung `.bak-tokentempo`, bestehende Statusline wird verkettet). Nach jeder Änderung am Kern erneut ausführen.
 
+Der Sammler steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte > Im Hintergrund erlauben“ als „tokentempo“ (ohne Signatur als Objekt eines unbekannten Entwicklers). Ältere Installationen zeigen „python3“, bis `install.sh` erneut läuft.
+
 Optionen: `--no-statusline`, `--no-swiftbar` (ohne diese Option wird das SwiftBar-Plugin eingerichtet, falls SwiftBar vorhanden ist).
 
 ## MCP-Server und Skill für Agenten

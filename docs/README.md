@@ -17,6 +17,7 @@ Stand: 07.12.2026 · App-Version 16 (Mac-App mit Tauri 2.13.0, Anzeige in den Ei
 | [installation.md](installation.md) | Installation von Kern und Mac-App, Update, Deinstallation, Fehlerbehebung |
 | [architektur.md](architektur.md) | Aufbau des Codes (Kern und Mac-App) und der Dateien, Technologiestack |
 | [cli.md](cli.md) | Kommandozeile, Felder von `json` (Vertrag zwischen Kern und Mac-App), Schema von `budget.json` für Agenten und von `pruefstand.json` |
+| [mcp.md](mcp.md) | MCP-Server für Agenten (englisch): wozu er dient, Registrierung, Werkzeuge, Beispiele |
 | [entscheidungen.md](entscheidungen.md) | Entscheidungshistorie und offene Punkte |
 
 ## In einem Satz pro Teil

@@ -319,39 +319,20 @@ Nur lesender MCP-Server auf stdio, JSON-RPC 2.0 je Zeile, handgeschrieben mit de
 bräuchte Python 3.10, der Installer sichert nur 3.9 zu). Jedes Werkzeug liefert dasselbe JSON wie das passende
 Kommando:
 
-| Werkzeug | Inhalt | wie |
-|---|---|---|
-| `budget_status` | Budgetlage für Agenten | `budget --json` |
-| `rhythm` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten | Feld `rhythm` von `json` |
-| `costs` | Kosten je Projekt, Branch und Rolle der letzten 14 Tage, kompakt; Eingabe `limit`, `project`, `branch` (alle optional) | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
-| `baseline_compare` | Modellanteile jetzt neben der Baseline (Eingabe `days`, Standard: Fenster der Baseline); ohne brauchbare Baseline `status` `no_baseline` oder `invalid_baseline` | `costs --compare-baseline --json [--days N]` |
-| `guard_stats` | Rückblick auf die Bremse der letzten 7 Tage (Eingabe `days`, höchstens 35); ohne Starts steht überall 0 | `guard-stats --json [--days N]` |
-| `reserve` | Wochenfaktor nach einem Verbrauch; Eingabe `reserve` (Prozentpunkte) oder `branch` (mit optional `project`, `days`) | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
+| Werkzeug | wie |
+|---|---|
+| `budget_status` | `budget --json` |
+| `rhythm` | Feld `rhythm` von `json` |
+| `costs` | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
+| `baseline_compare` | `costs --compare-baseline --json [--days N]` |
+| `guard_stats` | `guard-stats --json [--days N]` |
+| `reserve` | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
 
-`reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück.
+`reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück. `guard_stats` liefert ohne Starts überall 0, `rhythm` kommt auch ohne aktuellen Stand.
 `budget_status` und `reserve` erneuern
 wie `budget --json` den Cache `budget.json`, wenn er veraltet ist; sonst ändert der Server nichts. Die Lesart für Agenten
 steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
-(`instructions`). Registrierung: [installation.md](installation.md).
-
-### Wozu die Werkzeuge dienen
-
-Der Server beantwortet einem Agenten Fragen, die er sonst nur schätzen könnte. Jede Antwort ist ein Hinweis, keine
-Vorschrift. Ob die Budgetlage eine Entscheidung ändern darf, sagt `decision_allowed`.
-
-- **`budget_status`:** vor einer Modellwahl oder dem Start weiterer Subagenten. Beispiel: Ein Auftrag erlaubt
-  `Stufe: sonnet|opus`. Der Director nimmt `opus` nur, wenn die Woche `room` meldet und `upgrade_allowed` gesetzt
-  ist, und bei `ease` den günstigeren Wert.
-- **`reserve`:** bevor eine große Arbeit beginnt. Beispiel: „Passt ein Feature wie `feature/x` noch in diese
-  Woche?“ `branch` schätzt den Anteil aus dem Verbrauch dieses Branches. `reserve` mit festen Prozentpunkten
-  prüft eine eigene Annahme.
-- **`costs`:** nach einer Arbeit oder für einen Rückblick. Beispiel: „Welche Rolle und welche Modellfamilie haben
-  in `feature/x` die meisten Tokens verbraucht?“ Mit `project` und `branch` eingegrenzt, ohne Eingabe die größten
-  Posten der letzten 14 Tage.
-- **`guard_stats`:** für den Rückblick auf die Steuerung. Beispiel: „Wie oft hat die Bremse in den letzten 4 Wochen
-  nachgefragt, und bei welcher Modellfamilie?“ `days` bis 35.
-- **`rhythm`:** um Arbeit zeitlich zu planen. Beispiel: „Wann bin ich in der Woche gewöhnlich wenig aktiv?“ Ein
-  langer Lauf passt dann in eine ruhige Stunde, statt mit der eigenen Spitze zusammenzufallen.
+(`instructions`). Wozu jedes Werkzeug dient, seine Eingaben und Beispiele: [mcp.md](mcp.md). Registrierung: [installation.md](installation.md).
 
 ### `rhythm`: Felder
 

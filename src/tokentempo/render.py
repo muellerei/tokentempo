@@ -361,7 +361,7 @@ def costs_section(t: Translator, data: dict) -> str:
 
 
 def source_text(t: Translator, snapshot: Snapshot, now: float) -> str:
-    name = t({"statusline": "source.statusline", "usage-probe": "source.probe", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
+    name = t({"statusline": "source.statusline", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
     return f"{name} · {t('source.age', age=t.duration(now - snapshot.observed_at))}"
 
 

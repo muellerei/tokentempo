@@ -8,9 +8,8 @@ Grundsatz: **Lokales zuerst, Netzwerk nur als seltener letzter Ausweg, keine dop
 |---|---|---|---|---|
 | 1 | **Statusline von Claude Code** (`rate_limits` im Statusline-JSON) | nach jeder Antwort einer Claude-Code-Sitzung | nein (Claude Code liefert die Werte ohnehin mit) | ganze Prozent, läuft etwa 1 Punkt hinterher |
 | 2 | **Cache anderer Statusline-Skripte** (z. B. `/tmp/claude-usage-cache.json`) | bei jedem Sammler-Lauf (alle 15 min), nur wenn die Datei jünger als 30 min ist | nein, nur Datei lesen | Nachkommastellen, so aktuell wie das fremde Skript |
-| 3 | **`claude -p "/usage"`** | nur wenn 1 und 2 seit 30 min nichts Frisches liefern, höchstens stündlich, nicht bei Leerlauf | ja, eine Anfrage von Claude Code selbst (keine Tokens) | ganze Prozent |
-| 4 | **Usage-Endpunkt** (opt-in, `api_fallback`) | wenn 1–3 nichts lieferten; als 15-Minuten-Abgleich nur, wenn kein frischer Cache (2) da ist | ja | Nachkommastellen |
-| 5 | **Letzter Stand** | immer | nein | mit Alter angezeigt |
+| 3 | **Usage-Endpunkt** (opt-in, `api_fallback`) | wenn 1 und 2 nichts lieferten; als 15-Minuten-Abgleich nur, wenn kein frischer Cache (2) da ist | ja | Nachkommastellen |
+| 4 | **Letzter Stand** | immer | nein | mit Alter angezeigt |
 
 ### Wer gewinnt bei Widerspruch?
 
@@ -21,7 +20,7 @@ Grundsatz: **Lokales zuerst, Netzwerk nur als seltener letzter Ausweg, keine dop
 
 ### Warum 44 statt 45?
 
-Am 29.11. zeigte die Statusline 44 %, `/usage` und der Endpunkt 45 % (Endpunkt mit Nachkommastellen, z. B. 45,2). Die Statusline-Werte sind ganzzahlig und hinken etwas hinterher. Mit Rang 2 übernimmt TokenTempo den genaueren Wert aus dem Cache, ohne selbst abzufragen.
+Am 29.11. zeigte die Statusline 44 %, `/usage` (damals noch ein Ausweichweg) und der Endpunkt 45 % (Endpunkt mit Nachkommastellen, z. B. 45,2). Die Statusline-Werte sind ganzzahlig und hinken etwas hinterher. Mit Rang 2 übernimmt TokenTempo den genaueren Wert aus dem Cache, ohne selbst abzufragen.
 
 Die Prozente gelten für das **ganze Konto**, also auch für Nutzung in claude.ai und der Desktop-App. Nur die Aktualität hängt davon ab, ob Claude Code benutzt wird.
 
@@ -43,16 +42,7 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 - Als Messzeit gilt die Änderungszeit der Datei. Ältere Dateien als `stale_after_minutes` (30 min), unbekannter Inhalt oder schon abgelaufene Fenster werden ignoriert. Bei mehreren Dateien gewinnt die frischeste.
 - Hinweis: Manche Skripte setzen die Änderungszeit auch bei fehlgeschlagener Abfrage neu (`touch`). Dann wirkt der Cache frischer, als er ist; durch die Regel „höherer Wert gewinnt“ schadet das nicht.
 
-## Rang 3: `/usage`
-
-- Aufruf: `claude -p "/usage" --output-format json --no-session-persistence --safe-mode` (ohne `--safe-mode`, falls die CLI die Option nicht kennt).
-- Läuft in einem leeren Arbeitsordner unter Application Support, mit minimaler Umgebung (`HOME`, `USER`, `TMPDIR`, `PATH`, `LANG`, `NO_COLOR`), damit keine Projekt-Einstellungen oder Sitzungsvariablen hineinwirken.
-- Ausgewertet werden „Current session“ und „Current week (all models)“ samt Reset-Zeit und Zeitzone, sowohl einzeilig („…: 45% used · resets …“) als auch in der Blockform der interaktiven Ansicht (Überschrift, Balkenzeile mit „45% used“, Zeile „Resets …“).
-- `/usage` fragt die Werte selbst bei Anthropic ab (sichtbar an „Couldn't refresh usage data“, wenn das scheitert). Deshalb nur selten.
-- **Kostenschutz:** Meldet das JSON `num_turns > 0` oder `total_cost_usd > 0`, schaltet TokenTempo den Ausweichweg dauerhaft ab und zeigt den Grund in den Einstellungen.
-- Wird die Ausgabe nicht erkannt (z. B. nach einem Claude-Code-Update), wird nichts erfunden; der Fehler steht in den Einstellungen.
-
-## Rang 4: Usage-Endpunkt (aus)
+## Rang 3: Usage-Endpunkt (aus)
 
 - Header `anthropic-beta: oauth-2025-04-20`, Token aus dem Schlüsselbund-Eintrag `Claude Code-credentials`.
 - Das Token wird nie erneuert; ist es abgelaufen, wartet TokenTempo, bis Claude Code es erneuert.

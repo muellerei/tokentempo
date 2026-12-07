@@ -319,14 +319,17 @@ test("index.html: start() listens for the desktop event and refreshes only on th
   assert.deepEqual(calls, [false]);
 });
 
-test("index.html: the four calls use argument lists", () => {
+test("index.html: the three calls use argument lists", () => {
   for (const call of ['core(["json"])', 'core(["collect", "--force"])',
-    'core(["config", "usage_probe", t.checked ? "on" : "off"])',
     'core(["config", "api_fallback", on ? "on" : "off"])']) {
     assert.ok(html.includes(call), `${call} missing`);
   }
   assert.ok(html.includes("desktop.coreInstalled()"));
   assert.ok(html.includes("!desktop.core"));
+});
+
+test("index.html: the removed /usage probe has no call, checkbox or source label", () => {
+  assert.ok(!/usage_probe|usage-probe|probeNote/.test(html));
 });
 
 test("index.html: setup hint is the terminal command without a button", () => {

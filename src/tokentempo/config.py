@@ -30,10 +30,6 @@ class Config:
     # With api_fallback on: also cross-check fresh statusline data every poll and keep the
     # higher value (the endpoint reports decimals, the statusline whole and slightly lagging numbers).
     api_crosscheck: bool = True
-    # Fallback: ask Claude Code's local `/usage` command when statusline data is stale.
-    usage_probe: bool = True
-    # Run the `/usage` probe at most this often (minutes).
-    probe_min_minutes: int = 60
     # Menu bar style: "compact" (usage -> forecast), "full" (with time), "quiet" (only on warning).
     bar_mode: str = "compact"
     # Statusline data older than this (minutes) counts as stale.

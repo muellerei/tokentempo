@@ -11,7 +11,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `json` | Mac-App | alle Daten als JSON, Felder und Schema im Abschnitt `json` unten; darunter `guard_stats` (Bremse) und `costs` (Kosten) |
 | `bootstrap [--force]` | Installer, Sammler | Startverlauf aus den Session-Logs |
 | `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
-| `config KEY VALUE` | von Hand, Mac-App (`usage_probe`, `api_fallback`) | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
+| `config KEY VALUE` | von Hand, Mac-App (`api_fallback`) | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
 | `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
 | `budget --reserve PROZENT [--json]` | Agenten über MCP, von Hand | Wochenfaktor nach einem geplanten Verbrauch (unten) |
 | `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
@@ -40,21 +40,17 @@ des Limits (0 bis 100, bei der Prognose auch darüber). Einzelwerte sind auf dre
 | `version` | Zahl | Schema, 1 (Regel unten) |
 | `now` | Zahl | Zeitpunkt der Ausgabe |
 | `api_fallback` | Wahrheitswert | Einstellung `api_fallback` (inoffizieller Usage-Endpunkt an oder aus) |
-| `usage_probe` | Wahrheitswert | Einstellung `usage_probe` (Ausweichweg `/usage` an oder aus) |
 | `snapshot` | Objekt oder `null` | zuletzt gespeicherter Stand der Limits; `null` ohne Stand |
 | `snapshot.observed_at` | Zahl | Zeit der Messung |
-| `snapshot.source` | Text | Quelle: `statusline`, `shared-cache`, `usage-probe` oder `api` |
+| `snapshot.source` | Text | Quelle: `statusline`, `shared-cache` oder `api` |
 | `snapshot.plan` | Text oder `null` | Tarifname, nur bekannt, wenn der Endpunkt ihn geliefert hat |
 | `snapshot.age_seconds` | Zahl | Alter der Messung in Sekunden |
 | `week` | Objekt oder `null` | Prognose des 7-Tage-Fensters; `null` ohne aktives Wochenfenster |
 | `five` | Objekt oder `null` | Prognose des 5-Stunden-Fensters; `null` ohne aktives Fenster |
 | `collector` | Objekt | Zustand des Sammlers aus `collector.json`; jedes Unterfeld `null`, solange es nie gesetzt wurde |
 | `collector.last_run` | Zahl oder `null` | Zeit des letzten Sammlerlaufs |
-| `collector.last_outcome` | Text oder `null` | Ergebnis des letzten Laufs, etwa `fresh`, `waiting`, `idle`, `probe-changed`, `stale-no-fallback` |
+| `collector.last_outcome` | Text oder `null` | Ergebnis des letzten Laufs, etwa `fresh`, `waiting`, `idle`, `changed`, `stale-no-fallback` |
 | `collector.next_poll_at` | Zahl oder `null` | frühester Zeitpunkt der nächsten Abfrage |
-| `collector.last_probe_at` | Zahl oder `null` | Zeit des letzten `/usage`-Versuchs |
-| `collector.probe_error` | Text oder `null` | Fehler des letzten `/usage`-Versuchs; weg nach dem nächsten Erfolg |
-| `collector.probe_disabled` | Text, Wahrheitswert oder `null` | gesetzt (Text), wenn der Sammler `/usage` als zu teuer abgeschaltet hat; dann läuft es nicht mehr von selbst |
 | `rhythm` | Objekt oder `null` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten |
 | `rhythm.matrix` | Liste | 7 × 24 Zahlen, Felder siehe `rhythm`: Felder |
 | `rhythm.days` | Zahl | Tage mit Daten, siehe `rhythm`: Felder |

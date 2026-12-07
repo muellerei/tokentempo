@@ -87,10 +87,8 @@ class CollectorTests(TempHomeTestCase):
         precise = Snapshot(int(now), "api", {"seven_day": Window("seven_day", 30.6, int(now + WEEK / 2))})
         with mock.patch.object(app, "read_credentials", return_value={"accessToken": "x"}), \
              mock.patch.object(app, "mac_idle_seconds", return_value=0), \
-             mock.patch.object(app, "probe") as probe, \
              mock.patch.object(app, "fetch_usage", return_value=precise):
             self.assertEqual(app.collect(config=Config(api_fallback=True), now=now), "changed")
-            probe.assert_not_called()
         self.assertAlmostEqual(app.load_snapshot().windows["seven_day"].used_pct, 30.6)
         # A later, lagging statusline reading cannot lower it again.
         app.handle_statusline(statusline_payload(30, int(now + WEEK / 2)), Config(), now + 60)
@@ -110,10 +108,9 @@ class CollectorTests(TempHomeTestCase):
         self._state(600, now)   # statusline: 30 %
         cache = self._shared_cache(30.6, int(now + WEEK / 2), now - 60)
         config = Config(api_fallback=True, shared_caches=[cache])
-        with mock.patch.object(app, "fetch_usage") as fetch, mock.patch.object(app, "probe") as probe:
+        with mock.patch.object(app, "fetch_usage") as fetch:
             self.assertEqual(app.collect(config=config, now=now), "fresh-shared-cache")
             fetch.assert_not_called()
-            probe.assert_not_called()
         snap = app.load_snapshot()
         self.assertAlmostEqual(snap.windows["seven_day"].used_pct, 30.6)
         self.assertEqual(snap.source, "shared-cache")
@@ -128,8 +125,7 @@ class CollectorTests(TempHomeTestCase):
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 30)
         self._state(7200, now + 1)
         old = self._shared_cache(40, int(now + WEEK / 2), now - 7200)
-        with mock.patch.object(app, "mac_idle_seconds", return_value=0), \
-             mock.patch.object(app, "probe", side_effect=app.ProbeError("x")):
+        with mock.patch.object(app, "mac_idle_seconds", return_value=0):
             self.assertNotIn("fresh", app.collect(config=Config(shared_caches=[old]), now=now + 1, force=True))
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 30)
 
@@ -137,13 +133,13 @@ class CollectorTests(TempHomeTestCase):
         now = time.time()
         self._state(7200, now)
         with mock.patch.object(app, "fetch_usage") as fetch:
-            self.assertEqual(app.collect(config=Config(usage_probe=False), now=now), "stale-no-fallback")
+            self.assertEqual(app.collect(config=Config(), now=now), "stale-no-fallback")
             fetch.assert_not_called()
 
     def test_backoff_and_rate_limit(self) -> None:
         now = time.time()
         self._state(7200, now)
-        config = Config(api_fallback=True, usage_probe=False)
+        config = Config(api_fallback=True)
         unchanged = Snapshot(int(now), "api", {"seven_day": Window("seven_day", 30, int(now + WEEK / 2))})
         with mock.patch.object(app, "read_credentials", return_value={"accessToken": "x"}), \
              mock.patch.object(app, "mac_idle_seconds", return_value=0), \
@@ -160,24 +156,26 @@ class CollectorTests(TempHomeTestCase):
         state = json.loads(paths.collector_state_file().read_text())
         self.assertGreaterEqual(state["interval"], 3600)
 
-    def test_usage_probe_is_rate_limited_and_monotonic(self) -> None:
-        from tokentempo.usageprobe import ProbeCostError
+    def test_old_probe_keys_are_dropped_from_the_collector_state(self) -> None:
         now = time.time()
         self._state(7200, now)
-        fresh = Snapshot(int(now), "usage-probe", {"seven_day": Window("seven_day", 35, int(now + WEEK / 2))})
-        with mock.patch.object(app, "mac_idle_seconds", return_value=0), \
-             mock.patch.object(app, "probe", return_value=fresh) as probe:
-            self.assertEqual(app.collect(config=Config(), now=now), "probe-changed")
-            self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 35)
-            # Stale again soon after: no second probe within probe_min_minutes.
-            self._state(7200, now + 1000)
-            self.assertEqual(app.collect(config=Config(), now=now + 1000), "stale-probe-waiting")
-            self.assertEqual(probe.call_count, 1)
-        with mock.patch.object(app, "mac_idle_seconds", return_value=0), \
-             mock.patch.object(app, "probe", side_effect=ProbeCostError("cost")):
-            app.collect(config=Config(), now=now + 4000)
+        paths.collector_state_file().write_text(json.dumps(
+            {"last_probe_at": 1, "probe_error": "x", "probe_disabled": "cost", "interval": 900}))
+        with mock.patch.object(app, "mac_idle_seconds", return_value=0):
+            self.assertEqual(app.collect(config=Config(), now=now), "stale-no-fallback")
         state = json.loads(paths.collector_state_file().read_text())
-        self.assertIn("probe_disabled", state)  # never again after a reported cost
+        for key in ("last_probe_at", "probe_error", "probe_disabled"):
+            self.assertNotIn(key, state)
+        self.assertEqual(state["last_outcome"], "stale-no-fallback")
+
+    def test_old_config_with_probe_keys_still_loads(self) -> None:
+        from tokentempo.config import load_config
+        paths.config_file().write_text(json.dumps({"usage_probe": True, "probe_min_minutes": 60, "bar_mode": "full"}))
+        config = load_config()
+        self.assertEqual(config.bar_mode, "full")
+        self.assertFalse(hasattr(config, "usage_probe"))
+        with self.assertRaises(SystemExit):
+            app.set_config("usage_probe", "off")
 
     def test_idle_mac_is_not_polled(self) -> None:
         now = time.time()
@@ -426,8 +424,7 @@ class JsonContractTests(TempHomeTestCase):
             "seven_day": Window("seven_day", 45, reset), "five_hour": Window("five_hour", 22, int(self.now + 7800))},
             plan="Max"), None)
         paths.collector_state_file().write_text(json.dumps(
-            {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2, "last_probe_at": 3, "probe_error": "x",
-             "probe_disabled": False}))
+            {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2}))
         with paths.guard_log_file().open("w", encoding="utf-8") as handle:
             handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "lage": "onpace",
                                      "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "bauer"}) + "\n")

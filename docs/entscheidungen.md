@@ -50,6 +50,7 @@
 | 06.12. | Band nach Tagen bis zum Reset (Tabelle B), mit dem täglich gemessenen Fehler des Prüfstands gemischt, Mindestbreite 2 Punkte | Das Band soll mit jedem Tag genauer werden, nicht erst nach Wochen; `confidence` fällt aus der Breite heraus |
 | 06.12. | Frühere Wochen ohne Messung mit festem `k` aus gemessenen Stunden fertiger Wochen, nicht mehr aus der laufenden Woche | Die schraffierten Vorwochen wanderten mit jeder neuen Stunde der laufenden Woche |
 | 06.12. | Satz „Beim Reset wahrscheinlich X %, im ungünstigen Fall Y %.“ statt „Gelernt aus …“ und „Bisher im Schnitt ±X“ | Der Satz beantwortet, ob die Tokens bis zum Reset reichen; die Aufzählung des Gelernten und die Trefferzahl taten es nicht |
+| 07.12. | Ausweichweg `/usage` entfernt (ersetzt die Zeile vom 29.11.); alte Schlüssel `usage_probe`, `probe_min_minutes` in `config.json` werden ignoriert, `last_probe_at`, `probe_error`, `probe_disabled` in `collector.json` beim nächsten Lauf verworfen | Gemessen mit claude 2.1.337: `/usage` liefert im Druckmodus keine Prozentwerte mehr (`rate_limits` ist `null`, der Text nennt nur „What's contributing to your usage?“), `/status` ist dort gesperrt, kein Unterbefehl liefert die Werte. Seit 29.11. kam keine einzige Messung aus dem Weg (Verlauf: 48 Statusline, 17 Cache, 8 Endpunkt, 0 `usage-probe`). Reparieren hielte toten Code. Lücke für Nutzung außerhalb von Claude Code deckt nur der Endpunkt (opt-in) |
 | 04.12. | Das Artefakt ist abgelöst; SwiftBar-Plugin und `render.py` bleiben, bis darüber eigens entschieden ist | Bremse und Kosten gibt es dadurch zweimal (`render.py` und `index.html`); eine Änderung an einem dieser Abschnitte betrifft beide |
 
 ## Schätzung des Anteils am Limit trotz fehlender Modelltrennung
@@ -168,11 +169,11 @@ unkritisch. Ohne Cache würde jede Detailansicht alle Verläufe neu lesen.
 
 ## Offene Punkte
 
-- [ ] `claude -p "/usage"`-Ausgabe auf Patricks Mac prüfen (Format, Kosten 0, Laufzeit); Blockform der interaktiven Ansicht wird schon erkannt.
+- [x] `claude -p "/usage"`-Ausgabe auf Patricks Mac prüfen: geprüft am 07.12., liefert keine Prozentwerte mehr, Weg entfernt (Entscheidung vom 07.12.).
 - [ ] Prüfen, ob der Code-Bereich der Claude-Desktop-App die Statusline auslöst.
 - [ ] Englische Oberfläche auch in der Mac-App.
 - [x] Entscheidung über eigenständige Technik: Mac-App mit Tauri (02.12.2026), SwiftBar bleibt optional.
 - [ ] Zukunft von SwiftBar-Plugin und `render.py` (bis dahin Bremse und Kosten an zwei Stellen).
 - [ ] Rust-Port des Kerns (eigene Spec; die App bleibt dabei gleich, solange der Vertrag in `cli.md` gilt).
 - [ ] Bei Veröffentlichung: README mit Voraussetzung Claude Code, Hinweis zu Nutzungsbedingungen, Lizenz, Homebrew.
-- [ ] Modellspezifische Wochenlimits (aus `/usage`) eventuell anzeigen.
+- [ ] Modellspezifische Wochenlimits eventuell anzeigen; eine Quelle dafür gibt es derzeit nicht (die Statusline liefert nur Sitzung und Woche gesamt).

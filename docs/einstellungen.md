@@ -11,12 +11,11 @@
 | Fenster ausblenden bei Klick daneben oder Esc | an/aus | an |
 | Abzeichen am Dock-Symbol | aus / nur bei Handlungsbedarf / nur Pfeil / Pfeil und Prozent | nur Pfeil |
 | Bei Anmeldung starten | an/aus | an (beim ersten Start) |
-| Claude Code `/usage` abfragen | an/aus | an |
 | Inoffizieller Usage-Endpunkt | an/aus | aus |
 
 Darstellungsoptionen speichert die App im eigenen Speicher der Oberfläche (WebKit-`localStorage` der App, nicht im Datenordner des Kerns; ein früheres Claude-Artefakt hatte einen anderen Speicher, seine Einstellungen gelten nicht). „Bei Anmeldung starten“ zeigt und ändert das Login-Item des Systems und steht nicht im Speicher der App. Die Datenquellen-Schalter gehen an den Kern (`config.json`).
 
-Außerdem zeigt der Dialog: Zustand des Menüleisten-Eintrags, eine Vorschau des Titels (sie ändert sich mit jedem Häkchen sofort), letzten `/usage`-Lauf oder -Fehler, App-Version.
+Außerdem zeigt der Dialog: Zustand des Menüleisten-Eintrags, eine Vorschau des Titels (sie ändert sich mit jedem Häkchen sofort), App-Version.
 
 ## Im Kern (`tokentempo config KEY VALUE`)
 
@@ -24,8 +23,6 @@ Datei: `~/Library/Application Support/tokentempo/config.json`
 
 | Schlüssel | Bedeutung | Standard |
 |---|---|---|
-| `usage_probe` | Ausweichweg `/usage` | `true` |
-| `probe_min_minutes` | Mindestabstand zwischen `/usage`-Läufen | `60` |
 | `api_fallback` | inoffizieller Usage-Endpunkt | `false` |
 | `api_crosscheck` | mit `api_fallback`: alle 15 min abgleichen, auch bei frischer Statusline (entfällt bei frischem Cache) | `true` |
 | `shared_caches` | Cache-Dateien anderer Statusline-Skripte, die nur gelesen werden | `["/tmp/claude-usage-cache.json"]` |
@@ -51,5 +48,5 @@ die Bremse (siehe [cli.md](cli.md), Abschnitt `guard`). `agent_guard_enabled` is
 Beispiel:
 
 ```bash
-"$HOME/Library/Application Support/tokentempo/bin/tokentempo" config usage_probe off
+"$HOME/Library/Application Support/tokentempo/bin/tokentempo" config api_fallback off
 ```

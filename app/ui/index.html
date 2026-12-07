@@ -428,7 +428,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       parts.push(`<section><h2>Dein Rhythmus</h2>${rhythmChart(data.rhythm)}</section>`);
     }
     parts.push(guardSection(data.guard_stats), costsSection(data.costs));
-    const src = data.snapshot ? `${{ api: "Usage-Endpunkt", "usage-probe": "Claude Code /usage", "shared-cache": "Cache eines Statusline-Skripts" }[data.snapshot.source] || "Statusline von Claude Code"} · vor ${duration(data.snapshot.age_seconds)}` : "keine Daten";
+    const src = data.snapshot ? `${{ api: "Usage-Endpunkt", "shared-cache": "Cache eines Statusline-Skripts" }[data.snapshot.source] || "Statusline von Claude Code"} · vor ${duration(data.snapshot.age_seconds)}` : "keine Daten";
     parts.push(`<section class="foot"><span>Quelle: ${src} · Daten nur lokal</span>${opts.live ? `<span>Abgefragt ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span><button type="button" id="refreshBtn">Aktualisieren</button>` : ""}</section>`);
     if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
     view.innerHTML = parts.join("");
@@ -463,7 +463,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const BADGE_MODES = { off: "Aus", alert: "Nur bei Handlungsbedarf", arrow: "Nur Pfeil", full: "Pfeil und Prozent" };
   const TRAY_PARTS = { arrow: "Richtungspfeil", used: "Verbrauch", forecast: "Prognose beim Reset", five: "5-Stunden-Wert (wenn vorhanden)" };
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "15";
+  const APP_VERSION = "16";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
@@ -559,8 +559,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         ${autostartOn == null ? '<span class="note">Anmeldestart: Zustand nicht lesbar.</span>' : ""}
       </fieldset>
       <fieldset><legend>Datenquelle</legend>
-        ${check("probe", "Claude Code /usage abfragen, wenn die Statusline länger als 30 Minuten nichts liefert (höchstens stündlich)", !lastData || lastData.usage_probe !== false)}
-        <span class="note">${probeNote()}</span>
         ${check("fallback", "Inoffiziellen Usage-Endpunkt als Fallback nutzen", fallback)}
         <span class="note">Nur wenn die Statusline länger nichts liefert. Undokumentiert und nicht offiziell unterstützt, deshalb standardmäßig aus.</span>
       </fieldset>
@@ -583,24 +581,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         return;
       }
       else if (t.name === "fallback") { await toggleFallback(t.checked); return; }
-      else if (t.name === "probe") {
-        try { await core(["config", "usage_probe", t.checked ? "on" : "off"]); } catch (e) { console.warn(e); }
-        refresh(false);
-        return;
-      }
       saveSettings();
       preview();
       if (lastData) { updateBadge(lastData); await updateTray(lastData); }
     };
     wireTrayButtons(dlg);
-  }
-
-  function probeNote() {
-    const c = (lastData && lastData.collector) || {};
-    if (c.probe_disabled) return `Automatisch abgeschaltet: ${esc(String(c.probe_disabled).slice(0, 120))}`;
-    if (c.probe_error) return `Letzter Versuch fehlgeschlagen: ${esc(String(c.probe_error).slice(0, 120))}`;
-    if (c.last_probe_at) return `Zuletzt abgefragt ${when(c.last_probe_at)}.`;
-    return "Bisher nicht nötig gewesen.";
   }
 
   async function openSettings() {

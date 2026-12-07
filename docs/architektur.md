@@ -11,7 +11,7 @@ Der Kern bekommt seine Zahlen auf drei Wegen, speichert sie lokal und rechnet da
 ```
                       ┌──────────────── Eingänge ────────────────┐
 Claude Code ──(Statusline-JSON, nach jeder Antwort)──▶ tokentempo statusline ─┐
-launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ /usage ▸ Endpunkt (opt-in) ─┤
+launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ Endpunkt (opt-in) ─┤
 ~/.claude/projects/**/*.jsonl ──▶ tokentempo bootstrap (Kaltstart) ──────────────┤
                                                                                  ▼
                                      Datenordner: state.json, history.sqlite3, session_history.json
@@ -44,8 +44,8 @@ Ausgabe (`statusline_warning`).
 
 launchd startet alle 15 Minuten `tokentempo collect`. Der Sammler tut nur etwas, wenn die Statusline länger nichts
 geliefert hat (Standard 30 Minuten) und der Mac nicht ruht. Dann versucht er der Reihe nach: Cache-Dateien
-anderer Statusline-Skripte, Claude Codes `/usage` (mit Kostenschutz, höchstens stündlich), den inoffiziellen
-Usage-Endpunkt (nur wenn eingeschaltet). Er verlängert seine Pausen selbst, wenn sich nichts ändert.
+anderer Statusline-Skripte, den inoffiziellen Usage-Endpunkt (nur wenn eingeschaltet). Er verlängert seine
+Pausen selbst, wenn sich nichts ändert.
 
 ### Kaltstart aus den Session-Logs
 
@@ -65,7 +65,7 @@ getroffen hätte, und liefert die Breite des Bands (`pruefstand.json`); er impor
 
 - **Mac-App** (`app/`): eine Tauri-Hülle um die Oberfläche `app/ui/index.html`. Die Oberfläche ruft über den Adapter
   `app/ui/desktop.js` (Objekt `desktop`) nur benannte Fähigkeiten der Hülle auf. Die Hülle ruft den Kern aus einer festen
-  Liste (`json`, `collect --force`, `config usage_probe|api_fallback on|off`), ohne Shell, mit Zeitlimit und Abbruch der
+  Liste (`json`, `collect --force`, `config api_fallback on|off`), ohne Shell, mit Zeitlimit und Abbruch der
   ganzen Prozessgruppe. Sie löst alle 3 Minuten ein Ereignis aus, auf das die Oberfläche `tokentempo json` aufruft
   (auch bei verborgenem Fenster; ein JS-Timer würde dort gedrosselt), und zeichnet Fenster, Menüleiste und
   Dock-Abzeichen. `json` liefert dabei auch den Kostenbericht (`costs`); nur alle 15 Minuten liest es die Verläufe neu
@@ -107,7 +107,7 @@ erneutem `./install.sh`.
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
 | `costs-cache.json` | kompakter Kostenbericht (7 Tage, 5 je Liste) für die Detailansicht und das Feld `costs` von `json`, 15 Minuten gültig (`paths.costs_cache_file()`, geschrieben von `app.costs_detail`) |
-| `logs/`, `probe/` | Protokolle des Sammlers und Arbeitsordner für `/usage` |
+| `logs/` | Protokolle des Sammlers |
 | `budget.json`, `budget.lock` | Budgetlage für Agenten (Schema in [cli.md](cli.md)) und ihre Schreibsperre |
 | `guard-log.jsonl` | Starts, die die Bremse gesehen hat (geschrieben von `guard.py`, gelesen von `costs` und `guardstats`), 35 Tage |
 | `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | Sperre für Anhängen und Zählen; Marke des letzten Aufräumens (höchstens einmal am Tag) |
@@ -135,7 +135,6 @@ Die Mac-App legt außerhalb des Datenordners nur an:
 | `config.py` | Einstellungen mit sicheren Standards und Bereichsprüfung |
 | `model.py` | `Window`, `Snapshot` |
 | `sources.py` | Statusline-JSON, Zugangsdaten, Usage-Endpunkt |
-| `usageprobe.py` | Ausweichweg `claude -p "/usage"` mit Kostenschutz |
 | `store.py` | SQLite-Verlauf, schreibt nur Änderungen |
 | `sessionlogs.py` | Reader der Session-Logs (Zeit, Token-Zahlen, Modell, Branch, Subagent, Projekt; nie Inhalt), Kaltstart |
 | `costs.py` | Token-Kosten aus demselben Reader; Baseline der Modellanteile; Kosten je Projekt, Branch und Rolle (`costs`) |
@@ -161,7 +160,7 @@ Beschreibung und Schema: [cli.md](cli.md).
 | Kern | Python ≥ 3.9, nur Standardbibliothek | keine Pakete zu installieren; der Installer sucht Homebrew- oder System-Python |
 | Speicher | SQLite (`sqlite3` aus der Standardbibliothek), JSON-Dateien | alles lokal im Datenordner, JSON atomar geschrieben |
 | Zeitsteuerung | launchd (macOS) | LaunchAgent, alle 15 Minuten |
-| Anbindung Claude Code | Statusline-Kommando in `~/.claude/settings.json`, Session-Logs, `claude -p "/usage"` | |
+| Anbindung Claude Code | Statusline-Kommando in `~/.claude/settings.json`, Session-Logs | |
 | Mac-App | HTML, CSS, JavaScript (ohne Bundler, ohne Framework) in einer Tauri-Hülle, Rust | Tauri 2.13.0 mit den Plugins `notification`, `global-shortcut`, `autostart`, `single-instance`; nur macOS, lokal gebaut (`app/build.sh`), nicht signiert; keine Netzquellen (CSP) |
 | Menüleiste alternativ | SwiftBar-Plugin (Shell) | optional |
 | Installation | Bash (`install.sh`, `uninstall.sh`) | nur macOS |

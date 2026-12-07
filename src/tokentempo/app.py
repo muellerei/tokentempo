@@ -22,9 +22,10 @@ from .render import explain, factor_text, render_detail
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
 from .sessionlogs import build_history
-from .usageprobe import ProbeCostError, ProbeError, probe
 
 TEXT_VARIANT = "︎"  # forces text (non-emoji) rendering of symbols like ⚠
+# Written by the removed `/usage` fallback; dropped from collector.json on the next run.
+RETIRED_STATE_KEYS = ("last_probe_at", "probe_error", "probe_disabled")
 CLI_PATH = Path(__file__).resolve().parent.parent / "cli.py"
 
 
@@ -258,6 +259,8 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     config = config or load_config()
     current = now if now is not None else time.time()
     state: Dict[str, object] = read_json(paths.collector_state_file(), default={}) or {}
+    for key in RETIRED_STATE_KEYS:
+        state.pop(key, None)
     base = config.poll_base_minutes * 60
     interval = float(state.get("interval", base) or base)
 
@@ -280,9 +283,8 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     # Source order (see docs/datenquellen.md):
     #   1. statusline rate_limits (pushed by the hook, local)
     #   2. shared caches of other local tools (local file read, no request)
-    #   3. Claude Code `/usage` (only when 1+2 are stale, at most every probe_min_minutes)
-    #   4. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
-    #   5. last known value, shown with its age
+    #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
+    #   4. last known value, shown with its age
     # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
     snapshot = load_snapshot()
     max_age = config.stale_after_minutes * 60
@@ -300,37 +302,14 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
     if fresh_data and not crosscheck:
         return finish("fresh-shared-cache" if shared is not None else "fresh", base)
-    probe_allowed = config.usage_probe and not state.get("probe_disabled")
-    if not probe_allowed and not config.api_fallback:
+    if not config.api_fallback:
         return finish("stale-no-fallback", base)
     if not force:
         idle = mac_idle_seconds()
         if idle is not None and idle > config.idle_pause_minutes * 60:
             return finish("idle", interval)
 
-    # Fallback 1: Claude Code's own local `/usage` command, at most every probe_min_minutes.
-    last_probe = float(state.get("last_probe_at", 0) or 0)
-    if probe_allowed and not fresh_data and (force or current - last_probe >= config.probe_min_minutes * 60):
-        state["last_probe_at"] = current
-        try:
-            fresh = probe(current, snapshot)
-        except ProbeCostError as exc:
-            state["probe_disabled"] = str(exc)  # safety net: never run it again automatically
-        except ProbeError as exc:
-            state["probe_error"] = str(exc)
-        else:
-            state.pop("probe_error", None)
-            if snapshot is not None:
-                fresh.plan = snapshot.plan
-            fresh = merge_monotonic(snapshot, fresh, current)
-            changed = not _same_values(snapshot, fresh)
-            save_snapshot(fresh, snapshot)
-            store().record(fresh)
-            return finish("probe-changed" if changed else "probe-unchanged", base)
-    if not config.api_fallback:
-        return finish("stale-probe-waiting" if probe_allowed else "stale-no-fallback", base)
-
-    # Fallback 2 (opt-in): the undocumented OAuth usage endpoint.
+    # Fallback (opt-in): the undocumented OAuth usage endpoint.
     credentials = read_credentials()
     if not credentials:
         return finish("no-credentials", interval * 2)
@@ -450,7 +429,7 @@ def menu(config: Optional[Config] = None, now: Optional[float] = None) -> str:
                       t("five.calc", elapsed=round(five.elapsed), fc=round(five.point)),
                       t("reset_in", duration=t.duration(window.resets_at - current))]
         lines += ["---", _action(t("open_details"), "detail", "--open")]
-        name = t({"statusline": "source.statusline", "usage-probe": "source.probe", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
+        name = t({"statusline": "source.statusline", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
         lines.append(_item(f"{t('updated')}: {name} · {t('source.age', age=t.duration(current - snapshot.observed_at))}",
                            size="11"))
         if snapshot.plan:
@@ -543,9 +522,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
                                  "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
-    result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at", "last_probe_at",
-                                                         "probe_error", "probe_disabled")}
-    result["usage_probe"] = config.usage_probe
+    result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at")}
     if snapshot is not None:
         result["snapshot"] = {"observed_at": snapshot.observed_at, "source": snapshot.source, "plan": snapshot.plan,
                               "age_seconds": int(current - snapshot.observed_at)}

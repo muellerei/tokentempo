@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 const ALLOWED: &[&[&str]] = &[
     &["json"],
     &["collect", "--force"],
-    &["config", "usage_probe", "on"],
-    &["config", "usage_probe", "off"],
     &["config", "api_fallback", "on"],
     &["config", "api_fallback", "off"],
 ];
@@ -38,7 +36,7 @@ pub fn allowed(args: &[String]) -> bool {
         .any(|a| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y))
 }
 
-/// `collect --force` runs `/usage` as a child and needs longer.
+/// `collect --force` may fetch the usage endpoint over the network and needs longer.
 pub fn limit_for(args: &[String]) -> Duration {
     if args.first().map(String::as_str) == Some("collect") {
         LIMIT_COLLECT
@@ -137,8 +135,10 @@ mod tests {
             v(&["budget", "--json"]),
             v(&["collect"]),
             v(&["collect", "--forc"]),
-            v(&["config", "usage_probe", "maybe"]),
-            v(&["config", "usage_probe"]),
+            v(&["config", "usage_probe", "on"]),
+            v(&["config", "usage_probe", "off"]),
+            v(&["config", "api_fallback", "maybe"]),
+            v(&["config", "api_fallback"]),
             v(&["config", "other", "on"]),
             v(&["/bin/ls"]),
             v(&["../json"]),
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn limits_are_30_and_100_seconds() {
         assert_eq!(limit_for(&v(&["json"])), Duration::from_secs(30));
-        assert_eq!(limit_for(&v(&["config", "usage_probe", "on"])), Duration::from_secs(30));
+        assert_eq!(limit_for(&v(&["config", "api_fallback", "on"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["collect", "--force"])), Duration::from_secs(100));
     }
 

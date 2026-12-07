@@ -121,10 +121,9 @@ Programm, endet der Hook mit Exit 0. Ohne Entfernen aus den Einstellungen lässt
 | Keine Mitteilung beim Wechsel zu „bremsen“ | Die App muss aus `~/Applications` laufen; unter `/private/tmp` lehnt macOS Mitteilungen ab. |
 | Zweites Öffnen startet nichts Neues | Gewollt: Die App läuft nur einmal, ein zweiter Start holt das Fenster der laufenden Instanz nach vorn. |
 | Kein Eintrag in der Menüleiste | Menüleisten-Manager (Ice, Bartender, Hidden Bar, Pfeil „<“) versteckt ihn: aufklappen und mit `⌘` gedrückt nach rechts ziehen. Bei Notch-MacBooks verschwinden überzählige Einträge hinter der Kamera; „Nur Symbol“ spart Platz. Der Zustand steht in den Einstellungen. |
-| Werte veraltet | Neue Werte kommen nach einer Antwort in einer Claude-Code-Sitzung im Terminal. Sitzungen, die vor der Installation gestartet wurden, neu starten. Ohne Claude-Code-Nutzung springt `/usage` höchstens stündlich ein. |
+| Werte veraltet | Neue Werte kommen nach einer Antwort in einer Claude-Code-Sitzung im Terminal. Sitzungen, die vor der Installation gestartet wurden, neu starten. |
 | Statusline zeigt einen höheren Wert als die App | Mehrere Sitzungen; behoben durch die „nur steigend“-Regel (Kern ab 29.11. neu installieren). |
 | Sprung von 0 auf X in der Kurve | Messung begann mitten in der Woche; seit 29.11. wird der Anfang geschätzt und gekennzeichnet. |
-| `/usage` abgeschaltet | Steht mit Grund in den Einstellungen (z. B. gemeldete Kosten oder unbekannte Ausgabe). |
 
 Nützliche Befehle:
 

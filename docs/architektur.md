@@ -120,7 +120,7 @@ getroffen hätte, und liefert die Breite des Bands (`benchmark.json`); er import
 | `scripts/hooks/pre-commit` | ruft vor jedem Commit die Teile von `check.sh` auf, die die vorgemerkten Dateien berühren; aktiv mit `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | Installation für den aktuellen macOS-Nutzer |
 | `tests/` | Tests mit `unittest` |
-| `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Satztext `wochentext.js`, Tests), `src-tauri/` (Hülle in Rust), `build.sh` |
+| `app/` | Mac-App: `ui/` (Oberfläche `index.html`, Adapter `desktop.js`, Satztext `weektext.js`, Tests), `src-tauri/` (Hülle in Rust), `build.sh` |
 | `docs/` | diese Dokumentation |
 
 ### Nach der Installation

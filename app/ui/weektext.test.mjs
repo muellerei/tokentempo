@@ -1,11 +1,11 @@
-// Tests for wochentext.js: the sentence under the week bar, word for word as the core says it.
+// Tests for weektext.js: the sentence under the week bar, word for word as the core says it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const here = new URL(".", import.meta.url);
-const src = readFileSync(new URL("wochentext.js", here), "utf8");
+const src = readFileSync(new URL("weektext.js", here), "utf8");
 const html = readFileSync(new URL("index.html", here), "utf8");
 const win = {};
 win.window = win;
@@ -57,7 +57,7 @@ test("the sample answer of today renders to a sentence from its point and high",
   assert.doesNotThrow(() => win.weekNote(null));
 });
 
-test("index.html loads wochentext.js and bumps the version", () => {
-  assert.match(html, /<script src="wochentext\.js"><\/script>/);
-  assert.match(html, /APP_VERSION = "16"/);
+test("index.html loads weektext.js and bumps the version", () => {
+  assert.match(html, /<script src="weektext\.js"><\/script>/);
+  assert.match(html, /APP_VERSION = "17"/);
 });

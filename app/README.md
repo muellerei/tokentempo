@@ -26,13 +26,13 @@ einer veralteten Kennung.
 Tests:
 
     cd app/src-tauri && cargo test      # Liste der Kern-Aufrufe, Zeitlimit, Prozessgruppe, Rechte
-    cd app/ui && node --test            # Adapter desktop.js gegen eine nachgebaute Hülle, Satz aus wochentext.js
+    cd app/ui && node --test            # Adapter desktop.js gegen eine nachgebaute Hülle, Satz aus weektext.js
 
 ## Aufbau
 
 - `ui/index.html`: Oberfläche ohne Bundler, von der Hülle als `frontendDist` geladen
 - `ui/desktop.js`: Adapter, baut das Objekt `desktop` aus den Fähigkeiten der Hülle (einzige Datei, die `window.__TAURI__` kennt); Test: `ui/desktop.test.mjs`
-- `ui/wochentext.js`: Satz unter dem Wochenbalken als reine Funktion, wortgleich mit dem Kern; Test: `ui/wochentext.test.mjs`
+- `ui/weektext.js`: Satz unter dem Wochenbalken als reine Funktion, wortgleich mit dem Kern; Test: `ui/weektext.test.mjs`
 - `src-tauri/src/core.rs`: feste Liste der Kern-Aufrufe, ohne Shell, mit Zeitlimit und Prozessgruppe (ohne Tauri, testbar)
 - `src-tauri/src/commands.rs`: dünne Tauri-Befehle; `lib.rs` baut die App (Plugins, Menü, Takt, erster Start)
 - `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: Menüleisten-Eintrag und Fenster unter dem Symbol; `system.rs`: Dock-Abzeichen, Mitteilung, Kürzel `⌥⇧T`; `appmenu.rs`: App-Menü

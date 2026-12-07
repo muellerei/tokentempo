@@ -98,7 +98,7 @@ class UnknownBudgetTests(TempHomeTestCase):
     def test_never_observed_shows_nothing(self) -> None:
         self.assertEqual(app.handle_statusline("", Config(chain_statusline_command=CHAIN)), "chained")
         self.assertIsNone(budget.warning(None, time.time(), Config()))
-        self.assertIsNone(budget.warning({"version": 1, "status": "unknown"}, time.time(), Config()))
+        self.assertIsNone(budget.warning({"version": 2, "status": "unknown"}, time.time(), Config()))
 
 
 class OwnStatuslineTests(TempHomeTestCase):

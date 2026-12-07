@@ -513,12 +513,24 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
     }
 
 
+def _rhythm_output(data: Optional[Dict[str, object]]) -> Optional[Dict[str, object]]:
+    """The rhythm as printed: weighted tokens from the logs as whole numbers, own measurements in two decimals.
+
+    The forecast keeps computing with the unrounded matrix; only this copy is rounded.
+    """
+    if data is None:
+        return None
+    places = None if data.get("source") == "logs" else 2
+    matrix = [[round(v, places) for v in row] for row in data["matrix"]]  # type: ignore[attr-defined]
+    return {**data, "matrix": matrix}
+
+
 def export_json(config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Everything a UI needs, as JSON (used by the desktop app)."""
     config = config or load_config()
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
-    result: Dict[str, object] = {"version": 1, "now": int(current), "api_fallback": config.api_fallback,
+    result: Dict[str, object] = {"version": EXPORT_VERSION, "now": int(current), "api_fallback": config.api_fallback,
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
                                  "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
@@ -534,7 +546,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
         if five:
             w = snapshot.windows[FIVE_HOUR]
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
-        result["rhythm"] = rhythm_data
+        result["rhythm"] = _rhythm_output(rhythm_data)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -547,7 +559,7 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
 
 def rhythm_json(now: Optional[float] = None) -> str:
     """Weekly rhythm as in `tokentempo json` ("rhythm"), also without a snapshot; `null` without data."""
-    return json.dumps(current_rhythm(now if now is not None else time.time()), ensure_ascii=False)
+    return json.dumps(_rhythm_output(current_rhythm(now if now is not None else time.time())), ensure_ascii=False)
 
 
 def pruefstand_data(now: Optional[float] = None) -> Dict[str, object]:
@@ -649,16 +661,18 @@ def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None, con
 
 # ---------------------------------------------------------------- reserve
 
-ESTIMATE_NOTE = "grobe Schätzung"
-NO_BASIS_NOTE = "keine Grundlage"
+RESERVE_VERSION = 2
+EXPORT_VERSION = 2
+ESTIMATE_NOTE = "rough estimate"
+NO_BASIS_NOTE = "no basis"
 
-# `note` in the JSON is always German; the text output translates it from the status.
+# `note` in the JSON is a fixed English text whatever `language` says; the text output translates it from the status.
 _LIKE_NOTES = {
     "no_basis": NO_BASIS_NOTE,
-    "branch_not_found": "Branch im Fenster nicht gefunden",
-    "ambiguous": "Branch in mehreren Projekten, Projekt angeben",
-    "no_calibration": "keine Kalibrierung aus den Session-Logs",
-    "unknown": "Budget unbekannt",
+    "branch_not_found": "branch not found in the window",
+    "ambiguous": "branch in several projects, give the project",
+    "no_calibration": "no calibration from the session logs",
+    "unknown": "budget unknown",
 }
 
 
@@ -680,7 +694,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
     data = budget.current_budget(snapshot, current, config)
-    result: Dict[str, object] = {"version": budget.SCHEMA_VERSION, "estimate": like is not None,
+    result: Dict[str, object] = {"version": RESERVE_VERSION, "estimate": like is not None,
                                  "reserve_pct": None, "factor": None}
     if like is None:
         share = budget.parse_share(reserve_pct)
@@ -707,7 +721,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     typical = budget.typical_week(read_json(paths.session_history_file()), snapshot, week, current)
     if typical is None:
         return stop("no_calibration")
-    basis = costs.feature_basis(costs.report(now=current, days=days), like, project,
+    basis = costs.feature_basis(costs.report(now=current, days=days, rounded=False), like, project,
                                 cwd if cwd is not None else os.getcwd())
     result.update({"features_measured": basis["features_measured"], "projects": basis["projects"]})
     if basis["status"] != "ok":
@@ -715,7 +729,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     tokens, typical_pct = basis["weighted"], typical[1]
     share = round(tokens / typical[0] * typical_pct, 1)
     result.update(budget.reserve_state(data, share))
-    result.update({"reserve_pct": share, "feature_tokens": tokens, "typical_week_tokens": round(typical[0], 1),
+    result.update({"reserve_pct": share, "feature_tokens": tokens, "typical_week_tokens": round(typical[0]),
                    "typical_week_pct": round(typical_pct, 1), "note": ESTIMATE_NOTE})
     return result
 
@@ -744,10 +758,10 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
     suffix = f" ({t('reserve.estimate')})" if data["estimate"] else ""
     lines.append(t("reserve.line", pct=t.number(data["reserve_pct"], 1, trim=True), suffix=suffix))
     if data["factor"] is None:
-        lines.append(t("reserve.factor_none", lage=data["lage"]))
+        lines.append(t("reserve.factor_none", level=data["level"]))
     else:
         lines.append(t("reserve.factor", factor=t.number(data["factor"], 2, trim=True),
-                       now=t.number(data["factor_now"], 2, trim=True), lage=data["lage"]))
+                       now=t.number(data["factor_now"], 2, trim=True), level=data["level"]))
     if data["estimate"]:
         lines.append(t("reserve.share", tokens=t.integer(data["typical_week_tokens"]),
                        pct=t.number(data["typical_week_pct"], 1, trim=True)))

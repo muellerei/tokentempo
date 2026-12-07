@@ -41,35 +41,35 @@ def compute(week=None, five=None, previous=None, snapshot=None, config=None, now
                                  config or Config(), now)
 
 
-class LageTests(unittest.TestCase):
+class LevelTests(unittest.TestCase):
     def test_hysteresis_keeps_onpace_until_clearly_below(self) -> None:
         first = compute(week=fc(factor=1.1))
-        self.assertEqual(first["windows"]["week"]["lage"], STATUS_ON_PACE)
+        self.assertEqual(first["windows"]["week"]["level"], STATUS_ON_PACE)
         stays = compute(week=fc(factor=0.98, status=STATUS_EASE, point=101), previous=first)
-        self.assertEqual(stays["windows"]["week"]["lage"], STATUS_ON_PACE)
+        self.assertEqual(stays["windows"]["week"]["level"], STATUS_ON_PACE)
         flips = compute(week=fc(factor=0.94, status=STATUS_EASE, point=103), previous=stays)
-        self.assertEqual(flips["windows"]["week"]["lage"], STATUS_EASE)
+        self.assertEqual(flips["windows"]["week"]["level"], STATUS_EASE)
 
     def test_new_window_resets_hysteresis(self) -> None:
         before = compute(week=fc(factor=0.9, status=STATUS_EASE))
-        self.assertEqual(before["windows"]["week"]["lage"], STATUS_EASE)
+        self.assertEqual(before["windows"]["week"]["level"], STATUS_EASE)
         before["windows"]["week"]["reset_at"] = WEEK_RESET - WEEK
         after = compute(week=fc(factor=0.98, status=STATUS_EASE), previous=before)
-        self.assertEqual(after["windows"]["week"]["lage"], STATUS_EASE)
+        self.assertEqual(after["windows"]["week"]["level"], STATUS_EASE)
         fresh = compute(week=fc(factor=1.02), previous=before)
-        self.assertEqual(fresh["windows"]["week"]["lage"], STATUS_ON_PACE)
+        self.assertEqual(fresh["windows"]["week"]["level"], STATUS_ON_PACE)
 
     def test_small_reset_difference_keeps_hysteresis(self) -> None:
         before = compute(week=fc(factor=1.1))
         before["windows"]["week"]["reset_at"] = WEEK_RESET - 120
         result = compute(week=fc(factor=0.98, status=STATUS_EASE), previous=before)
-        self.assertEqual(result["windows"]["week"]["lage"], STATUS_ON_PACE)
+        self.assertEqual(result["windows"]["week"]["level"], STATUS_ON_PACE)
 
     def test_stale_previous_resets_hysteresis(self) -> None:
         old = compute(week=fc(factor=1.1), now=NOW - 3600)
         old["observed_at"] = NOW - 3600
         result = compute(week=fc(factor=0.98, status=STATUS_EASE), previous=old)
-        self.assertEqual(result["windows"]["week"]["lage"], STATUS_EASE)
+        self.assertEqual(result["windows"]["week"]["level"], STATUS_EASE)
 
     def test_hint_has_two_point_hysteresis(self) -> None:
         on = compute(week=fc(point=91))
@@ -82,9 +82,9 @@ class LageTests(unittest.TestCase):
 
     def test_early_and_limited_pass_through(self) -> None:
         early = compute(week=fc(status=STATUS_EARLY, elapsed=5, factor=3.0))
-        self.assertEqual(early["windows"]["week"]["lage"], STATUS_EARLY)
+        self.assertEqual(early["windows"]["week"]["level"], STATUS_EARLY)
         limited = compute(week=fc(status=STATUS_LIMITED, used=100, factor=0.0))
-        self.assertEqual(limited["windows"]["week"]["lage"], STATUS_LIMITED)
+        self.assertEqual(limited["windows"]["week"]["level"], STATUS_LIMITED)
 
     def test_infinite_factor_is_null(self) -> None:
         result = compute(week=fc(used=0, point=0, factor=math.inf, status=STATUS_ROOM))
@@ -180,7 +180,7 @@ class FlagTests(unittest.TestCase):
                     "upgrade_allowed", "windows"):
             self.assertIn(key, result)
         week = result["windows"]["week"]
-        for key in ("used_pct", "forecast_pct", "factor", "lage", "hint", "reset_at", "elapsed_pct",
+        for key in ("used_pct", "forecast_pct", "factor", "level", "hint", "reset_at", "elapsed_pct",
                     "confidence", "accuracy", "limit_at"):
             self.assertIn(key, week)
         self.assertIsNone(result["windows"]["five"])
@@ -212,8 +212,8 @@ class FileTests(TempHomeTestCase):
         self.assertEqual(budget.read_budget(NOW + 31 * 60, Config())["status"], "unknown")
 
     def test_missing_or_broken_file_reads_as_unknown(self) -> None:
-        self.assertEqual(budget.read_budget(NOW, Config()), {"version": 1, "status": "unknown"})
-        paths.budget_file().write_text('{"version": 1, "status": "ok", "obs')
+        self.assertEqual(budget.read_budget(NOW, Config()), {"version": 2, "status": "unknown"})
+        paths.budget_file().write_text('{"version": 2, "status": "ok", "obs')
         self.assertEqual(budget.read_budget(NOW, Config())["status"], "unknown")
 
     def test_writes_are_throttled(self) -> None:

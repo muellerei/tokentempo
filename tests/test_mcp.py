@@ -107,7 +107,7 @@ class ToolTests(TempHomeTestCase):
         with paths.guard_log_file().open("w") as handle:
             for decision, family in (("none", "sonnet"), ("ask", "opus"), (None, "haiku")):
                 handle.write(json.dumps({"ts": now - 3600, "decision": decision, "family": family,
-                                         "lage": "onpace"}) + "\n")
+                                         "level": "onpace"}) + "\n")
         expected = json.loads(cli_output("guard-stats", "--json"))
         self.assertEqual(expected["starts"], 3)
         self.assertEqual(tool_json(call("guard_stats")), expected)
@@ -154,5 +154,5 @@ class ServerProcessTests(TempHomeTestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         lines = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([r.get("id") for r in lines], [1, 2, None])
-        self.assertEqual(tool_json(lines[1]), {"version": 1, "status": "unknown"})
+        self.assertEqual(tool_json(lines[1]), {"version": 2, "status": "unknown"})
         self.assertEqual(lines[2]["error"]["code"], -32700)

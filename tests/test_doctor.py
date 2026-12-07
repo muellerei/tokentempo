@@ -161,7 +161,7 @@ class GuardAndBudgetTests(DoctorTestCase):
         self.assertEqual(self.check("guard", Config(agent_guard_enabled=False))["status"], "warning")
 
     def write_budget(self, age_minutes: float, status: str = "ok") -> None:
-        data = {"version": 1, "status": status, "observed_at": self.now - age_minutes * 60}
+        data = {"version": 2, "status": status, "observed_at": self.now - age_minutes * 60}
         paths.budget_file().write_text(json.dumps(data), encoding="utf-8")
 
     def test_budget_fresh_stale_missing(self) -> None:

@@ -37,7 +37,7 @@ des Limits (0 bis 100, bei der Prognose auch darüber). Einzelwerte sind auf dre
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `version` | Zahl | Schema, 1 (Regel unten) |
+| `version` | Zahl | Schema, 2 (Regel unten) |
 | `now` | Zahl | Zeitpunkt der Ausgabe |
 | `api_fallback` | Wahrheitswert | Einstellung `api_fallback` (inoffizieller Usage-Endpunkt an oder aus) |
 | `snapshot` | Objekt oder `null` | zuletzt gespeicherter Stand der Limits; `null` ohne Stand |
@@ -102,7 +102,7 @@ Die Tabelle nennt `week.…` und `five.…` in einer Zeile; die Oberfläche lies
 
 ### Versionierung
 
-`version` ist das Schema von `json` (heute 1). Wie bei `budget --json`: Ein Feld, das wegfällt, umbenannt wird oder
+`version` ist das Schema von `json` (heute 2). Wie bei `budget --json`: Ein Feld, das wegfällt, umbenannt wird oder
 Typ oder Bedeutung ändert, erhöht `version`. Ein neues Feld erhöht sie nicht; die Oberfläche ignoriert Felder, die
 sie nicht kennt. Ein Vertragstest (`tests/test_app.py`) vergleicht die Feldnamen dieser Tabellen mit der Ausgabe
 und fällt, sobald eine der beiden Seiten ein Feld mehr hat.
@@ -115,7 +115,7 @@ Stand neu. Exit-Code immer 0. Felder ändern sich nur mit einer neuen `version`.
 Ohne Daten oder mit veralteter Beobachtung (älter als `stale_after_minutes`):
 
 ```json
-{"version": 1, "status": "unknown"}
+{"version": 2, "status": "unknown"}
 ```
 
 In diesem Fall kommen nur `version` und `status` (dazu `observed_at`, wenn bekannt); `decision_allowed` und `upgrade_allowed` fehlen. Fehlend heißt: keine Entscheidung. Wer liest, greift bei `unknown` nicht ein.
@@ -124,7 +124,7 @@ Mit Daten:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "written_at": 1796071800,
   "observed_at": 1796071626,
   "status": "ok",
@@ -133,7 +133,7 @@ Mit Daten:
   "decision_allowed": true,
   "upgrade_allowed": false,
   "windows": {
-    "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "lage": "onpace", "hint": true,
+    "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "level": "onpace", "hint": true,
              "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null, "limit_at": null},
     "five": null
   }
@@ -142,7 +142,7 @@ Mit Daten:
 
 | Feld | Bedeutung |
 |---|---|
-| `version` | Schema-Version, derzeit 1 |
+| `version` | Schema-Version, derzeit 2 |
 | `written_at` | Zeit des letzten Schreibens (Unix-Sekunden); nur in der Datei und bei frisch gerechnetem Stand |
 | `observed_at` | Zeit der zugrunde liegenden Beobachtung; maßgeblich für die Frische |
 | `status` | `ok` oder `unknown` (auch, wenn das Wochenfenster fehlt) |
@@ -154,7 +154,7 @@ Mit Daten:
 | `used_pct` | Verbrauch in Prozent (eine Nachkommastelle) |
 | `forecast_pct` | Prognose zum Reset in Prozent |
 | `factor` | was noch ins Limit passt ÷ erwarteter Restverbrauch; `null`, wenn nichts mehr erwartet wird |
-| `lage` | `early`, `room`, `onpace`, `ease`, `limited`, mit Hysterese (siehe [prognose.md](prognose.md)) |
+| `level` | `early`, `room`, `onpace`, `ease`, `limited`, mit Hysterese (siehe [prognose.md](prognose.md)) |
 | `hint` | Prognose ≥ 90 %, mit 2 Punkten Hysterese |
 | `reset_at` | Reset des Fensters (Unix-Sekunden) |
 | `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
@@ -164,7 +164,7 @@ Mit Daten:
 
 Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
 und den MCP-Werkzeugen `budget_status` und `reserve`, unter einer Dateisperre und
-atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
+atomar, nur wenn sich `status`, `tightest`, eines der Flags, `level`, `hint`, `used_pct` oder `forecast_pct`
 (ganze Prozent) ändert (`limit_at` löst kein Schreiben aus), sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
 Stand geändert hat oder die Datei älter als 5 Minuten ist.
 
@@ -178,9 +178,9 @@ Verbrauch und Prognose steigen um den Anteil, der erwartete Restverbrauch bleibt
 `--reserve-like BRANCH` schätzt den Anteil aus den gewichteten Tokens des Branches im Kosten-Bericht (gleiche
 Gewichtung wie `costs`): Branch-Tokens ÷ Tokens einer typischen Woche × Prozent des Limits, das diese Woche
 verbrauchte (Kalibrierung wie bei der Prognose: dasselbe `k` aus den gemessenen Stunden fertiger Wochen, im Kaltstart aus der
-laufenden Woche, `forecast.estimate_log_weeks`, Median über die rekonstruierten Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Satz „grobe Schätzung“). Gemessene
-Features sind Branch-Posten (`kind` `feature`) mit Tokens im Fenster, in allen Projekten; „ohne Feature“ und „ohne
-Branch“ zählen nicht. Unter 5 gibt es keinen Zahlenwert („keine Grundlage“). Kommt der Branch in mehreren Projekten
+laufenden Woche, `forecast.estimate_log_weeks`, Median über die rekonstruierten Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Text `rough estimate`). Gemessene
+Features sind Branch-Posten (`kind` `feature`) mit Tokens im Fenster, in allen Projekten; `no_feature` und `no_branch`
+zählen nicht. Unter 5 gibt es keinen Zahlenwert (`no basis`). Kommt der Branch in mehreren Projekten
 vor, gilt das Projekt, das das Arbeitsverzeichnis enthält (oder darin liegt); mit `--project PFAD` ist es
 ausdrücklich. Ein Projekt umfasst seine Unterordner und Worktrees, deren Tokens werden summiert. Findet sich keins
 davon, steht `ambiguous`. Das Fenster ist 14 Tage (`--days N`); das Lesen der Logs braucht rund 6 s je 14 Tage.
@@ -188,44 +188,44 @@ davon, steht `ambiguous`. Das Fenster ist 14 Tage (`--days N`); das Lesen der Lo
 Ohne `--json` kommt ein kurzer Text, mit `--json` ein Objekt: die gemeinsamen Felder immer, die Felder „nur mit
 Branch“ nur bei `--reserve-like`. `budget` allein gibt immer JSON aus. Das MCP-Werkzeug `reserve` liefert dasselbe
 Objekt. `project` und `days` gehören nur zu `--reserve-like`: Mit festem Anteil sind sie ein Fehler (Parserfehler
-bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“. Der Text folgt der Einstellung `language`; `note` im JSON bleibt deutsch.
+bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“. Der Text folgt der Einstellung `language`; `note` im JSON ist ein fester englischer Text und bleibt es.
 
 `reserve_pct` kann bei `--reserve-like` über 100 liegen, wenn der Branch mehr verbraucht hat, als eine typische Woche
 hergibt. Der Wert wird nicht gekappt; der Faktor ist dann 0.
 
 | Feld | Bedeutung |
 |---|---|
-| `version` | Schemaversion, 1 |
+| `version` | Schemaversion, 2 |
 | `status` | `ok`; `unknown` (kein frisches Budget); nur mit Branch: `no_basis` (unter 5 gemessene Features), `no_calibration` (keine Vorwochen mit Aktivität in den Session-Logs), `branch_not_found` (im Fenster oder Projekt), `ambiguous` (mehrere Projekte, keins gewählt) |
 | `estimate` | `true` bei `--reserve-like`, sonst `false` |
 | `reserve_pct` | Anteil am Wochenlimit in Prozentpunkten, `null` ohne Wert |
-| `factor` | Wochenfaktor nach dem Verbrauch, `null` ohne Wert (kein Budget, kein Anteil, Lage `early`, kein erwarteter Restverbrauch) |
-| `factor_now` | aktueller Wochenfaktor, `lage` und `decision_allowed` der Wochenzeile (Lesart wie bei `budget`) |
-| `note` | nur mit Branch: „grobe Schätzung“, bei fehlendem Wert der Grund („keine Grundlage“ usw.) |
+| `factor` | Wochenfaktor nach dem Verbrauch, `null` ohne Wert (kein Budget, kein Anteil, Stufe `early`, kein erwarteter Restverbrauch) |
+| `factor_now` | aktueller Wochenfaktor, `level` und `decision_allowed` der Wochenzeile (Lesart wie bei `budget`) |
+| `note` | nur mit Branch, fester englischer Text: `rough estimate`, bei fehlendem Wert der Grund (`no basis`, `branch not found in the window`, `branch in several projects, give the project`, `no calibration from the session logs`, `budget unknown`) |
 | `branch`, `projects` | nur mit Branch: gesuchter Branch und die gefundenen Projekte |
 | `features_measured`, `min_features` | nur mit Branch: Zahl der gemessenen Features im Fenster und die Mindestzahl (5) |
-| `feature_tokens` | nur mit Branch: gewichtete Tokens des Branches |
-| `typical_week_tokens`, `typical_week_pct` | nur mit Branch: gewichtete Tokens und Limit-Prozent der typischen Woche |
+| `feature_tokens` | nur mit Branch: gewichtete Tokens des Branches (ganze Zahl) |
+| `typical_week_tokens`, `typical_week_pct` | nur mit Branch: gewichtete Tokens (ganze Zahl) und Limit-Prozent der typischen Woche |
 | `window_days` | nur mit Branch: Länge des Fensters |
 
 ## `costs`: Kosten je Feature und Rolle
 
 Summiert die Tokens der Session-Logs je Projekt (`cwd`) und Git-Branch, getrennt nach Modellfamilie und
 Hauptsitzung gegen Subagenten, dazu je Rolle und Modellfamilie. Ohne Option zwei Tabellen (Sprache nach der Einstellung `language`, Dezimalkomma im Deutschen), mit `--json` das Schema
-unten (feste Feldnamen und Werte, auch „ohne Feature“, in jeder Sprache). Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
+unten (feste englische Feldnamen und Werte in jeder Sprache). Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
 Zeitstempel, Token-Zahlen, Modell, Branch, Projektpfad und aus `meta.json` nur `agentType` und `toolUseId`, aus
-`guard-log.jsonl` nur `toolUseId`, `subagent_type`, `family`, `lage` und `factor`. Nachrichtentext und Auftragstext (`description`)
+`guard-log.jsonl` nur `toolUseId`, `subagent_type`, `family`, `level` und `factor`. Nachrichtentext und Auftragstext (`description`)
 werden nie gelesen oder ausgegeben. Gewichtung, Dedupe und Subagent-Erkennung wie bei `--baseline`.
 
-Branches `main`, `master` und `HEAD` laufen unter dem Posten „ohne Feature“, Einträge ohne Branch unter „ohne
-Branch“. Die Rolle eines Subagenten kommt aus `agentType` seiner `meta.json`, ersatzweise aus `subagent_type` des
-Starts im `guard-log` (Verbindung über `toolUseId`); ohne beides heißt sie `unbekannt`. Die Modellfamilie ist die
+Branches `main`, `master` und `HEAD` laufen unter dem Posten mit `kind` `no_feature`, Einträge ohne Branch unter
+`no_branch`; beide tragen `feature: null`, und je Projekt gibt es beide als eigene Posten. Die Rolle eines Subagenten kommt aus `agentType` seiner `meta.json`, ersatzweise aus `subagent_type` des
+Starts im `guard-log` (Verbindung über `toolUseId`); ohne beides heißt sie `unknown`. Die Modellfamilie ist die
 tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 
 | Feld | Bedeutung |
 |---|---|
 | `generated_at`, `since`, `window_days`, `files` | wie bei `--baseline` |
-| `total_weighted`, `raw` | Summen über alles: gewichtet und roh je Token-Art |
+| `total_weighted`, `raw` | Summen über alles: gewichtet (ganze Zahl) und roh je Token-Art |
 | `families.<familie>` | Summe je Modellfamilie (`weighted`, `raw`), über alle Posten |
 | `main`, `subagent` | Summe je Hauptsitzung und Subagenten (`weighted`, `raw`), über alle Posten; darin `families` mit denselben Summen je Modellfamilie |
 | `limit`, `filter` | die angewendete Kürzung und die Filter (`project`, `branch`, je `null` ohne Filter) |
@@ -233,17 +233,20 @@ tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
 | `roles_total`, `roles_omitted` | dasselbe für `roles[]` |
 | `features[]` | je Projekt und Branch, absteigend nach `weighted` |
 | `features[].project` | Arbeitsverzeichnis der Sitzung (`cwd`), `null` wenn unbekannt |
-| `features[].feature` | Branchname, „ohne Feature“ oder „ohne Branch“ |
-| `features[].kind` | `feature`, `no_feature` oder `no_branch` (stabil, anders als `feature`) |
+| `features[].feature` | Branchname, `null` bei `no_feature` und `no_branch` |
+| `features[].kind` | `feature`, `no_feature` oder `no_branch` (sagt, warum `feature` fehlt) |
 | `features[].weighted`, `raw` | Summe des Postens |
 | `features[].main`, `.subagent` | `weighted`, `raw` und `families.<familie>` mit `weighted` und `raw` |
 | `roles[]` | je Rolle und Modellfamilie (nur Subagenten), absteigend nach `weighted` |
-| `roles[].role`, `.family` | `agentType` (oder `unbekannt`) und `opus`, `sonnet`, `haiku`, `fable`, `other`, `unknown` |
+| `roles[].role`, `.family` | `agentType` (oder `unknown`) und `opus`, `sonnet`, `haiku`, `fable`, `other`, `unknown` |
 | `roles[].agents` | Zahl der Subagenten-Transkripte |
 | `roles[].weighted`, `raw` | Summe der Rolle in dieser Familie |
-| `roles[].lagen` | Zahl der Läufe je Lage beim Start (`lage` aus dem `guard-log`), leer ohne Eintrag |
+| `roles[].levels` | Zahl der Läufe je Stufe beim Start (`level` aus dem `guard-log`), leer ohne Eintrag |
 | `roles[].requested` | Zahl der Läufe je angeforderter Modellfamilie (`family` aus dem `guard-log`), zum Vergleich mit `family` (gelaufen); leer ohne Eintrag |
 | `roles[].factor_median` | Median von `factor` (Verbrauchsfaktor der engsten Grenze beim Start) über die Starts mit Zahl, `null` ohne Wert |
+
+Gewichtete Tokens stehen als ganze Zahl da. Gerundet wird erst bei der Ausgabe, die Summen rechnen mit den ungerundeten
+Werten: Die Summe gerundeter Posten darf deshalb um wenige Einheiten von `total_weighted` abweichen.
 
 ### Kompakte Ausgabe
 
@@ -269,10 +272,10 @@ Der Spielraum steht nicht im `guard-log` und fehlt deshalb im Bericht. Die Tabel
 Grenzen der Felder aus dem `guard-log`:
 
 - Das Log hält 35 Tage (`LOG_KEEP_SECONDS` im Wächter). Bei einem größeren Fenster als `--days 35` decken
-  `lagen`, `requested` und `factor_median` nur die letzten 35 Tage ab; ältere Läufe haben dort keinen Eintrag, die
+  `levels`, `requested` und `factor_median` nur die letzten 35 Tage ab; ältere Läufe haben dort keinen Eintrag, die
   Rolle kommt dann allein aus `meta.json`.
 - Ein Subagent, dessen Transkript Antworten zweier Modellfamilien enthält, wird in beiden Zeilen von `roles[]`
-  gezählt (`agents`, `lagen`, `requested`, `factor_median`); die Tokens sind dabei auf die Zeilen verteilt.
+  gezählt (`agents`, `levels`, `requested`, `factor_median`); die Tokens sind dabei auf die Zeilen verteilt.
 
 ## `costs --baseline`: Ausgangsstand vor der Steuerung
 
@@ -344,10 +347,10 @@ steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server
 | `days` | Zahl der Kalendertage mit Daten, auf denen die Matrix beruht |
 | `source` | fehlt bei eigenen Messwerten; `"logs"`, wenn der Rhythmus aus den Session-Logs geschätzt ist |
 
-Ohne `source` ist eine Zelle der mittlere Anstieg des Wochenverbrauchs in Prozentpunkten in dieser Stunde, je
+Ohne `source` ist eine Zelle der mittlere Anstieg des Wochenverbrauchs in Prozentpunkten in dieser Stunde (auf zwei Nachkommastellen gerundet), je
 Woche gemittelt über die gespeicherten Messwerte (bis zu 70 Tage). Diese Quelle gilt, sobald sie 14 Tage
 abdeckt; vorher nimmt tokentempo die Schätzung aus den Logs, falls es welche gibt. Mit `source: "logs"` ist eine
-Zelle die summierte Aktivität dieser Stunde in relativen Einheiten. Dann sind nur Zellen untereinander
+Zelle die summierte Aktivität dieser Stunde in relativen Einheiten (ganze Zahl). Dann sind nur Zellen untereinander
 vergleichbar, nicht mit Prozentpunkten.
 
 ### Feld `costs` in `json`
@@ -363,25 +366,25 @@ hinken dann bis zu 15 Minuten nach. Scheitert der Bericht (Verläufe oder Cache 
 ## `guard-stats`: Rückblick auf die Bremse
 
 Zählt aus `guard-log.jsonl`, wie oft die Bremse bei Subagent-Starts nichts tat, einen Hinweis gab oder nachfragte,
-je angeforderter Modellfamilie und je Lage beim Start. Fenster: `--days N` (Standard 7, höchstens 35, so lange hält
+je angeforderter Modellfamilie und je Stufe (`level`) beim Start. Fenster: `--days N` (Standard 7, höchstens 35, so lange hält
 das Log; Bruchteile erlaubt, ungültige Werte sind ein Parserfehler). Ohne `--json` eine kurze Tabelle (Sprache nach
-der Einstellung `language`), mit `--json` das Schema unten. Liest nur `ts`, `decision`, `family` und `lage` jeder
+der Einstellung `language`), mit `--json` das Schema unten. Liest nur `ts`, `decision`, `family` und `level` jeder
 Zeile, nie Auftragstext, Sitzung oder Typ. Dasselbe Objekt liefern das MCP-Werkzeug `guard_stats` (Eingabe `days`),
 das Feld `guard_stats` von `json` (Fenster 7 Tage) und der Abschnitt „Bremse“ der Detailansicht.
 
 | Feld | Bedeutung |
 |---|---|
-| `version` | Schema, 1 |
+| `version` | Schema, 2 |
 | `window_days`, `max_days` | Länge des Fensters und größtes erlaubtes Fenster (35) |
 | `oldest_ts` | Zeit des ältesten gezählten Starts im Fenster (Unix-Sekunden); `null` ohne Start |
 | `starts` | Zahl der Starts im Fenster |
-| `decisions` | Starts je Entscheidung, immer alle fünf Schlüssel: `none` (nichts), `hint` (Hinweis), `ask` (Rückfrage), `ask_unattended` (Rückfrage ohne Dialog, die als Hinweis ausging), `unbekannt` |
+| `decisions` | Starts je Entscheidung, immer alle fünf Schlüssel: `none` (nichts), `hint` (Hinweis), `ask` (Rückfrage), `ask_unattended` (Rückfrage ohne Dialog, die als Hinweis ausging), `missing` (Feld fehlt in der Zeile) |
 | `families` | Starts je angeforderter Modellfamilie (`family`; `unknown` heißt: Modell nicht ermittelbar) |
-| `lagen` | Starts je Lage im engsten Fenster beim Start (`lage`; auch `unknown` für ein unbekanntes Budget) |
+| `levels` | Starts je Stufe im engsten Fenster beim Start (`level`; `unknown` heißt: Budget unbekannt, `missing`: Feld fehlt in der Zeile) |
 | `decision_by_family` | Entscheidung × Familie; nur Entscheidungen mit mindestens einem Start |
 
-Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ein fehlender Wert für `family` oder
-`lage`. Zählt `decisions.unbekannt` noch, stammt es aus Zeilen vor der Umstellung; nach 35 Tagen ist es verschwunden.
+Zeilen aus der Zeit vor dem Feld `decision` zählen unter `missing`, ebenso ein fehlender Wert für `family` oder
+`level`. `missing` und das echte `unknown` bleiben getrennt. Zählt `decisions.missing` noch, stammt es aus Zeilen vor der Umstellung; nach 35 Tagen ist es verschwunden.
 `family` ist die angeforderte Familie (was die Bremse sah), nicht die, in der der Subagent lief.
 
 Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis zur Umstellung nur 7 Tage und führt die
@@ -471,4 +474,4 @@ Projektordner aus `CLAUDE_PROJECT_DIR`, dann `~/.claude/agents/<typ>.md`), sonst
 letzten 10 Minuten geschrieben wurde, plus Starts aus `guard-log.jsonl` der letzten 60 Sekunden ohne
 `meta.json`. Zählen, Entscheiden und Anhängen laufen in einem Abschnitt unter einer Dateisperre, damit parallele Starts
 einer Nachricht einander sehen; die Zeile eines Starts entsteht erst mit der Entscheidung und trägt sie als `decision`.
-`guard-log.jsonl` hält 35 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, Lage, Faktor, Entscheidung).
+`guard-log.jsonl` hält 35 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, `level`, Faktor, Entscheidung).

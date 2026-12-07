@@ -364,9 +364,9 @@ class OutputTests(TempHomeTestCase):
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
 # Objects with changing keys (or with sub-fields the doc describes only in prose) count as one field: their parent.
 # In `json` that holds for `costs` and `guard_stats`, which have their own sections and tests.
-MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "lagen", "decision_by_family"),
+MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "levels", "decision_by_family"),
         "costs": ("raw", "families", "main", "subagent", "filter", "features[].raw", "features[].main",
-                  "features[].subagent", "roles[].raw", "roles[].lagen", "roles[].requested")}
+                  "features[].subagent", "roles[].raw", "roles[].levels", "roles[].requested")}
 
 
 def doc_section(heading: str, end: str) -> str:
@@ -426,7 +426,7 @@ class JsonContractTests(TempHomeTestCase):
         paths.collector_state_file().write_text(json.dumps(
             {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2}))
         with paths.guard_log_file().open("w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "lage": "onpace",
+            handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "level": "onpace",
                                      "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "bauer"}) + "\n")
         self.root = Path(self._tmp.name) / "logs"
         write_lines(self.root / "proj" / "s1.jsonl", [response(self.now - DAY, "m1", "claude-opus-5-5")])
@@ -461,8 +461,8 @@ class JsonContractTests(TempHomeTestCase):
                      for name in sorted(documented - exported)]
         self.assertEqual(problems, [])
 
-    def test_version_is_1(self) -> None:
-        self.assertEqual(self.export()["version"], 1)
+    def test_version_is_2(self) -> None:
+        self.assertEqual(self.export()["version"], 2)
 
     def test_every_exported_field_is_documented_and_the_other_way_round(self) -> None:
         data = self.exports()

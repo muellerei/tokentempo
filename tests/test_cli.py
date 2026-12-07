@@ -44,7 +44,7 @@ class HelpTests(unittest.TestCase):
 
 class BudgetCommandTests(TempHomeTestCase):
     def test_without_data_is_unknown(self) -> None:
-        self.assertEqual(json.loads(run("budget", "--json")), {"version": 1, "status": "unknown"})
+        self.assertEqual(json.loads(run("budget", "--json")), {"version": 2, "status": "unknown"})
 
     def test_fresh_state_without_file_is_computed(self) -> None:
         now = int(time.time())

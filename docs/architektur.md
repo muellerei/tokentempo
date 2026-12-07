@@ -9,20 +9,53 @@ TokenTempo besteht aus einem **Kern** in Python und mehreren **Anzeigen**, die n
 Der Kern bekommt seine Zahlen auf drei Wegen, speichert sie lokal und rechnet daraus die Prognose.
 
 ```
-                      ┌──────────────── Eingänge ────────────────┐
-Claude Code ──(Statusline-JSON, nach jeder Antwort)──▶ tokentempo statusline ─┐
-launchd (alle 15 min) ──▶ tokentempo collect ──▶ Caches ▸ Endpunkt (opt-in) ─┤
-~/.claude/projects/**/*.jsonl ──▶ tokentempo bootstrap (Kaltstart) ──────────────┤
-                                                                                 ▼
-                                     Datenordner: state.json, history.sqlite3, session_history.json
-                                                                                 │
-                      ┌──────────────── Ausgänge ────────────────┐               ▼
-Agenten, Hooks                 ◀── tokentempo budget --json, budget.json
-Agenten (MCP)                  ◀── tokentempo mcp (budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
-Subagenten-Start (PreToolUse)  ◀── tokentempo guard (Hinweis oder Rückfrage, liest budget.json)
-Mac-App (Tauri-Hülle)          ◀── tokentempo json ◀──────────── Prognose (forecast.py)
-SwiftBar-Plugin                ◀── tokentempo menu | detail
-Statusline von Claude Code     ◀── Ausgabe des verketteten Skripts oder eigene Kurzanzeige
+ EINGÄNGE                          KERN (Python, src/tokentempo)                AUSGÄNGE / ANZEIGEN
+ ────────                          ─────────────────────────────                ───────────────────
+
+ Claude Code                       ┌───────────────────────────────┐
+ (nach jeder Antwort) ──JSON──────▶│ statusline   (Haupteingang)   │──────────▶ Statusline in Claude Code
+                                   │                               │            (eigene Kurzanzeige oder
+ launchd (alle 15 min) ───────────▶│ collect      (Ausweichweg)    │             verkettetes Fremdskript)
+   ├ Caches anderer Skripte        │   1. Caches                   │
+   └ Usage-Endpunkt (opt-in)       │   2. Endpunkt (opt-in)        │
+                                   │                               │
+ ~/.claude/projects/**/*.jsonl ───▶│ bootstrap    (Kaltstart,      │
+ (nur Zähler und Metadaten)        │               Wochenrhythmus) │
+                                   └───────────────┬───────────────┘
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │ Datenordner (Application      │
+                                   │ Support/tokentempo):          │
+                                   │ state.json, history.sqlite3,  │
+                                   │ session_history.json,         │
+                                   │ budget.json, pruefstand.json, │
+                                   │ guard-log.jsonl, ...          │
+                                   └───────────────┬───────────────┘
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │ forecast.py / forecasts.py:   │
+                                   │ Prognose, Faktor, Lage ↗→↘■,  │
+                                   │ Band (pruefstand.py, täglich) │
+                                   │ budget.py, costs.py           │
+                                   └──┬──────┬──────┬──────┬───────┘
+                                      │      │      │      │
+              tokentempo json ────────┘      │      │      └──── budget --json ─▶ Agenten, Director
+                    │                        │      │            (budget.json)
+                    ▼                        │      │
+ ┌──────────────────────────────────┐        │      └── guard (PreToolUse) ─────▶ Bremse beim
+ │ MAC-APP (app/)                   │        │                                    Subagenten-Start
+ │                                  │        │
+ │  Hülle: Rust/Tauri (src-tauri)   │        └── mcp (stdio) ────────────────────▶ Agenten per MCP
+ │   • ruft den Kern nur aus fester │            budget_status, reserve, costs,     (docs/mcp.md)
+ │     Liste: json, collect --force,│            baseline_compare, rhythm,
+ │     config api_fallback on|off   │            guard_stats
+ │   • Menüleiste, Dock, Fenster,   │
+ │     Ticker alle 3 min            │            menu | detail ──────────────────▶ SwiftBar-Plugin
+ │             ▲ desktop.js         │                                               (Alternative)
+ │  Oberfläche: app/ui/index.html   │
+ │   (Vanilla-JS, rechnet nichts    │
+ │    selbst nach)                  │
+ └──────────────────────────────────┘
 ```
 
 ## Die Teile

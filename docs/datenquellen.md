@@ -7,7 +7,7 @@ Grundsatz: **Lokales zuerst, Netzwerk nur als seltener letzter Ausweg, keine dop
 | Rang | Quelle | Wann | Netz | Genauigkeit |
 |---|---|---|---|---|
 | 1 | **Statusline von Claude Code** (`rate_limits` im Statusline-JSON) | nach jeder Antwort einer Claude-Code-Sitzung | nein (Claude Code liefert die Werte ohnehin mit) | ganze Prozent, läuft etwa 1 Punkt hinterher |
-| 2 | **Cache anderer Statusline-Skripte** (z. B. `/tmp/claude-usage-cache.json`) | bei jedem Sammler-Lauf (alle 15 min), nur wenn die Datei jünger als 30 min ist | nein, nur Datei lesen | Nachkommastellen, so aktuell wie das fremde Skript |
+| 2 | **Cache anderer Statusline-Skripte** (Andockstelle, Liste standardmäßig leer) | bei jedem Sammler-Lauf (alle 15 min), nur wenn die Datei jünger als 30 min ist | nein, nur Datei lesen | Nachkommastellen, so aktuell wie das fremde Skript |
 | 3 | **Usage-Endpunkt** (opt-in, `api_fallback`) | wenn 1 und 2 nichts lieferten; als 15-Minuten-Abgleich nur, wenn kein frischer Cache (2) da ist | ja | Nachkommastellen |
 | 4 | **Letzter Stand** | immer | nein | mit Alter angezeigt |
 
@@ -37,8 +37,8 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 
 ## Rang 2: Cache anderer Skripte
 
-- Liste in `shared_caches`, Vorgabe `["/tmp/claude-usage-cache.json"]`. tokentempo liest nur, schreibt nie.
-- Erwartet wird die rohe Antwort des Usage-Endpunkts (`seven_day.utilization`, `resets_at`, ebenso `five_hour`).
+- Andockstelle: Fragt eine andere Statusline den Usage-Endpunkt schon ab und legt die Antwort in einer Datei ab, trägt man diese Datei in `shared_caches` ein (`tokentempo config shared_caches <pfad>`, mehrere Pfade durch Komma getrennt). Vorgabe ist die leere Liste. tokentempo liest nur, schreibt nie.
+- Erwartet wird die rohe Antwort des Usage-Endpunkts als JSON: je Fenster `five_hour` und `seven_day` mit `utilization` und `resets_at`.
 - Als Messzeit gilt die Änderungszeit der Datei. Ältere Dateien als `stale_after_minutes` (30 min), unbekannter Inhalt oder schon abgelaufene Fenster werden ignoriert. Bei mehreren Dateien gewinnt die frischeste.
 - Hinweis: Manche Skripte setzen die Änderungszeit auch bei fehlgeschlagener Abfrage neu (`touch`). Dann wirkt der Cache frischer, als er ist; durch die Regel „höherer Wert gewinnt“ schadet das nicht.
 

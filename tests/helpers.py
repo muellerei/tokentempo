@@ -73,18 +73,12 @@ class TempHomeTestCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._old = os.environ.get("TOKENTEMPO_HOME")
         os.environ["TOKENTEMPO_HOME"] = self._tmp.name
-        # Keep real caches of other tools on this machine (e.g. /tmp/claude-usage-cache.json) out of tests.
-        from tokentempo import config as config_module
-        self._old_caches = config_module.DEFAULT_SHARED_CACHES
-        config_module.DEFAULT_SHARED_CACHES = ()
         # Never scan the real ~/.claude session logs (slow, machine dependent).
         from unittest import mock
         self._no_real_logs = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[])
         self._no_real_logs.start()
 
     def tearDown(self) -> None:
-        from tokentempo import config as config_module
-        config_module.DEFAULT_SHARED_CACHES = self._old_caches
         self._no_real_logs.stop()
         if self._old is None:
             os.environ.pop("TOKENTEMPO_HOME", None)

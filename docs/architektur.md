@@ -212,7 +212,7 @@ cd app/ui && node --test                   # Adapter desktop.js gegen eine nachg
 ```
 
 Die Python-Tests laufen mit Python 3.9 und neuer, ohne Netz und ohne echte Claude-Daten. `TempHomeTestCase` gibt jedem Test einen
-eigenen Datenordner und schirmt zwei Dinge des Rechners ab: fremde Cache-Dateien (etwa
-`/tmp/claude-usage-cache.json`) und die echten Session-Logs unter `~/.claude`. Ohne diese Abschirmung hingen
-Ergebnis und Laufzeit vom Rechner ab (gemessen 30.11.2026: 7 rote Tests, knapp 5 Minuten statt unter einer
-Sekunde).
+eigenen Datenordner und schirmt die echten Session-Logs unter `~/.claude` ab. Fremde Cache-Dateien liest kein
+Test, weil `shared_caches` ohne eigene `config.json` leer ist. Ohne diese Abschirmung hingen Ergebnis und
+Laufzeit vom Rechner ab (gemessen 30.11.2026: 7 rote Tests, knapp 5 Minuten statt unter einer Sekunde; damals
+stand noch ein Cache-Pfad in der Vorgabe).

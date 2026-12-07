@@ -72,6 +72,11 @@ Agents can read the budget and steer their model choice by it. Details: [docs/cl
 | Fallback 1 (opt-in) | `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's OAuth token from the Keychain | Undocumented, rate limited, may change. Read only. Off by default. |
 | Fallback 2 | Last known value | Always available. The age of the data is shown. |
 
+Optionally, if another statusline script already queries the usage endpoint and stores the raw response in a file,
+tokentempo can read that file instead of asking again: `tokentempo config shared_caches <path>` (comma separated for
+several files, empty by default). The file must hold the endpoint's JSON: `five_hour` and `seven_day`, each with
+`utilization` and `resets_at`. It is only read, never written.
+
 The OAuth token is never refreshed by this tool. If it has expired, the fallback waits until Claude Code refreshes
 it.
 

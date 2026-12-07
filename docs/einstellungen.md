@@ -25,7 +25,7 @@ Datei: `~/Library/Application Support/tokentempo/config.json`
 |---|---|---|
 | `api_fallback` | inoffizieller Usage-Endpunkt | `false` |
 | `api_crosscheck` | mit `api_fallback`: alle 15 min abgleichen, auch bei frischer Statusline (entfällt bei frischem Cache) | `true` |
-| `shared_caches` | Cache-Dateien anderer Statusline-Skripte, die nur gelesen werden | `["/tmp/claude-usage-cache.json"]` |
+| `shared_caches` | Cache-Dateien anderer Statusline-Skripte, die nur gelesen werden | `[]` (leer) |
 | `stale_after_minutes` | ab wann Statusline-Daten als veraltet gelten | `30` |
 | `idle_pause_minutes` | keine Abfragen, wenn der Mac so lange unbenutzt ist | `30` |
 | `poll_base_minutes` / `poll_max_minutes` | Takt und maximale Pause des Sammlers | `15` / `240` |

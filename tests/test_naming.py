@@ -27,16 +27,8 @@ ALLOWED = [
     ("docs/installation.md", "als „TokenTempo“"),
     ("docs/funktionen.md", "> TokenTempo „App-Symbol"),
     ("docs/entscheidungen.md", "Der Eintrag heißt jetzt „TokenTempo“"),
-    ("uninstall.sh", 'APP_LABEL="TokenTempo"'),
+    ("uninstall.sh", 'APP_BUNDLE="$HOME/Applications/TokenTempo.app"'),
     ("uninstall.sh", "remove TokenTempo under System Settings"),
-    # older installations named the login item plist after the app
-    ("app/src-tauri/src/autostart.rs", "TokenTempo.plist"),
-    ("app/src-tauri/src/lib.rs", "TokenTempo.plist"),
-    ("docs/architektur.md", "TokenTempo.plist"),
-    ("docs/datenschutz.md", "TokenTempo.plist"),
-    ("docs/installation.md", "TokenTempo.plist"),
-    ("tests/test_uninstall.py", "TokenTempo.plist"),
-    ("tests/test_uninstall.py", '"/TokenTempo"'),
     # window title, menu bar, app menu, notification title, tray text and tooltip
     ("app/src-tauri/tauri.conf.json", '"productName": "TokenTempo"'),
     ("app/src-tauri/tauri.conf.json", '"title": "TokenTempo"'),

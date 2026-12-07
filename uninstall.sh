@@ -7,10 +7,8 @@ LABEL="io.github.muellerei.tokentempo.collector"
 DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 # The Mac app's login item is registered with the system (SMAppService), which only the app itself can
-# undo. Installations from before that wrote <product name>.plist, label = product name.
-APP_LABEL="TokenTempo"
-APP_PLIST="$HOME/Library/LaunchAgents/$APP_LABEL.plist"
-APP_BUNDLE="$HOME/Applications/$APP_LABEL.app"
+# undo.
+APP_BUNDLE="$HOME/Applications/TokenTempo.app"
 # What the app keeps itself, by bundle identifier: the first-run marker, WebKit storage, caches and
 # the macOS preferences file. The marker must go with --purge, or a fresh install would not switch the
 # login item on again.
@@ -31,12 +29,6 @@ fi
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 rm -f "$PLIST"
-
-# Old installations: unload the login item only when launchd has it loaded from this very file.
-if launchctl print "gui/$(id -u)/$APP_LABEL" 2>/dev/null | grep -qF "path = $APP_PLIST"; then
-  launchctl bootout "gui/$(id -u)/$APP_LABEL" 2>/dev/null || true
-fi
-rm -f "$APP_PLIST"
 
 # Unregister the system login item through the app (it is not running any more, and the switch acts
 # before the single-instance check). A build from before the switch existed ignores it and opens the

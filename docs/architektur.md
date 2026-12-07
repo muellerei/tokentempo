@@ -153,7 +153,6 @@ Die Mac-App legt außerhalb des Datenordners nur an:
 |---|---|
 | `~/Applications/TokenTempo.app` | die gebaute App (`app/build.sh`) |
 | Login-Item (kein Pfad: beim System über `SMAppService` angemeldet) | Einstellung „Bei Anmeldung starten“; Zustand und Umschalten kommen vom System |
-| `~/Library/LaunchAgents/TokenTempo.plist` | nur alte Installationen: frühere Form des Login-Items, wird beim Start umgezogen und gelöscht |
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | Marke des ersten Starts: Ohne sie schaltet die App die Anmeldung einmal ein |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzter Zustand für die Mitteilung) und Caches |
 

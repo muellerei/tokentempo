@@ -79,7 +79,7 @@ Doppelklick oder `open ~/Applications/TokenTempo.app` starten; die Version steht
   Nachfrage ab.
 - **Dock-Abzeichen:** Fehlt es, in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“
   einschalten.
-- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen. Der Eintrag steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte“ als „TokenTempo“. Eine ältere Installation mit `~/Library/LaunchAgents/TokenTempo.plist` wird beim nächsten Start umgezogen: Die App meldet sich beim System an und löscht die Datei.
+- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen. Der Eintrag steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte“ als „TokenTempo“.
 - **Fehlt der Kern,** zeigt die App Beispieldaten und den Terminalbefehl für den Installer. Aus der App heraus richtet
   sie nichts ein (macOS schützt den Dokumente-Ordner).
 - **Das SwiftBar-Plugin bleibt optional.** Läuft es neben der App, gibt es zwei Menüleisten-Einträge (siehe
@@ -98,7 +98,7 @@ bash ~/Documents/muellerei/tokentempo/uninstall.sh --purge  # alles löschen
 ```
 
 `uninstall.sh` beendet eine laufende Mac-App, entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App
-(es ist beim System angemeldet; die App meldet sich mit `--unregister-login-item` selbst ab, bei alten Installationen entfällt zusätzlich `~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
+(es ist beim System angemeldet; die App meldet sich mit `--unregister-login-item` selbst ab). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
 eigenen Daten der App (`io.github.muellerei.tokentempo` unter `Application Support`, `WebKit` und `Caches` sowie
 `~/Library/Preferences/io.github.muellerei.tokentempo.plist`: Marker für den ersten Start, Darstellungs-Einstellungen und die Position
 des Menüleisten-Eintrags). Die Abschlussmeldung nennt beides. MCP-Server, Skill-Link und Bremse hast du von Hand

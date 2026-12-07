@@ -38,6 +38,6 @@
 |---|---|
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | leere Marke: erster Start schon erfolgt |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | Speicher der Oberfläche (Darstellungs-Einstellungen, letzte Lage für die Mitteilung), Caches von WebKit |
-| Login-Item beim System (`SMAppService`, in „Anmeldeobjekte“ sichtbar) | nur wenn „Bei Anmeldung starten“ an ist; bei alten Installationen stattdessen `~/Library/LaunchAgents/TokenTempo.plist` bis zum nächsten Start |
+| Login-Item beim System (`SMAppService`, in „Anmeldeobjekte“ sichtbar) | nur wenn „Bei Anmeldung starten“ an ist |
 
 Löschen: `./uninstall.sh` entfernt das Login-Item, `./uninstall.sh --purge` zusätzlich die App, ihre eigenen Daten und alle Daten des Kerns.

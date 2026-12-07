@@ -28,14 +28,14 @@ Der Kern bekommt seine Zahlen auf drei Wegen, speichert sie lokal und rechnet da
                                    │ Support/tokentempo):          │
                                    │ state.json, history.sqlite3,  │
                                    │ session_history.json,         │
-                                   │ budget.json, pruefstand.json, │
+                                   │ budget.json, benchmark.json, │
                                    │ guard-log.jsonl, ...          │
                                    └───────────────┬───────────────┘
                                                    ▼
                                    ┌───────────────────────────────┐
                                    │ forecast.py / forecasts.py:   │
                                    │ Prognose, Faktor, Lage ↗→↘■,  │
-                                   │ Band (pruefstand.py, täglich) │
+                                   │ Band (benchmark.py, täglich) │
                                    │ budget.py, costs.py           │
                                    └──┬──────┬──────┬──────┬───────┘
                                       │      │      │      │
@@ -91,8 +91,8 @@ Logs der letzten 12 Wochen nur Zeitstempel und Token-Zahlen und baut daraus eine
 `forecast.py` rechnet aus Verlauf und Rhythmus, wo der Verbrauch beim Reset landet, den Faktor (was noch passt ÷
 was voraussichtlich kommt) und daraus die Lage: Luft (`↗`), im Plan (`→`), bremsen (`↘`), Limit (`■`), in den
 ersten 10 % eines Fensters „zu früh“. `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus, Ergebnis des Prüfstands) und ist die
-gemeinsame Stelle für alle Ausgaben. `pruefstand.py` rechnet einmal am Tag im Sammler nach, wie genau jede Regel
-getroffen hätte, und liefert die Breite des Bands (`pruefstand.json`); er importiert aus `forecast.py`, nicht umgekehrt. Einzelheiten: [prognose.md](prognose.md).
+gemeinsame Stelle für alle Ausgaben. `benchmark.py` rechnet einmal am Tag im Sammler nach, wie genau jede Regel
+getroffen hätte, und liefert die Breite des Bands (`benchmark.json`); er importiert aus `forecast.py`, nicht umgekehrt. Einzelheiten: [prognose.md](prognose.md).
 
 ### Anzeigen
 
@@ -135,7 +135,7 @@ erneutem `./install.sh`.
 | `history.sqlite3` | Verlauf, nur Änderungen |
 | `session_history.json` | stündlicher Rhythmus aus den Session-Logs |
 | `collector.json` | Takt und Pausen des Sammlers, dazu `bench_day`, `bench_error`, `bench_slow` des Prüfstand-Laufs |
-| `pruefstand.json` | Ergebnis des täglichen Prüfstands, [cli.md](cli.md) |
+| `benchmark.json` | Ergebnis des täglichen Prüfstands, [cli.md](cli.md) |
 | `config.json` | Einstellungen (optional), siehe [einstellungen.md](einstellungen.md) |
 | `pending_drop.json` | unbestätigte große Rückgänge (möglicher vorzeitiger Reset) |
 | `detail.html` | Detailseite für SwiftBar |
@@ -175,7 +175,7 @@ Die Mac-App legt außerhalb des Datenordners nur an:
 | `guard.py` | Bremse für Subagenten (PreToolUse-Hook): effektives Modell, laufende Subagenten, Entscheidung |
 | `mcp.py` | nur lesender MCP-Server auf stdio (JSON-RPC mit Standardbibliothek) über dieselben Funktionen wie die Kommandos |
 | `forecast.py` | Profil, Prognose (Mischung), Band, `k` und Höhen früherer Wochen, Rekonstruktion, Schätzungen, Rhythmus |
-| `pruefstand.py` | täglicher Prüfstand: Fehler je Regel, Fehler nach Abstand, Abdeckung, Hinweis, `jump_share` |
+| `benchmark.py` | täglicher Prüfstand: Fehler je Regel, Fehler nach Abstand, Abdeckung, Hinweis, `jump_share` |
 | `forecasts.py` | Prognose für den aktuellen Stand, gemeinsam für alle Ausgaben |
 | `budget.py` | Budgetlage für Agenten (`budget.json`): Lage mit Hysterese, engstes Fenster, Entscheidungs-Flags; Reserve (Faktor nach einem Verbrauch) und `typical_week` (Tokens und Limit-Prozent einer typischen Woche) |
 | `i18n.py` | Texte Deutsch/Englisch, Symbole, Zahlenformate (Dezimalkomma, Tausenderpunkt) |

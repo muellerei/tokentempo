@@ -119,12 +119,12 @@ gemessenen Tag mischt sich der gemessene Fehler des Prüfstands (`by_distance`) 
 Tabelle ist gesetzt, nicht gemessen. Ohne gültige Prüfstand-Datei gilt allein die Tabelle. Das Vertrauen
 (`confidence`) geht nicht mehr in die Breite ein.
 
-## Prüfstand: wie gut hätte jede Regel getroffen
+## Benchmark: wie gut hätte jede Regel getroffen
 
 Einmal am Tag rechnet der Sammler (`collect`) im Hintergrund nach, wie genau jede Regel auf deinen Daten getroffen
 hätte, ohne Blick nach vorn: Ein Fall sieht nur Daten bis zu seinem Startpunkt. `k` kommt aus gemessenen Stunden vor
 dem Start (die geprüfte Woche zählt nur im Kaltstart, nur bis zum Start), und die Höhen früherer Wochen enthalten nie
-die Zielwoche. Ergebnis ist `pruefstand.json` (Format in [cli.md](cli.md)); `tokentempo pruefstand` zeigt es als
+die Zielwoche. Ergebnis ist `benchmark.json` (Format in [cli.md](cli.md)); `tokentempo benchmark` zeigt es als
 Tabelle.
 
 - **Feste Kandidaten:** Mischung (β 0,5), Anteil (β 1), Menge (β 0), linear, Endwert der Vorwoche und Mittel früherer

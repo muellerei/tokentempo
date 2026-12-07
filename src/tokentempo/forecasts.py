@@ -8,7 +8,7 @@ from . import paths
 from .forecast import Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
 from .jsonio import read_json
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
-from .pruefstand import BENCH_VERSION
+from .benchmark import BENCH_VERSION
 from .store import Store
 
 HISTORY_DAYS = 70
@@ -28,7 +28,7 @@ def rhythm_inputs(now: float) -> Tuple[List[Tuple[int, float, int]], Optional[di
 
 def read_bench(now: float) -> Optional[Dict[str, object]]:
     """The daily bench result, or None when it is missing, unreadable, of another version or older than 48 hours."""
-    data = read_json(paths.pruefstand_file())
+    data = read_json(paths.benchmark_file())
     if not isinstance(data, dict) or data.get("bench_version") != BENCH_VERSION:
         return None
     generated_at = data.get("generated_at")

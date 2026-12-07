@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import budget, costs, doctor as doctor_module, guardstats, paths, pruefstand
+from . import benchmark, budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
@@ -235,7 +235,7 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
-        result = (run or pruefstand.run)(history, log_hours, now)
+        result = (run or benchmark.run)(history, log_hours, now)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
         write_json_atomic(paths.collector_state_file(), state)
@@ -245,7 +245,7 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
         state["bench_slow"] = round(elapsed, 1)
         write_json_atomic(paths.collector_state_file(), state)
         return
-    write_json_atomic(paths.pruefstand_file(), result)
+    write_json_atomic(paths.benchmark_file(), result)
     stale = [state.pop("bench_error", None), state.pop("bench_slow", None)]
     if any(value is not None for value in stale):
         write_json_atomic(paths.collector_state_file(), state)
@@ -562,19 +562,19 @@ def rhythm_json(now: Optional[float] = None) -> str:
     return json.dumps(_rhythm_output(current_rhythm(now if now is not None else time.time())), ensure_ascii=False)
 
 
-def pruefstand_data(now: Optional[float] = None) -> Dict[str, object]:
+def benchmark_data(now: Optional[float] = None) -> Dict[str, object]:
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return pruefstand.run(history, log_hours, current)
+    return benchmark.run(history, log_hours, current)
 
 
-def pruefstand_json(now: Optional[float] = None) -> str:
-    return json.dumps(pruefstand_data(now), ensure_ascii=False)
+def benchmark_json(now: Optional[float] = None) -> str:
+    return json.dumps(benchmark_data(now), ensure_ascii=False)
 
 
-def pruefstand_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
-    return pruefstand.format_table(pruefstand_data(now), Translator(detect_language((config or load_config()).language)))
+def benchmark_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
+    return benchmark.format_table(benchmark_data(now), Translator(detect_language((config or load_config()).language)))
 
 
 def guard_stats_json(days: object = guardstats.DEFAULT_DAYS, now: Optional[float] = None) -> str:

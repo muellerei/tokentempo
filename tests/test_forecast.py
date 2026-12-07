@@ -538,7 +538,7 @@ class BenchBandTests(TempHomeTestCase):
     def write(self, **overrides) -> None:
         data = {"bench_version": 1, "generated_at": self.NOW - 3600, "by_distance": {"1": {"e": 16.0, "n": 7}}}
         data.update(overrides)
-        write_json_atomic(paths.pruefstand_file(), data)
+        write_json_atomic(paths.benchmark_file(), data)
 
     def test_a_good_file_is_read(self) -> None:
         self.write()
@@ -554,14 +554,14 @@ class BenchBandTests(TempHomeTestCase):
         self.assertIsNone(forecasts.read_bench(self.NOW))
         self.write(generated_at="gestern")
         self.assertIsNone(forecasts.read_bench(self.NOW))
-        paths.pruefstand_file().write_text("{kaputt", encoding="utf-8")
+        paths.benchmark_file().write_text("{kaputt", encoding="utf-8")
         self.assertIsNone(forecasts.read_bench(self.NOW))
         week = forecast_week(Window("seven_day", 40.0, RESET), [], RESET - WEEK / 2, None, None)
         self.assertIsNotNone(week.high)   # no file, no error: the table band
 
     def test_file_age_follows_generated_at_not_the_file_time(self) -> None:
         self.write(generated_at=self.NOW - 3 * 86400)
-        paths.pruefstand_file().touch()
+        paths.benchmark_file().touch()
         self.assertIsNone(forecasts.read_bench(self.NOW))
 
     def test_measured_error_is_weighed_against_the_table(self) -> None:

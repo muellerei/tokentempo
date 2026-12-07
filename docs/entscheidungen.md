@@ -128,8 +128,8 @@ Wochenprognose nach dem Umbau auf die Mischung (06.12.2026, je Median über 50 A
 | Messung | Python 3.11.8 | Python 3.9.6 |
 |---|---|---|
 | `forecast_week`, Kopie des echten Datenordners (eine fertige gemessene Woche, 69 Samples) | 1,06 ms (vorher 0,82 ms) | |
-| `forecast_week`, schlimmster Fall synthetisch (10 fertige gemessene Wochen, 18 Wochen Log, `pruefstand.json` vorhanden) | 1,98 ms | 3,45 ms |
-| `build_forecasts` samt Lesen von `pruefstand.json` und der Samples, schlimmster Fall | 3,33 ms | 5,32 ms |
+| `forecast_week`, schlimmster Fall synthetisch (10 fertige gemessene Wochen, 18 Wochen Log, `benchmark.json` vorhanden) | 1,98 ms | 3,45 ms |
+| `build_forecasts` samt Lesen von `benchmark.json` und der Samples, schlimmster Fall | 3,33 ms | 5,32 ms |
 
 Mehr als 10 Wochen kommen nicht vor: Die Prognose liest Samples der letzten 70 Tage. Der Prüfstand selbst läuft nie in der Statusline, nur einmal am Tag in `collect`.
 

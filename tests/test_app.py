@@ -207,8 +207,12 @@ class BenchRunTests(TempHomeTestCase):
         for now in (self.NOW, self.NOW + 600):
             app._run_bench(state, now, clock=self.Clock(0, 1), run=lambda *a: calls.append(a) or {"bench_version": 1})
         self.assertEqual(len(calls), 1)
-        self.assertTrue(paths.pruefstand_file().exists())
+        self.assertTrue(paths.benchmark_file().exists())
         self.assertEqual(self.state()["bench_day"], time.strftime("%Y-%m-%d", time.localtime(self.NOW)))
+
+    def test_the_collector_writes_benchmark_json_in_the_data_folder(self) -> None:
+        app._run_bench({}, self.NOW, clock=self.Clock(0, 1), run=lambda *a: {"bench_version": 1})
+        self.assertEqual(json.loads((paths.data_dir() / "benchmark.json").read_text()), {"bench_version": 1})
 
     def test_an_error_is_noted_and_not_tried_again_that_day(self) -> None:
         def boom(*args):
@@ -216,7 +220,7 @@ class BenchRunTests(TempHomeTestCase):
         state: dict = {}
         app._run_bench(state, self.NOW, clock=self.Clock(0, 1), run=boom)
         self.assertEqual(self.state()["bench_error"], "kaputt")
-        self.assertFalse(paths.pruefstand_file().exists())
+        self.assertFalse(paths.benchmark_file().exists())
         calls = []
         app._run_bench(state, self.NOW + 60, clock=self.Clock(0, 1), run=lambda *a: calls.append(a) or {})
         self.assertEqual(calls, [])
@@ -224,7 +228,7 @@ class BenchRunTests(TempHomeTestCase):
     def test_a_slow_run_is_discarded(self) -> None:
         state: dict = {}
         app._run_bench(state, self.NOW, clock=self.Clock(0, 6.4), run=lambda *a: {"bench_version": 1})
-        self.assertFalse(paths.pruefstand_file().exists())
+        self.assertFalse(paths.benchmark_file().exists())
         self.assertEqual(self.state()["bench_slow"], 6.4)
 
     def test_the_day_is_written_before_the_run(self) -> None:
@@ -260,7 +264,7 @@ class BenchRunTests(TempHomeTestCase):
     def test_collect_runs_the_bench_after_the_budget_and_keeps_all_state_together(self) -> None:
         snap = Snapshot(int(self.NOW - 60), "statusline", {"seven_day": Window("seven_day", 30, int(self.NOW + WEEK / 2))})
         app.save_snapshot(snap, None)
-        with mock.patch.object(app.pruefstand, "run", return_value={"bench_version": 1}) as bench:
+        with mock.patch.object(app.benchmark, "run", return_value={"bench_version": 1}) as bench:
             self.assertEqual(app.collect(config=Config(), now=self.NOW), "fresh")
             self.assertEqual(bench.call_count, 1)
             app.collect(config=Config(), now=self.NOW + 60, force=True)
@@ -268,11 +272,11 @@ class BenchRunTests(TempHomeTestCase):
         state = self.state()
         for key in ("interval", "next_poll_at", "bench_day"):
             self.assertIn(key, state)
-        self.assertTrue(paths.pruefstand_file().exists())
+        self.assertTrue(paths.benchmark_file().exists())
 
     def test_waiting_starts_no_bench(self) -> None:
         write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000, "bench_day": "2000-01-01"})
-        with mock.patch.object(app.pruefstand, "run") as bench:
+        with mock.patch.object(app.benchmark, "run") as bench:
             self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
             bench.assert_not_called()
 

@@ -19,7 +19,7 @@ Kommando zeigt mit `--help` seine Optionen.
 | `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
 | `costs --compare-baseline [--days N] [--json]` | von Hand, Agenten über MCP | Modellanteile jetzt neben der Baseline (unten) |
 | `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
-| `pruefstand [--json]` | von Hand | rechnet nach, wie genau jede Regel der Wochenprognose getroffen hätte (unten); der Sammler schreibt dasselbe einmal am Tag nach `pruefstand.json` |
+| `benchmark [--json]` | von Hand | rechnet nach, wie genau jede Regel der Wochenprognose getroffen hätte (unten); der Sammler schreibt dasselbe einmal am Tag nach `benchmark.json` |
 | `doctor [--json]` | von Hand, nach dem Einrichten | prüft die Einrichtung je Punkt mit ok, Warnung oder Fehler (unten) |
 | `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
 | `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
@@ -391,14 +391,14 @@ Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis 
 Entscheidung erst seit ihrer Einführung. `window_days` ist das angefragte Fenster, nicht die Abdeckung; die Abdeckung
 beginnt bei `oldest_ts`.
 
-## `pruefstand`: wie genau hätte jede Regel getroffen
+## `benchmark`: wie genau hätte jede Regel getroffen
 
 Rechnet auf den gemessenen Wochen und den Session-Logs nach, wie gut jede Regel der Wochenprognose zu den Stunden 24
 bis 156 getroffen hätte, ohne Blick nach vorn (Verfahren: [prognose.md](prognose.md)). Ohne `--json` eine Tabelle
 (Sprache nach der Einstellung `language`) mit Fehler je Kandidat und Tag der Prognose, Abdeckung des oberen Rands je
 Starttag (Tag 0 bis 6), Fehler nach Abstand, Hinweis und Sprunganteil; mit `--json` das Objekt unten. Keine
 Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe Objekt einmal am Tag nach
-`pruefstand.json` im Datenordner, nur Zahlen. Neue Felder sind optional, ein Leser ignoriert Unbekanntes.
+`benchmark.json` im Datenordner, nur Zahlen. Neue Felder sind optional, ein Leser ignoriert Unbekanntes.
 
 | Feld | Bedeutung |
 |---|---|

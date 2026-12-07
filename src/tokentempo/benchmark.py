@@ -3,7 +3,7 @@
 Every case sees only the data up to its own start: `k` comes from measured hours before the start
 (the tested week counts only when no finished measured week exists, and then only up to the start),
 the heights of earlier weeks never contain the target week. The result feeds the width of the
-forecast band (`forecast.error_for_day`) and the `pruefstand` command.
+forecast band (`forecast.error_for_day`) and the `benchmark` command.
 """
 
 from __future__ import annotations

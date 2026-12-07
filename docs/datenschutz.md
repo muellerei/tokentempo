@@ -23,7 +23,7 @@
 | `history.sqlite3` | Verlauf (Zeit, Fenster, Prozent, Reset, Quelle) |
 | `session_history.json` | stündliche Aktivitätssummen aus den Claude-Code-Verläufen |
 | `collector.json` | Zustand des Sammlers (Takt, letzter Lauf, Fehler, Tag und Ausgang des Prüfstand-Laufs) |
-| `pruefstand.json` | Fehler der Prognoseregeln je Tag und Woche, Abdeckung, Sprunganteil: nur Zahlen, keine Felder aus den Logs |
+| `benchmark.json` | Fehler der Prognoseregeln je Tag und Woche, Abdeckung, Sprunganteil: nur Zahlen, keine Felder aus den Logs |
 | `pending_drop.json` | unbestätigter großer Rückgang (möglicher vorgezogener Reset) |
 | `config.json` | Einstellungen des Kerns |
 | `budget.json` | Budgetlage für Agenten |

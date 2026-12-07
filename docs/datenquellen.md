@@ -54,7 +54,7 @@ Jede Claude-Code-Sitzung meldet die Werte aus ihrer eigenen letzten Antwort. Ein
 - `io.github.tokentempo.collector`, alle 15 Minuten, mit eigener Pause bei Fehlern (verdoppelt bis 240 min).
 - Liest zuerst die Caches (Rang 2). Fragt nichts im Netz ab, wenn Statusline oder Cache frisch sind (< 30 min) oder der Mac länger als 30 Minuten unbenutzt ist.
 - Startet einmal täglich den Kaltstart aus den Session-Logs, solange weniger als 5 voll beobachtete Wochen vorliegen.
-- Rechnet einmal täglich den Prüfstand (`pruefstand.json`, [cli.md](cli.md)), nach jedem Lauf außer „waiting“. Ein Fehler oder ein Lauf über 5 Sekunden hält den Sammler nicht auf.
+- Rechnet einmal täglich den Prüfstand (`benchmark.json`, [cli.md](cli.md)), nach jedem Lauf außer „waiting“. Ein Fehler oder ein Lauf über 5 Sekunden hält den Sammler nicht auf.
 
 ## Kosten je Feature und Rolle (`costs`)
 

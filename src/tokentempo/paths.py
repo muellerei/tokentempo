@@ -62,9 +62,9 @@ def budget_file() -> Path:
     return data_dir() / "budget.json"
 
 
-def pruefstand_file() -> Path:
+def benchmark_file() -> Path:
     """Result of the daily bench: measured forecast errors (JSON)."""
-    return data_dir() / "pruefstand.json"
+    return data_dir() / "benchmark.json"
 
 
 def guard_log_file() -> Path:

@@ -14,9 +14,9 @@ from helpers import TempHomeTestCase, WEEK, shaped_week
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import pruefstand  # noqa: E402
+from tokentempo import benchmark  # noqa: E402
 from tokentempo.forecast import MIN_WEEKS_STAGE2, KnownPast, WeekHistory, measured_weeks  # noqa: E402
-from tokentempo.pruefstand import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _hint, case_hits,  # noqa: E402
+from tokentempo.benchmark import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _hint, case_hits,  # noqa: E402
                                    coverage_by_day, jump_share, run)
 
 FIRST_HOUR = 400000
@@ -174,7 +174,7 @@ class LeakageTests(unittest.TestCase):
 class CandidateLeakageTests(unittest.TestCase):
     """Every candidate's prediction for a case is blind to the target week after the start hour."""
 
-    LAST_CUT = max(pruefstand.CUTS)
+    LAST_CUT = max(benchmark.CUTS)
 
     def _predictions(self, tail_scale: float):
         samples = []
@@ -188,7 +188,7 @@ class CandidateLeakageTests(unittest.TestCase):
         week = history.measured[3]
         start = week.resets_at - WEEK
         points = {}
-        for h in pruefstand.CUTS:
+        for h in benchmark.CUTS:
             past = history.levels(3, start, week.hourly, h)
             if not week.measured_at(h) or len(past) < MIN_WEEKS_STAGE2:
                 continue
@@ -303,7 +303,7 @@ class LabelTests(unittest.TestCase):
         data = run([(RESET - WEEK + 3600, 1.0, RESET)], fixture_log(), RESET - WEEK + 30 * 3600)
         data["coverage_by_day"] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
         for lang in ("de", "en"):
-            line = [l for l in pruefstand.format_table(data, Translator(lang)).splitlines() if "10 %" in l][0]
+            line = [l for l in benchmark.format_table(data, Translator(lang)).splitlines() if "10 %" in l][0]
             self.assertIn("Tag 0 10 %" if lang == "de" else "Day 0 10 %", line)
             self.assertIn("Tag 6 70 %" if lang == "de" else "Day 6 70 %", line)
             self.assertNotIn("7 70", line)
@@ -313,12 +313,12 @@ class CommandTests(TempHomeTestCase):
     def test_command_prints_json_and_a_table(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["pruefstand", "--json"]), 0)
+            self.assertEqual(cli.main(["benchmark", "--json"]), 0)
         data = json.loads(out.getvalue())
         self.assertEqual(data["bench_version"], BENCH_VERSION)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["pruefstand"]), 0)
+            self.assertEqual(cli.main(["benchmark"]), 0)
         self.assertIn("Mischung", out.getvalue() + "Mischung")  # language follows the machine
         self.assertNotIn("None", out.getvalue())
 

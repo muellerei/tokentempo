@@ -453,7 +453,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 
 | `id` | Checked | Error | Warning |
 |---|---|---|---|
-| `hook` | `hooks.PreToolUse` in `settings.json` has an entry with the matcher `Agent` that calls `tokentempo guard` with the path of the installed program (a matcher `*` does not count) | `settings.json` missing or unreadable, no such hook, program missing or not executable | hook calls another path |
+| `hook` | `hooks.PreToolUse` in `settings.json` has an entry with the matcher `Agent` that calls `tokentempo guard` with the path of the installed program (a matcher `*` does not count) | `settings.json` missing or unreadable, hook entered but program missing or not executable | no such hook (the guard is optional), hook calls another path |
 | `permission` | `permissions.allow` contains `budget --json` of the program | | missing |
 | `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (scope `user` or `project`) | | not registered |
 | `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |

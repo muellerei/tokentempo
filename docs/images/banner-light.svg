@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="tokentempo: shows how much of your Claude limit is used, forecasts where the week lands at the reset, and tells agents when the budget is tight">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef3fb"/></linearGradient>
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="96" y2="0"><stop offset="0" stop-color="#0284c7"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+    <linearGradient id="accentText" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0284c7"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#0d1117" opacity="0.07"/></pattern>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    </style>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#dots)"/>
+  <g transform="translate(110 100)">
+    <rect width="120" height="120" rx="28" fill="#eaeef3" stroke="#c3ccd6" stroke-width="2"/>
+    <path d="M18 98 L18 98 C40 94 52 78 66 62" fill="none" stroke="url(#accent)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M66 62 L102 24 L102 52 L66 74 Z" fill="url(#accent)" opacity="0.28"/>
+    <path d="M66 62 C80 50 92 40 102 38" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 10"/>
+    <circle cx="66" cy="62" r="7" fill="#ffffff" stroke="url(#accent)" stroke-width="4"/>
+  </g>
+  <text x="290" y="164" class="mono" font-size="78" font-weight="700" fill="#1f2328" letter-spacing="-2">token<tspan fill="url(#accentText)">tempo</tspan></text>
+  <text x="294" y="216" class="sans" font-size="30" fill="#31363d">Your Claude limit, with a forecast to the reset</text>
+  <text x="294" y="260" class="mono" font-size="24" fill="#59636e">↗ 42 % ▸ 78 %   used, expected at the reset</text>
+</svg>

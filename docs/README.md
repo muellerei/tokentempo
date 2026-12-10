@@ -20,6 +20,7 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 | [cli.md](cli.md) | Command line, fields of `json` (the contract between core and Mac app), schema of `budget.json` for agents and of `benchmark.json` |
 | [mcp.md](mcp.md) | MCP server for agents: what it is for, registration, tools, examples |
 | [adr/](adr/) | Architecture decisions: why something is built the way it is, with the rejected alternatives |
+| [images/](images/) | Banner, the drawn week curve and the app screenshot used in the README |
 
 ## One sentence per part
 

@@ -104,7 +104,7 @@ class FixedPathTest(unittest.TestCase):
 
 
 class DocFileNamesTest(unittest.TestCase):
-    # Names directly under docs/. The ADRs live in docs/adr/. docs/agents/ is ignored and not tracked.
+    # Names directly under docs/. The ADRs live in docs/adr/, the README images in docs/images/. docs/agents/ is ignored and not tracked.
     NAMES = {
         "README.md", "architecture.md", "cli.md", "data-sources.md", "design.md", "features.md", "forecast.md",
         "installation.md", "mcp.md", "privacy.md", "settings.md", "agent-install.md",
@@ -113,7 +113,7 @@ class DocFileNamesTest(unittest.TestCase):
     def test_docs_have_english_names(self):
         out = subprocess.run(["git", "ls-files", "docs"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
         stray = [f for f in out.splitlines()
-                 if not (f.startswith("docs/adr/") or f[len("docs/"):] in self.NAMES)]
+                 if not (f.startswith(("docs/adr/", "docs/images/")) or f[len("docs/"):] in self.NAMES)]
         self.assertEqual(stray, [], "docs/ holds only the English file names of this list")
 
 

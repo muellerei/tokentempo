@@ -158,6 +158,13 @@ class DocLinksTest(unittest.TestCase):
         unlisted = sorted(f for f in docs if f not in listed and not any(f.startswith(l + "/") for l in listed))
         self.assertEqual(unlisted, [], "docs/README.md lists every file under docs/ (the links themselves are resolved above)")
 
+    def test_the_skill_has_no_relative_link(self):
+        # The skill is read through a link into the installed copy, which holds only src/ and skills/:
+        # a relative link to a file elsewhere in the repo points into nothing there.
+        relative = [f"{number}: {target}" for number, target in links("skills/tokentempo/SKILL.md")
+                    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.startswith("#")]
+        self.assertEqual(relative, [], "use an absolute link in the skill")
+
 
 if __name__ == "__main__":
     unittest.main()

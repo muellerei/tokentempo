@@ -6,6 +6,8 @@ import contextlib
 import io
 import json
 import os
+import plistlib
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -17,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import app, doctor, paths  # noqa: E402
+from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config  # noqa: E402
+from tokentempo.i18n import Translator  # noqa: E402
 
 FOREIGN = "fremder-inhalt-geheim"
 
@@ -87,6 +91,14 @@ class HookTests(DoctorTestCase):
         result = self.check("hook")
         self.assertEqual((result["code"], result["status"]), ("missing", "warning"))
 
+    def test_path_with_a_single_quote_is_recognised(self) -> None:
+        os.environ["TOKENTEMPO_HOME"] = str(self.home / "it's data")
+        self.binary = paths.data_dir() / "bin" / "tokentempo"
+        self.make_binary()
+        quoted = "'" + str(self.binary).replace("'", "'\\''") + "'"
+        self.settings(self.hook_settings(command=f'B={quoted}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'))
+        self.assertEqual(self.check("hook")["status"], "ok")
+
     def test_home_variable_in_the_command_is_expanded(self) -> None:
         os.environ["TOKENTEMPO_HOME"] = str(self.home / "daten")  # inside the fake home, as in a real install
         self.binary = paths.data_dir() / "bin" / "tokentempo"
@@ -111,6 +123,246 @@ class HookTests(DoctorTestCase):
         (other / "settings.json").write_text(json.dumps(self.hook_settings()), encoding="utf-8")
         os.environ["CLAUDE_CONFIG_DIR"] = str(other)
         self.assertEqual(self.check("hook")["status"], "ok")
+
+
+class InstallRecordTests(DoctorTestCase):
+    def test_without_a_record_it_is_a_warning(self) -> None:
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "missing"))
+
+    def test_with_a_record_it_is_ok_and_names_the_origin(self) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"version": 1, "origin": "clone"}))
+        result = self.check("install")
+        self.assertEqual((result["status"], result["detail"]["origin"]), ("ok", "clone"))
+
+    def test_a_foreign_origin_value_is_not_shown(self) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"origin": FOREIGN}))
+        self.assertNotIn(FOREIGN, json.dumps(self.check("install")))
+
+    def test_the_check_writes_nothing(self) -> None:
+        before = sorted(p.name for p in paths.data_dir().iterdir())
+        self.check("install")
+        self.assertEqual(sorted(p.name for p in paths.data_dir().iterdir()), before)
+
+
+class InstallOriginTests(DoctorTestCase):
+    """Origin, the core the wrapper starts, a stale fallback copy and the version of the app."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin = Path(self._tmp.name) / "prefix/opt/tokentempo/libexec"
+        self.copy = paths.data_dir() / "app"
+        for base in (self.origin, self.copy):
+            (base / "src/tokentempo").mkdir(parents=True)
+            (base / "src/cli.py").write_text("print(1)\n")
+            (base / "src/tokentempo/mod.py").write_text("X = 1\n")
+
+    def record(self, origin: str = "homebrew") -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps(
+            {"version": 1, "origin": origin, "origin_path": str(self.origin)}))
+
+    def app_plist(self, version: "str | None", raw: "bytes | None" = None) -> Path:
+        plist = self.home / "Applications/TokenTempo.app/Contents/Info.plist"
+        plist.parent.mkdir(parents=True)
+        plist.write_bytes(raw if raw is not None else plistlib.dumps({"CFBundleShortVersionString": version}))
+        return plist
+
+    def test_homebrew_with_the_origin_present_starts_the_origin(self) -> None:
+        self.record()
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("ok", "ok"))
+        self.assertEqual((result["detail"]["origin"], result["detail"]["core"]), ("homebrew", "origin"))
+
+    def test_a_clone_starts_the_copy(self) -> None:
+        self.record("clone")
+        self.assertEqual(self.check("install")["detail"]["core"], "copy")
+
+    def test_a_removed_homebrew_origin_warns_and_names_the_copy_as_the_core(self) -> None:
+        self.record()
+        shutil.rmtree(self.origin)
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "origin_removed"))
+        fix = doctor.localized(doctor.run(self.home, self.now, Config()), Translator("en"))
+        text = next(c["fix"] for c in fix["checks"] if c["id"] == "install")
+        self.assertIn("Application\\ Support/tokentempo/bin/tokentempo teardown", text)
+        self.assertIn("setup --origin", text)
+
+    def test_a_copy_that_differs_from_the_homebrew_origin_is_noted(self) -> None:
+        self.record()
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "copy_stale"))
+
+    def test_a_missing_copy_counts_as_different(self) -> None:
+        self.record()
+        shutil.rmtree(self.copy)
+        self.assertEqual(self.check("install")["code"], "copy_stale")
+
+    def test_an_equal_copy_is_ok(self) -> None:
+        self.record()
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_clone_origin_is_never_compared(self) -> None:
+        self.record("clone")
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_an_app_with_another_version_than_the_core_is_a_note(self) -> None:
+        self.record()
+        self.app_plist("0.0.1")
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "app_outdated"))
+        self.assertEqual((result["detail"]["app_version"], result["detail"]["core_version"]),
+                         ("0.0.1", __version__))
+
+    def test_an_app_with_the_version_of_the_core_is_ok(self) -> None:
+        self.record()
+        self.app_plist(__version__)
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_missing_or_broken_info_plist_is_no_note(self) -> None:
+        self.record()
+        self.assertEqual(self.check("install")["code"], "ok")
+        self.app_plist(None, raw=b"<plist><dict><key>x")
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_plist_without_a_version_string_or_a_list_is_no_note(self) -> None:
+        self.record()
+        plist = self.app_plist(None, raw=plistlib.dumps({"CFBundleName": "x"}))
+        self.assertEqual(self.check("install")["code"], "ok")
+        plist.write_bytes(plistlib.dumps(["a"]))
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_removed_origin_comes_before_a_stale_copy_and_an_old_app(self) -> None:
+        self.record()
+        shutil.rmtree(self.origin)
+        self.app_plist("0.0.1")
+        self.assertEqual(self.check("install")["code"], "origin_removed")
+
+    def test_all_new_texts_exist_in_both_languages_and_the_check_writes_nothing(self) -> None:
+        for lang in ("de", "en"):
+            t = Translator(lang)
+            for code in ("origin_removed", "copy_stale", "app_outdated"):
+                for suffix in ("", ".fix"):
+                    key = f"doctor.install.{code}{suffix}"
+                    self.assertNotEqual(t(key, app_version="1", core_version="2"), key, (lang, key))
+        self.record()
+        before = sorted(str(p) for p in paths.data_dir().rglob("*"))
+        self.check("install")
+        self.assertEqual(sorted(str(p) for p in paths.data_dir().rglob("*")), before)
+
+
+class InstallPythonTests(DoctorTestCase):
+    """Which Python the wrapper takes, and what happens when the remembered one is gone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = Path(self._tmp.name) / "pybin"
+        self.bin.mkdir()
+
+    def python(self, name: str, present: bool = True) -> str:
+        path = self.bin / name
+        if present:
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+        return str(path)
+
+    def record(self, **extra: object) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"version": 1, "origin": "clone", **extra}))
+
+    def wrapper(self, *pythons: str) -> None:
+        from tokentempo import installer
+        lay = installer.layout(self.home)
+        lay.wrapper.parent.mkdir(parents=True, exist_ok=True)
+        lay.wrapper.write_text(installer.wrapper_text(lay, pythons))
+
+    def test_the_remembered_python_is_there_and_named(self) -> None:
+        first = self.python("python3")
+        self.record(python=first)
+        self.wrapper(first, self.python("other"))
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("ok", "ok"))
+        self.assertEqual(result["detail"]["python"], first)
+        text = next(c["message"] for c in doctor.localized(doctor.run(self.home, self.now, Config()),
+                                                           Translator("en"))["checks"] if c["id"] == "install")
+        self.assertIn(first, text)
+
+    def test_a_missing_remembered_python_warns_and_names_the_replacement(self) -> None:
+        gone = self.python("gone", present=False)
+        second = self.python("second")
+        self.record(python=gone)
+        self.wrapper(gone, second)
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "python_missing"))
+        self.assertEqual((result["detail"]["python"], result["detail"]["remembered"]), (second, gone))
+
+    def test_a_python_that_is_not_executable_counts_as_missing(self) -> None:
+        stiff = self.python("stiff")
+        os.chmod(stiff, 0o644)
+        second = self.python("second")
+        self.record(python=stiff)
+        self.wrapper(stiff, second)
+        self.assertEqual(self.check("install")["code"], "python_missing")
+
+    def test_no_executable_candidate_is_an_error(self) -> None:
+        gone = self.python("gone", present=False)
+        self.record(python=gone)
+        self.wrapper(gone, self.python("gone2", present=False))
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("error", "no_python"))
+
+    def test_no_python_comes_before_the_notes_about_the_origin(self) -> None:
+        gone = self.python("gone", present=False)
+        self.record(python=gone, origin="homebrew", origin_path=str(Path(self._tmp.name) / "nowhere"))
+        self.wrapper(gone)
+        self.assertEqual(self.check("install")["code"], "no_python")
+
+    def test_a_missing_python_comes_after_a_removed_origin(self) -> None:
+        gone = self.python("gone", present=False)
+        self.record(python=gone, origin="homebrew", origin_path=str(Path(self._tmp.name) / "nowhere"))
+        self.wrapper(gone, self.python("second"))
+        self.assertEqual(self.check("install")["code"], "origin_removed")
+
+    def test_paths_with_quotes_and_dollar_signs_are_read_back(self) -> None:
+        odd = self.python('we"ird $x`y')
+        self.record(python=odd)
+        self.wrapper(odd)
+        result = self.check("install")
+        self.assertEqual((result["code"], result["detail"]["python"]), ("ok", odd))
+
+    def test_without_a_wrapper_or_without_a_loop_line_nothing_is_said_about_python(self) -> None:
+        self.record(python=self.python("gone", present=False))
+        self.assertEqual(self.check("install")["code"], "ok")  # no wrapper
+        from tokentempo import installer
+        lay = installer.layout(self.home)
+        lay.wrapper.parent.mkdir(parents=True, exist_ok=True)
+        lay.wrapper.write_text("#!/bin/sh\nexec python3 /x/cli.py \"$@\"\n")  # before 0.2.0
+        result = self.check("install")
+        self.assertEqual((result["code"], result["detail"]["python"]), ("ok", ""))
+        lay.wrapper.write_bytes(b"\xff\xfe\x00for PY in")  # not text
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_record_without_python_still_names_the_wrapper_choice(self) -> None:
+        first = self.python("python3")
+        self.record()
+        self.wrapper(first)
+        result = self.check("install")
+        self.assertEqual((result["code"], result["detail"]["python"]), ("ok", first))
+        (paths.data_dir() / "install.json").write_text(json.dumps({"version": 1, "origin": "clone", "python": 5}))
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_texts_exist_in_both_languages_and_the_check_writes_nothing(self) -> None:
+        for lang in ("de", "en"):
+            t = Translator(lang)
+            for key in ("doctor.install.ok.python", "doctor.install.python_missing", "doctor.install.python_missing.fix",
+                        "doctor.install.no_python", "doctor.install.no_python.fix"):
+                self.assertNotEqual(t(key, origin="o", core="c", python="p", remembered="r"), key, (lang, key))
+        first = self.python("python3")
+        self.record(python=first)
+        self.wrapper(first)
+        before = sorted(str(p) for p in paths.data_dir().rglob("*"))
+        self.check("install")
+        self.assertEqual(sorted(str(p) for p in paths.data_dir().rglob("*")), before)
 
 
 class PermissionTests(DoctorTestCase):
@@ -189,6 +441,44 @@ class StatuslineSkillTests(DoctorTestCase):
         self.assertEqual(self.check("statusline")["status"], "warning")
         self.settings({})
         self.assertEqual(self.check("statusline")["status"], "warning")
+
+    def statusline(self, command: str) -> str:
+        self.settings({"statusLine": {"type": "command", "command": command}})
+        return self.check("statusline")["code"]
+
+    def test_a_foreign_statusline_that_names_tokentempo_is_missing(self) -> None:
+        for command in ("~/bin/tokentempo-fancy.sh", "/opt/tokentempo/bin/other statusline",
+                        "echo tokentempo", f"'/elsewhere/{self.binary.name}x' statusline",
+                        f"{self.binary}"):  # the wrapper without ``statusline``
+            self.assertEqual(self.statusline(command), "missing", command)
+
+    def test_the_own_statusline_is_ok_at_all_three_levels(self) -> None:
+        self.assertEqual(self.statusline(f"'{self.binary}' statusline"), "ok")  # 1: the wrapper of this data folder
+        self.assertEqual(self.statusline(f'"{self.binary}" statusline'), "ok")
+        home = str(self.home)
+        relative = str(self.binary).replace(home, "$HOME", 1)
+        if relative != str(self.binary):
+            self.assertEqual(self.statusline(f'"{relative}" statusline'), "ok")
+        os.environ["TOKENTEMPO_HOME"] = str(self.home / "daten")
+        binary = paths.data_dir() / "bin" / "tokentempo"
+        for variable in ("$HOME", "${HOME}", "~"):
+            self.assertEqual(self.statusline(f'"{variable}/daten/bin/tokentempo" statusline'), "ok", variable)
+        exact = "FOO=1 /weird/launcher --x"  # 2: exactly what setup wrote, whatever it looks like
+        self.assertEqual(self.statusline(exact), "missing")
+        (paths.data_dir() / "install.json").write_text(json.dumps({"wrote": {"statusline": exact}}))
+        self.assertEqual(self.statusline(exact), "ok")
+        self.assertEqual(self.statusline(exact + " "), "missing")
+        # 3: the wrapper of another place (home moved)
+        self.assertEqual(self.statusline("'/old/home/x/tokentempo/bin/tokentempo' statusline"), "ok")
+        self.assertTrue(binary.name)
+
+    def test_the_statusline_check_works_without_and_with_a_broken_install_json(self) -> None:
+        self.assertEqual(self.statusline(f"'{self.binary}' statusline"), "ok")
+        (paths.data_dir() / "install.json").write_text("{kaputt")
+        self.assertEqual(self.statusline(f"'{self.binary}' statusline"), "ok")
+        self.assertEqual(self.statusline("echo tokentempo"), "missing")
+        (paths.data_dir() / "install.json").write_text(json.dumps({"wrote": "x"}))
+        self.assertEqual(self.statusline("echo tokentempo"), "missing")
 
     def test_skill_link(self) -> None:
         self.assertEqual(self.check("skill")["status"], "warning")

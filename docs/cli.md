@@ -8,7 +8,9 @@ command shows its options with `--help`.
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`); including `guard_stats` (guard) and `costs` (costs) |
-| `bootstrap [--force]` | installer, collector | initial history from the session logs |
+| `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
+| `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
+| `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
 | `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
@@ -36,6 +38,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | number | schema, 2 (rule below) |
+| `core_version` | text | version of the core that made the output (`__version__`); the app compares it with its own version and asks for `tokentempo setup` when they differ |
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
@@ -446,6 +449,69 @@ The example shortens the lists. The collector also writes `bench_day` (local day
 run), on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
 discarded) to `collector.json`.
 
+## `setup` and `teardown`: install and remove
+
+`tokentempo setup` installs for the logged-in user, `tokentempo teardown` takes it back. `install.sh` and `uninstall.sh` in the clone call them. Both print one line per step and write only inside the user's account. Every step looks at the state first and writes only on a real change, so a second run with the same switches writes nothing.
+
+`setup` takes its core from an [origin](../GLOSSARY.md#origin): `--origin PATH` (a folder with `src/cli.py`), otherwise the place the running core lives in, otherwise the origin recorded in `install.json`. Under Homebrew that is `<prefix>/opt/tokentempo/libexec`; a path inside the Cellar is mapped to `opt/` so that `brew upgrade` does not invalidate it. An origin and a Python are taken only if they belong to the user or to root and no one else can write them; otherwise the line reads `failed (origin not trusted: <path>)`. A Python that is a link is judged twice: where it points and as written (the link itself and the folders it sits in), because the wrapper keeps the link, and the shell scripts apply the same rule to the link and its folder. The check covers every file and folder that `setup` copies (`src/`, `skills/`, and a built `TokenTempo.app`), not only the Python files. The origin counts as Homebrew only if `<prefix>/opt/tokentempo` has a `<prefix>/Cellar` folder next to it, so a clone that sits in a folder called `opt` stays a clone.
+
+| Switch of `setup` | Effect |
+|---|---|
+| `--origin PATH` | copy the core from this folder; a change from the recorded origin first prints `origin changed: clone → homebrew` (or the reverse) |
+| `--no-statusline` | leave `~/.claude/settings.json` alone |
+| `--guard` | add the PreToolUse hook for `Agent` (the [guard](../GLOSSARY.md#guard)); an equivalent hook that is already there stays. The permission for `budget --json` is not written ([installation.md](installation.md)) |
+| `--mcp` | register the MCP server with `claude mcp add --scope user`; it gives every connected agent the project paths of your projects, and `setup` says so. Without `claude` on the `PATH` the step is skipped with the command as a hint |
+| `--skill-link` | link `~/.claude/skills/tokentempo` to the skill in the copy |
+| `--replace-collector` | replace the collector job that another installation loaded under the same label; without it `setup` leaves that job loaded and prints `collector: kept (not ours)` with the path of its plist (its own plist is written all the same, unless the job was loaded from that very file: the same `HOME` with another data folder) |
+| `--core-only` | only replace the program files and `install.json` (what `app/build.sh` runs); a statusline from before `setup` is still taken over by the next full run |
+| `--dry-run` | show what would change; writes nothing, takes no lock, creates no folder |
+
+The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the start history (only if `session_history.json` is missing), the LaunchAgent of the collector, the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+
+`teardown` takes back, in this order: the app and its login item (the app unregisters itself, 5 s limit, otherwise a hint that names "System Settings"), the statusline (an earlier statusline comes back), the hook, the MCP entry, the skill link, the LaunchAgent (a job loaded from another plist or starting another program stays loaded: `collector: kept (not ours)` with its path; only the own plist goes, and not even that if the job was loaded from it), and last `app/`, `bin/` and `install.json`. If the statusline, the hook, the MCP entry or the skill link ends with `failed`, the last three stay and a line `teardown: kept (...)` says why; the exit code is 1, and a second `teardown` tries again. It removes only what `install.json` lists under `wrote` and what still looks like it; an equivalent entry someone else wrote stays (`kept (not ours)`; a hook counts as ours only if it is word for word what `setup` wrote). It also removes what an interrupted copy or app swap left (`app.new-*`, `app.old-*` beside the copy; with `--purge` also `TokenTempo.app.new-*` and `.old-*` beside the app), as `setup` does on its next run; `--dry-run` only lists them. The usage history stays. `--purge` also deletes the data folder, `~/Applications/TokenTempo.app` and the app's own data, and refuses (`data: failed`, nothing removed) when the data folder is the home folder, a parent of it or `/`, or when it holds neither `install.json` nor the usage history (`history.sqlite3`, `session_history.json`), as with `TOKENTEMPO_HOME` pointing at a folder of something else. `teardown` runs from the copy, so it works after `brew uninstall`.
+
+Output: one line per step, `label: status` or `label: status (reason)`; where the line names a path, the path comes before the status. Example of `setup --dry-run` in an empty home:
+
+```text
+python: /opt/homebrew/bin/python3 ok
+origin: <clone> ok
+copy: <data folder>/app would write
+wrapper: <data folder>/bin/tokentempo would write
+record: <data folder>/install.json would write
+history: would write
+collector: would write
+statusline: would write
+app: skipped (no app built)
+```
+
+| Status | Meaning |
+|---|---|
+| `ok` | done |
+| `unchanged` | already as wanted, nothing written |
+| `skipped (<reason>)` | not done on purpose, for example `skipped (--no-statusline)` or `skipped (no app built)` |
+| `warning (<reason>)` | done without effect on the exit code; goes to stderr |
+| `kept (not ours)` | `teardown` only: an entry that `setup` did not write |
+| `failed (<reason>)` | not done; goes to stderr |
+| `would write`, `would replace`, `would remove` | `--dry-run` instead of `ok` |
+
+Exit code 0 when no line is `failed` (also with `skipped`, `warning` and `kept`), otherwise 1. An unknown option ends with 2.
+
+### `install.json`
+
+`setup` writes it in the data folder, atomically and only when its content changes (`installed_at` is the time of the last real change):
+
+| Field | Content |
+|---|---|
+| `version` | version of the file, `1` |
+| `origin` | `clone` or `homebrew` (`homebrew` when `origin_path` lies under `<prefix>/opt/tokentempo/` and `<prefix>/Cellar` is a folder) |
+| `origin_path` | the origin folder |
+| `python` | the Python the wrapper starts first |
+| `installed_at` | epoch seconds |
+| `wrote` | what `setup` itself created or replaced, so that `teardown` takes back no more than that: `statusline` and `hook` (the exact command), `mcp` (`true`), `skill_link` (the target of the link) |
+| `statusline_pending` | `true` from the first record until a full `setup` has handled the statusline (after `--core-only` or a first run that stopped early): until then a statusline from before `setup` still counts as ours to take over; the full run removes the field |
+
+The wrapper starts the core from the Homebrew origin while its folder exists, otherwise the copy in the data folder; for an origin `clone` it starts only the copy. The field `core_version` in `json` is the version of the core that runs.
+
 ## `doctor`: checking the setup
 
 Checks whether everything is wired up that the budget for agents needs, and writes nothing (at most it creates, like every command, the empty data folder). Per item it shows ok, warning or
@@ -460,8 +526,9 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (scope `user` or `project`) | | not registered |
 | `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |
 | `budget` | `budget.json` present and fresh (`stale_after_minutes`) | | missing or stale |
-| `statusline` | `statusLine.command` calls tokentempo (a chained earlier statusline is in `config.json`) | | does not call it |
-| `skill` | `skills/tokentempo` in the Claude folder is a valid link | | missing or points nowhere |
+| `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
+| `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
+| `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | | `missing` (no record, run `tokentempo setup` once), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text), `no_python` (error: no Python in the wrapper is executable, so the statusline and the guard do not run). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) or none at all says nothing about Python. Order when several apply: `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 
 The folder `~/.claude` and `~/.claude.json` follow `CLAUDE_CONFIG_DIR`. The warning for the log means: A newly entered

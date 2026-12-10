@@ -19,7 +19,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard")
+COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard", "setup", "teardown")
 
 
 def run(*argv: str) -> str:
@@ -41,6 +41,24 @@ class HelpTests(unittest.TestCase):
             self.assertIn(f"usage: tokentempo {command}", text)
             description = text.split("\n\n")[1].strip() if "\n\n" in text else ""
             self.assertTrue(description and not description.startswith("options"), command)
+
+
+class SetupSwitchTests(unittest.TestCase):
+    def passed(self, *argv: str) -> bool:
+        from unittest import mock
+        from tokentempo import installer
+        with mock.patch.object(app, "setup", return_value=installer.Result()) as fake:
+            run("setup", *argv)
+        return fake.call_args.kwargs["replace_collector"]
+
+    def test_replace_collector_reaches_setup(self) -> None:
+        self.assertTrue(self.passed("--replace-collector"))
+
+    def test_without_the_switch_the_collector_is_not_replaced(self) -> None:
+        self.assertFalse(self.passed())
+
+    def test_the_help_names_the_switch(self) -> None:
+        self.assertIn("--replace-collector", run("setup", "--help"))
 
 
 class RemovedCommandTests(unittest.TestCase):

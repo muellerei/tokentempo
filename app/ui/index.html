@@ -509,11 +509,16 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "26";
+  const APP_VERSION = "28";
+  // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
+  const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
   let lastData = null;
+  // Version of the app itself (null when the shell cannot tell) and of the core that answered last.
+  let appVersion = null;
+  let coreVersion = null;
   let fetchedAt = Date.now() / 1000;  // clock of the interface when lastData was read
   let showGear = false;
 
@@ -610,6 +615,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         ${check("fallback", txt("app.settings.fallback"), fallback)}
         <span class="note">${txt("app.settings.fallback_note")}</span>
       </fieldset>
+      ${versionsDiffer() ? `<p class="banner">${txt("app.update_hint")}</p>` : ""}
       <span class="note">${txt("app.settings.footer", { version: APP_VERSION })}</span>
     </form>`;
     const form = dlg.querySelector("form");
@@ -661,6 +667,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     await refresh(false);
     setAppMenu();
     fillSettings();
+  }
+
+  // Any difference counts, also a pre-release against its release: app and core come from one release.
+  function versionsDiffer() {
+    return typeof appVersion === "string" && typeof coreVersion === "string" && appVersion !== "" && coreVersion !== "" && appVersion !== coreVersion;
   }
 
   async function openSettings() {
@@ -828,6 +839,12 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       const data = await readJson(windowVisible());
       fetchedAt = Date.now() / 1000;
       applyLanguage(data);
+      coreVersion = data.core_version;
+      if (Number.isInteger(data.version) && data.version > KNOWN_SCHEMA) {
+        // Values of a schema the app does not know would show wrong numbers: only the hint.
+        $("view").innerHTML = `<p class="banner" role="alert">${txt("app.schema_newer")}</p>`;
+        return;
+      }
       await updateTray(data);
       render(data, { live: true });
       await maybeNotify(data);
@@ -882,6 +899,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     }
     showSetup("");
     showGear = true;
+    appVersion = await desktop.app.version().catch(() => null);
     document.addEventListener("keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.key === ",") { ev.preventDefault(); openSettings(); }
     });

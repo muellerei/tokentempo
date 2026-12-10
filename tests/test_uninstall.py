@@ -35,6 +35,7 @@ class UninstallTest(unittest.TestCase):
         for d in (self.app / "Contents", self.data, self.prefs.parent, *self.app_dirs):
             d.mkdir(parents=True)
         self.prefs.write_text("<plist/>")
+        (self.data / "history.sqlite3").write_text("")
         (self.app_dirs[0] / "first-run-done").write_text("")
 
     def shim(self, name: str, body: str) -> None:
@@ -47,13 +48,18 @@ class UninstallTest(unittest.TestCase):
         r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
         return r.stdout
 
+    def combined_run(self, *args: str) -> str:
+        env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", RUNNING: ""}
+        r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
+        return r.stdout + r.stderr
+
     def stderr_of_run(self, *args: str) -> str:
         env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", RUNNING: ""}
         r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
         return r.stderr
 
     def test_without_purge_the_login_item_goes_and_app_and_data_stay(self) -> None:
-        out = self.run_script()
+        out = self.combined_run()
         self.assertTrue(self.app.exists())
         self.assertTrue(self.data.exists())
         self.assertIn("login item", out)
@@ -122,7 +128,7 @@ class UninstallTest(unittest.TestCase):
             self.assertIn(str(d), out)
 
     def test_purge_removes_app_and_data_too(self) -> None:
-        out = self.run_script("--purge")
+        out = self.combined_run("--purge")
         self.assertFalse(self.app.exists())
         self.assertFalse(self.data.exists())
         self.assertIn("login item", out)
@@ -145,6 +151,105 @@ class UninstallTest(unittest.TestCase):
     def test_no_quit_when_the_app_is_not_running(self) -> None:
         self.run_script()
         self.assertFalse(self.procs.exists())
+
+
+
+def trust_fixture(case: unittest.TestCase, root: Path):
+    """Fake Python candidates and a ``stat`` shim: a path (or link target) with ``foreign`` in it belongs to uid 4242."""
+    shims = root / "bin"
+    shims.mkdir(exist_ok=True)
+    stat_shim = shims / "stat"
+    stat_shim.write_text('#!/bin/sh\np="$4"; t="$(readlink "$p" 2>/dev/null || echo "$p")"\n'
+                         'case "$t" in *foreign*) echo 4242 ;; *) exec /usr/bin/stat "$@" ;; esac\n')
+    stat_shim.chmod(0o755)
+
+    def python(name: str) -> Path:
+        path = root / name / "python3"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/bin/sh\necho "{name} $*" >> "{root}/ran.log"\nexit 0\n')
+        path.chmod(0o755)
+        return path
+
+    return shims, python
+
+
+class PythonCandidateOwnerTest(unittest.TestCase):
+    """A Python that belongs to another account is never run (only root and the user count)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.shims, self.python = trust_fixture(self, self.root)
+
+    def run_script(self, *candidates: Path) -> subprocess.CompletedProcess:
+        env = {"HOME": str(self.home), "PATH": f"{self.shims}:/usr/bin:/bin",
+               "TOKENTEMPO_PYTHON_CANDIDATES": " ".join(str(c) for c in candidates)}
+        return subprocess.run(["/bin/bash", str(SCRIPT), "--dry-run"], env=env, capture_output=True, text=True)
+
+    def ran(self) -> str:
+        log = self.root / "ran.log"
+        return log.read_text() if log.exists() else ""
+
+    def test_a_candidate_of_another_account_is_skipped_for_the_next_one(self) -> None:
+        foreign, own = self.python("foreign"), self.python("own")
+        result = self.run_script(foreign, own)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("foreign", self.ran())
+        self.assertIn("own ", self.ran())
+
+    def test_only_foreign_candidates_end_with_the_not_found_message(self) -> None:
+        result = self.run_script(self.python("foreign"), self.root / "missing/python3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Python 3.9+ not found", result.stderr)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_link_to_an_own_file_counts_as_own(self) -> None:
+        own = self.python("own")
+        link = self.root / "link" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        self.assertEqual(self.run_script(link).returncode, 0)
+        self.assertIn("own ", self.ran())
+
+    def test_a_link_to_a_file_of_another_account_does_not(self) -> None:
+        link = self.root / "link" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(self.python("foreign"))
+        result = self.run_script(link)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_candidate_in_a_folder_writable_for_everybody_is_skipped(self) -> None:
+        # A link is judged as written: whoever may write its folder could repoint it after the check.
+        own = self.python("own")
+        link = self.root / "writable" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        link.parent.chmod(0o777)
+        result = self.run_script(link)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_candidate_in_a_folder_writable_for_a_foreign_group_is_skipped(self) -> None:
+        own = self.python("own")
+        link = self.root / "grouped" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        link.parent.chmod(0o775)
+        result = self.run_script(link)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_candidate_in_a_folder_only_the_owner_writes_is_used(self) -> None:
+        own = self.python("own")
+        link = self.root / "fine" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        self.assertEqual(self.run_script(link).returncode, 0)
+        self.assertIn("own ", self.ran())
 
 
 if __name__ == "__main__":

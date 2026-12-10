@@ -4,6 +4,39 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.0] - unreleased
+
+Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands.
+
+### Added
+
+- `tokentempo setup` installs for the current user: the copy of the core, the wrapper, the install record `install.json`, the start history, the collector (launchd) and the statusline. What it wrote into `settings.json` and the MCP configuration is recorded step by step, so an interrupted run does not lose track of it. It checks everything it copies (including the app bundle) for foreign owners and write access, not only the Python files. It prints one line per step (`ok`, `unchanged`, `skipped`, `warning`, `failed`), writes only what changed, so a second run writes nothing, keeps the first backup of `settings.json` (`settings.json.bak-tokentempo`, the state before tokentempo touched it) on later runs, and `--dry-run` shows the plan without a trace on disk. `--no-statusline` and `--core-only` behave as they did on `install.sh`. Reference: [docs/cli.md](docs/cli.md#setup-and-teardown-install-and-remove), the decision: [ADR 0023](docs/adr/0023-setup-is-a-command-of-the-core.md).
+- `tokentempo teardown` takes back what `setup` installed, quits the app and unregisters its login item first, and keeps the usage history unless `--purge` is given. It removes only what `install.json` lists as written by `setup` and what is still unchanged; an equivalent entry someone else wrote (a statusline, a hook) stays and is reported as `kept (not ours)`. If the statusline, hook, MCP entry or skill link cannot be taken back, it keeps the program and the install record so that a second run tries again. `--purge` refuses a data folder that holds neither `install.json` nor the usage history. It runs from the copy, so it also works after the clone is gone.
+- The switches `--guard`, `--mcp` and `--skill-link` of `setup` add the guard hook, register the MCP server (`claude mcp add --scope user`) and link the skill. They are off by default: the MCP server gives every connected agent the project paths of your projects, and `setup` says so when you switch it on. `teardown` takes each back.
+- With a Homebrew origin (`<prefix>/opt/tokentempo/libexec`) the wrapper starts the core straight from there, so `brew upgrade` takes effect on the next call. After `brew uninstall` it falls back to the copy in the data folder, which `collect` keeps in step while it runs from Homebrew. `setup` also copies a built `TokenTempo.app` from the origin to `~/Applications`. The [origin](GLOSSARY.md#origin) joins the glossary.
+- `tokentempo json` carries `core_version`. The app compares it with its own version and, if they differ, asks in its settings to run `tokentempo setup`; for a newer schema than it knows it shows only that hint instead of values it would misread.
+- `doctor` has a check `install` (the install record): no record, a Homebrew origin that is gone, a fallback copy that differs from the origin, an app older than the core, a remembered Python that is gone (`python_missing`, the wrapper takes the next one) and a wrapper without any executable Python (`no_python`, an error). The text of `ok` names the wrapper's Python. The check `skill` counts a link to the copy in the data folder. The check `statusline` recognises the own statusline as `setup` does; a foreign command that merely contains the word `tokentempo` no longer passes.
+- Every release now carries the Mac app as `TokenTempo-<version>-universal.zip` next to the source archive: built once by `release.yml` for Apple silicon and Intel, signed ad hoc with the fixed identifier, checked by `scripts/check-app-bundle.sh` before and after packing, with its SHA-256 in the release notes and a provenance attestation (`gh attestation verify`) for it and the source archive. A manual run of the workflow rehearses the build without publishing. The decision: [ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md); the steps: [docs/architecture.md](docs/architecture.md#release).
+- The skill's link to the glossary is absolute, because the skill is read from a copy that holds only `src/` and `skills/`. A test keeps relative links out of the skill.
+- `setup` and `teardown` leave the collector of another installation alone. The LaunchAgent has one label per user; a job loaded under it from another plist (a second data folder, another `HOME`) stays loaded and the line reads `collector: kept (not ours)` with the path of its plist. The same holds for a job that starts another program from the same plist path (another data folder under the same `HOME`). `setup --replace-collector` (also on `install.sh`) replaces it; if `launchctl print` names neither a path nor a program, the job counts as yours.
+
+### Changed
+
+- `install.sh` and `uninstall.sh` call `tokentempo setup` and `tokentempo teardown`; `scripts/settings_tool.py` is gone, its tests moved to the installer's. The wrapper's Python and the copy's layout changed (`app/src/cli.py`), so the first `setup` after the update replaces the copy.
+- `setup` builds the start history only when `session_history.json` is missing. `install.sh` rebuilt it on every run.
+- The documentation, the app's setup screen and the texts of `doctor` name `tokentempo setup` next to `./install.sh`. A test keeps every mention of `install.sh` in the README, `docs/` and the app texts paired with the command.
+
+### Fixed
+
+- `install.sh` and `uninstall.sh` ran the first Python they found, also one that belongs to another account (`/usr/local/bin/python3` on a Mac with several accounts) and that could be replaced by that account. The shells and the wrapper now take only a Python owned by root or by you, and `setup` takes an origin only if no one else can write it.
+- An interrupted `install.sh` between removing and copying left no core, and with it a statusline and hook that called into nothing. The copy is now swapped by renaming, and the next run heals a copy that an interrupted run left half-swapped.
+- A Python that is a link was judged only where it points, but the wrapper keeps the link as written; whoever may write the folder of the link could repoint it after `setup`. `setup` now judges the link and its folders too, and `install.sh` and `uninstall.sh` check the owner and the write rights of the link and its folder.
+- A statusline from before `setup` was never taken over once `install.json` existed, so after `install.sh --core-only` (the app build) the next full `setup` and `teardown` left it pointing at a removed wrapper; the same after a first `setup` interrupted before the statusline step. The record now marks the statusline as open until a full run has handled it.
+- `teardown` removed every equivalent guard hook once it had written one; an equivalent hook from someone else next to it now stays.
+- `teardown` left the `.new-*` and `.old-*` folders of an interrupted swap (with `--purge` also beside the app). It removes them now.
+- The release workflow builds with a read token and no signing token; publishing and the attestation moved to a second job that only handles the finished zip.
+- The hint for a missing `claude` quotes the path of the wrapper, which holds a space in the default location.
+
 ## [0.1.0-beta.1] - 2026-12-10
 
 First version. It runs on macOS with Python 3.9 or newer and needs no package beyond the standard library.

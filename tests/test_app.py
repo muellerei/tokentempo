@@ -497,5 +497,74 @@ class JsonContractTests(TempHomeTestCase):
                    documented_fields(doc_section("costs", r"^#{2,3} ")), "`costs`")
 
 
+class CollectFallbackCopyTests(TempHomeTestCase):
+    """collect run from a Homebrew origin brings the copy in the data folder level (and never fails because of it)."""
+
+    def prepare(self) -> Path:
+        from tokentempo import installer
+        prefix = Path(self._tmp.name).resolve() / "prefix"
+        origin = prefix / "Cellar/tokentempo/0.2.0/libexec"
+        (origin / "src/tokentempo").mkdir(parents=True)
+        (origin / "src/cli.py").write_text("print(1)\n")
+        (origin / "src/tokentempo/mod.py").write_text("X = 1\n")
+        (prefix / "opt").mkdir()
+        (prefix / "opt/tokentempo").symlink_to(origin.parent)
+        lay = installer.layout()
+        lay.data.mkdir(parents=True, exist_ok=True)
+        lay.record.write_text(json.dumps({"version": 1, "origin": "homebrew",
+                                          "origin_path": str(prefix / "opt/tokentempo/libexec")}))
+        (lay.app / "src/tokentempo").mkdir(parents=True)
+        (lay.app / "src/cli.py").write_text("print(1)\n")
+        (lay.app / "src/tokentempo/mod.py").write_text("X = 1\n")
+        return origin
+
+    def run_collect(self, origin: Path, now: float, **kw) -> str:
+        with mock.patch.object(app, "_core_root", return_value=origin):
+            return app.collect(config=Config(), now=now, **kw)
+
+    def test_a_changed_origin_file_reaches_the_copy_before_the_waiting_return(self) -> None:
+        from tokentempo import installer
+        origin = self.prepare()
+        now = time.time()
+        self.run_collect(origin, now)
+        self.assertEqual(self.run_collect(origin, now + 60), "waiting")
+        (origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.assertEqual(self.run_collect(origin, now + 120), "waiting")
+        self.assertEqual((installer.layout().app / "src/tokentempo/mod.py").read_text(), "X = 2\n")
+
+    def test_an_equal_copy_is_not_rewritten(self) -> None:
+        from tokentempo import installer
+        origin = self.prepare()
+        self.run_collect(origin, time.time())
+        mtimes = {p: p.stat().st_mtime_ns for p in installer.layout().app.rglob("*")}
+        self.run_collect(origin, time.time() + 1000)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in installer.layout().app.rglob("*")}, mtimes)
+
+    def test_a_failure_does_not_change_the_result_and_is_logged(self) -> None:
+        origin = self.prepare()
+        now = time.time()
+        expected = self.run_collect(origin, now)
+        with mock.patch("tokentempo.installer.sync_fallback_copy", side_effect=OSError("disk full")), \
+                mock.patch("sys.stderr") as err:
+            self.assertEqual(self.run_collect(origin, now + 5000, force=True), self.run_collect(origin, now + 9000,
+                                                                                                 force=True))
+        self.assertEqual(expected, "stale-no-fallback")
+        self.assertIn("disk full", "".join(str(c.args[0]) for c in err.write.call_args_list))
+
+    def test_without_an_install_record_nothing_happens(self) -> None:
+        from tokentempo import installer
+        origin = self.prepare()
+        installer.layout().record.unlink()
+        (origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.run_collect(origin, time.time())
+        self.assertEqual((installer.layout().app / "src/tokentempo/mod.py").read_text(), "X = 1\n")
+
+
+class ExportCoreVersionTests(TempHomeTestCase):
+    def test_json_carries_the_version_of_the_running_core(self) -> None:
+        from tokentempo import __version__
+        self.assertEqual(json.loads(app.export_json(Config(), time.time(), costs=False))["core_version"], __version__)
+
+
 if __name__ == "__main__":
     unittest.main()

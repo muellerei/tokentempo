@@ -16,6 +16,9 @@ Subcommands:
   guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
   benchmark [--json]  how well each rule of the weekly forecast would have hit, from measured weeks and logs
   doctor [--json]   check the setup (hook, permission, MCP, statusline, skill, budget file); exit 1 on an error
+  setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]
+        copy, wrapper, collector, statusline; the switches add the guard hook, the MCP server, the skill link
+  teardown [--purge] [--dry-run]  undo setup (the usage history stays unless --purge)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
 
@@ -132,6 +135,27 @@ def main(argv: "list[str] | None" = None) -> int:
     doctor = command("doctor", "Check the setup: hook for Agent, permission, MCP server, guard switch, budget.json, "
                                "statusline, skill link, guard log. Read only; exit 1 on an error, 0 on ok or warnings.")
     doctor.add_argument("--json", action="store_true", help="JSON output instead of the table")
+    setup = command("setup", "Install tokentempo for this user: copy of the core, wrapper, install record, "
+                             "collector (launchd) and statusline; the switches --guard, --mcp and --skill-link add "
+                             "the guard hook, the MCP server and the skill link. Run again to update; unchanged "
+                             "steps write nothing.")
+    setup.add_argument("--origin", default=None, metavar="PATH",
+                       help="folder with src/cli.py to copy from (default: where this core runs from)")
+    setup.add_argument("--no-statusline", action="store_true", help="leave Claude Code's settings.json alone")
+    setup.add_argument("--guard", action="store_true", help="add the PreToolUse hook for Agent (the budget guard)")
+    setup.add_argument("--mcp", action="store_true",
+                       help="register the MCP server with `claude mcp add --scope user` (it gives every connected "
+                            "agent the project paths of your projects)")
+    setup.add_argument("--skill-link", action="store_true", help="link ~/.claude/skills/tokentempo to the skill")
+    setup.add_argument("--replace-collector", action="store_true",
+                       help="take over the collector job another installation loaded under the same label")
+    setup.add_argument("--core-only", action="store_true", help="only replace the program files and the record")
+    setup.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
+    teardown = command("teardown", "Remove what setup installed (login item, statusline, hook, MCP entry, skill link, collector, copy, "
+                                   "wrapper). "
+                                   "The usage history stays unless --purge is given.")
+    teardown.add_argument("--purge", action="store_true", help="also delete the data folder, the app and its own data")
+    teardown.add_argument("--dry-run", action="store_true", help="show what would be removed, remove nothing")
     command("mcp", f"Run the read-only MCP server on stdio (tools: {', '.join(mcp.TOOLS)}; see docs/cli.md).")
     command("guard", "PreToolUse hook for Agent: reads the hook JSON from stdin, prints a hint or a question when "
                      "the budget is tight (see docs/installation.md). Always exits 0.")
@@ -167,6 +191,13 @@ def main(argv: "list[str] | None" = None) -> int:
         code, text = app.doctor(as_json=args.json)
         print(text)
         return code
+    elif args.command in ("setup", "teardown"):
+        result = (app.setup(args.origin, args.no_statusline, args.core_only, args.dry_run, guard=args.guard,
+                            mcp=args.mcp, skill_link=args.skill_link, replace_collector=args.replace_collector) if args.command == "setup"
+                  else app.teardown(args.purge, args.dry_run))
+        for line in result.lines:
+            print(line.text, file=sys.stderr if line.err else sys.stdout)
+        return result.code
     elif args.command == "mcp":
         mcp.serve()
     elif args.command == "costs":

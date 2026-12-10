@@ -11,3 +11,5 @@ macOS protects the Documents folder. An app with a new signature on every build 
 ## Consequences
 
 The first run needs a terminal.
+
+The installer later moved into the core as `tokentempo setup`; the scripts became thin shells around it. The decision to run setup in the terminal stands. See [ADR 0023](0023-setup-is-a-command-of-the-core.md).

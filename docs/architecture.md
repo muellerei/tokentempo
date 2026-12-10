@@ -64,7 +64,7 @@ The core gets its numbers in three ways, stores them locally and computes the fo
 ### Statusline hook (main input)
 
 After every answer Claude Code calls the statusline command and hands over a JSON with the current limits.
-The installer enters `tokentempo statusline` as that command (`scripts/settings_tool.py`). If there was already
+`tokentempo setup` enters `tokentempo statusline` as that command (`src/tokentempo/installer.py`). If there was already
 a statusline script of its own, it is not replaced but chained (`chain_statusline_command`):
 tokentempo reads the numbers along and then returns the output of the old script. Without chaining,
 tokentempo shows a short display of its own such as `↗ 42 % ▸ 78 %`.
@@ -152,25 +152,35 @@ the statusline, only once a day in `collect`.
 |---|---|
 | `src/tokentempo/` | core (modules see below) |
 | `src/cli.py` | command line, entry point for all calls |
-| `scripts/settings_tool.py` | enters or removes the statusline in `~/.claude/settings.json` |
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
 | `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
-| `install.sh`, `uninstall.sh` | installation for the current macOS user |
+| `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
+| `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version; used by the release and testable alone |
+| `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, sentence text `weektext.js`, tests), `src-tauri/` (shell in Rust), `build.sh` |
 | `docs/` | this documentation |
 
 ### After the installation
 
-`install.sh` copies the core to `~/Library/Application Support/tokentempo/app/` and creates `bin/tokentempo`
-there, a small shell script that starts `cli.py` with the Python it found. Changes in the repo take effect only after
-running `./install.sh` again.
+`tokentempo setup` (from the clone: `./install.sh`) copies the core to `~/Library/Application Support/tokentempo/app/`
+(`src/cli.py`, `src/tokentempo/`, `skills/`) and writes `bin/tokentempo` there, a small shell script that starts
+`app/src/cli.py` with the Python it found. It also writes `install.json` (the [origin](../GLOSSARY.md#origin), the
+Python and what `setup` itself wrote, so that `teardown` takes back no more than that). The wrapper starts the copy
+only; it never reads the clone, which usually lies in Documents, closed to background processes. Changes in the repo
+take effect only after `tokentempo setup` (or `./install.sh`) again, which compares the files by hash and writes
+only what changed. If the origin is Homebrew's `opt/tokentempo/libexec`, the wrapper starts the core from there
+while the folder exists and falls back to the copy otherwise; `collect` keeps the copy current. Fields and
+switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: [ADR 0023](adr/0023-setup-is-a-command-of-the-core.md).
 
 | File in the data folder | Contents |
 |---|---|
 | `state.json` | last known state of the limits |
 | `history.sqlite3` | history, changes only |
 | `session_history.json` | hourly rhythm from the session logs |
+| `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
+| `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
+| `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
 | `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_error`, `bench_slow` of the benchmark run |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
@@ -187,12 +197,12 @@ Outside the data folder the Mac app creates only:
 
 | Place | Contents |
 |---|---|
-| `~/Applications/TokenTempo.app` | the built app (`app/build.sh`) |
+| `~/Applications/TokenTempo.app` | the built app (`app/build.sh`, or copied by `tokentempo setup` from an origin that holds a bundle) |
 | Login item (no path: registered with the system through `SMAppService`) | setting "Launch at login"; state and switching come from the system |
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | marker of the first start: Without it the app switches the login on once |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification) and caches |
 
-`uninstall.sh` always removes the login item, with `--purge` also the other places of the table.
+`tokentempo teardown` (`uninstall.sh`) always removes the login item, with `--purge` also the other places of the table.
 
 ## Modules (`src/tokentempo`)
 
@@ -213,29 +223,55 @@ Outside the data folder the Mac app creates only:
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
+| `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |
+| `claude_config.py` | the entries of `setup` in files of Claude Code (statusline, hook, MCP server, skill link) and their counterparts in `teardown`; removes only what the install record's `wrote` names; its own module so that no other step can touch these files |
+| `steps.py` | what a step hands back (`Line`, `Result`) and the command runner; a leaf module shared by `installer.py` and `claude_config.py` |
+| `ownership.py` | what `setup` owns and how to recognize it: the places (`Layout`), hashes of the copy, the install record, quoting of paths in commands and the levels at which an entry of a foreign file counts as ours; a leaf module shared by `installer.py`, `claude_config.py` and `doctor.py` |
 | `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
 | `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
 | `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
 | `app.py` | statusline hook, collector, bootstrap, JSON export, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
 
-Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
+Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
 
 ## Technology stack
 
 | Area | Technology | Remark |
 |---|---|---|
-| Core | Python ≥ 3.9, standard library only | no packages to install; the installer looks for a Homebrew or system Python |
+| Core | Python ≥ 3.9, standard library only | no packages to install; `setup` looks for a Homebrew or system Python |
 | Storage | SQLite (`sqlite3` from the standard library), JSON files | everything local in the data folder, JSON written atomically |
 | Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
 | Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
-| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`), signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
-| Installation | Bash (`install.sh`, `uninstall.sh`) | macOS only |
+| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`) or universal by the release workflow, signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
+| Installation | `tokentempo setup` and `tokentempo teardown` in the core; thin Bash shells (`install.sh`, `uninstall.sh`) for the clone | macOS only |
 | Tests | `unittest` | without network, without real Claude data |
 
 The Mac app needs neither the Claude desktop app nor Python in the shell: It talks to the core only through the
 command line (contract: [cli.md](cli.md)). A later core in another language would need no change to the shell
 as long as it fulfills this contract.
+
+## Release
+
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1, 3, 4 and 5) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only, no OIDC token, and hands the zip on as an artifact. The job `publish` (steps 2, 6 and 7) holds the rights to publish and to sign, runs only our own steps and first compares the SHA-256 of the downloaded zip with the one `build` measured. In this order, and a failing step stops the release before anything is published:
+
+1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
+2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
+3. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin`, Tauri command line 2.13.0 installed with `--locked`). The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`.
+4. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`) and the version.
+5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the notes as well.
+6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive and the zip.
+7. `gh release create` publishes both files. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
+
+Whoever distrusts the zip checks where it comes from:
+
+```bash
+gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokentempo --source-ref refs/tags/v<version>
+```
+
+The check passes only for a file built by this repository's workflow from that tag; `--source-ref` is what pins the tag, without it a zip from a rehearsal or another branch passes as well. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
+
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 3 to 5), lets a read-only job `rehearsal` attest the zip (step 6, for the zip only), publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. A rehearsal does not come from a tag, so the check with `--source-ref refs/tags/v<version>` fails for its zip on purpose; verify it with `--source-ref refs/heads/<branch>` instead.
 
 ## Tests
 

@@ -32,7 +32,7 @@ Claude Code shows your subscription limit as a percentage, but a percentage alon
 
 *Drawn, not recorded: an illustration of one week.*
 
-> **Beta:** `0.1.0-beta.1`, tried on one Mac so far. Reports are welcome, and a short "works on my Mac" helps most: [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Beta:** `0.2.0`, tried on one Mac so far. Reports are welcome, and a short "works on my Mac" helps most: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > **Not affiliated with Anthropic.** Claude is a trademark of Anthropic. tokentempo is an independent tool.
 
@@ -48,16 +48,18 @@ By hand, in a clone:
 
 ```bash
 git clone https://github.com/muellerei/tokentempo.git && cd tokentempo
-./install.sh                # core, collector, statusline entry
+./install.sh --dry-run      # tokentempo setup --dry-run: shows the plan, writes nothing
+./install.sh                # runs tokentempo setup: core, collector, statusline entry
 app/build.sh                # optional: builds the Mac app, installs ~/Applications/TokenTempo.app
 ```
 
-The app needs Rust and `cargo install tauri-cli`. The installer backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the MCP server nor the skill; that is two commands, once:
+`install.sh` runs `tokentempo setup` from the clone; once installed you can run `tokentempo setup` yourself (it prints one line per step and writes only what changed). The app needs Rust and `cargo install tauri-cli`. `setup` backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the guard, the MCP server nor the skill link unless you ask with a switch, once:
 
 ```bash
-claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tokentempo/bin/tokentempo" mcp
-ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo     # run in the clone
+./install.sh --guard --mcp --skill-link     # tokentempo setup --guard --mcp --skill-link
 ```
+
+`--mcp` is a switch of its own because the server gives every connected agent the project paths of your projects ([privacy](docs/privacy.md)). The skill needs `--skill-link` (or `npx skills add muellerei/tokentempo`): Claude Code does not take skills from an MCP server yet.
 
 The program is not on your `PATH`: it lives at `~/Library/Application Support/tokentempo/bin/tokentempo`. This README writes `tokentempo` for short; run it by that path, or add `alias tokentempo="$HOME/Library/Application Support/tokentempo/bin/tokentempo"` to your shell profile.
 
@@ -71,11 +73,11 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 
 **Built to be safe**
 
-- **Reads Claude Code's data, writes mostly its own.** It writes to its own data folder. The installer adds a statusline entry, a LaunchAgent, and the app in `~/Applications`.
+- **Reads Claude Code's data, writes mostly its own.** It writes to its own data folder. `tokentempo setup` adds a statusline entry, a LaunchAgent, and the app in `~/Applications`, and writes down in `install.json` what it did so that `teardown` takes back no more.
 - **No network by default.** The statusline needs none. The usage endpoint is opt-in, and the app has no network connection at all.
 - **No credentials by default.** The Claude Code token is read only if you switch the endpoint on.
 - **The guard never refuses a start.** It adds a hint or asks, fails open on any error and can be switched off ([ADR 0007](docs/adr/0007-the-guard-asks-never-denies-and-fails-open.md)).
-- **MCP server and skill are yours to register.** The installer does neither.
+- **Guard, MCP server and skill link are yours to switch on.** `tokentempo setup` does none of them without `--guard`, `--mcp` or `--skill-link`.
 
 ## What it does
 
@@ -141,7 +143,7 @@ Tight week
 ## What it can reach
 
 - **Reads:** the statusline JSON Claude Code passes in; from the session logs (`~/.claude/projects/**/*.jsonl`) only timestamps, token counts, model, git branch, the subagent flag and the working directory, never message text; for the cost report also `agentType` and `toolUseId` from subagent metadata. If you switch the endpoint on: the Claude Code token, from the Keychain or `~/.claude/.credentials.json`.
-- **Writes:** its own folder `~/Library/Application Support/tokentempo/` (state, history, benchmark, guard log), the statusline entry in `~/.claude/settings.json` with a backup, a LaunchAgent, and the app.
+- **Writes:** its own folder `~/Library/Application Support/tokentempo/` (state, history, benchmark, guard log), the statusline entry in `~/.claude/settings.json` with a backup (and, only with `--guard`, the guard hook), a LaunchAgent, and the app. With `--mcp` it also registers the MCP server through `claude mcp add`, with `--skill-link` it links `~/.claude/skills/tokentempo`.
 - **Network:** nothing, except the usage endpoint if you switch it on. The app's content security policy allows no network sources.
 - **Processes:** the app starts only a fixed list of core calls, without a shell, with a time limit. If you already had a statusline, tokentempo runs that command and shows its output.
 
@@ -178,7 +180,7 @@ Behind the cells: "straight line" means used share divided by the share of the w
 
 ## Limits
 
-- **macOS only,** 13 or newer; the login item needs `SMAppService`. The core is Python and would run elsewhere, but the app, the installer and the data sources are written for the Mac.
+- **macOS only,** 13 or newer; the login item needs `SMAppService`. The core is Python and would run elsewhere, but the app, `setup` and the data sources are written for the Mac.
 - **A Claude subscription used with Claude Code.** The statusline carries the limits only for subscription logins.
 - **The forecast needs weeks.** In the first week it rests on a rough rhythm from your logs. Measured on 8 earlier weeks, the error was 65 to 72 % in hours 1 to 3 of the week and 35 to 49 % in hours 4 to 6; the band says so.
 - **The unofficial endpoint can change.** If it does, the statusline keeps working.
@@ -200,11 +202,11 @@ The gaps are macOS 13, 14 and 26, Intel Macs, other plans and a fresh account. A
 ## Uninstall
 
 ```bash
-./uninstall.sh           # keeps the usage history
-./uninstall.sh --purge   # deletes everything, including the Mac app
+./uninstall.sh           # tokentempo teardown: keeps the usage history
+./uninstall.sh --purge   # tokentempo teardown --purge: deletes everything, including the Mac app
 ```
 
-It quits a running app, removes its login item, the LaunchAgent, the statusline entry (your earlier statusline comes back) and the program files. `--purge` also deletes `~/Applications/TokenTempo.app` and the data folder. The MCP entry and the skill link are yours: `claude mcp remove tokentempo` and delete `~/.claude/skills/tokentempo`.
+`tokentempo teardown --dry-run` shows what it would remove. It quits a running app, removes its login item, the LaunchAgent, the statusline entry (your earlier statusline comes back) and the program files, and takes back the guard hook, the MCP entry and the skill link if `setup` wrote them. `--purge` also deletes `~/Applications/TokenTempo.app` and the data folder. An entry you made by hand stays: `claude mcp remove tokentempo` and delete `~/.claude/skills/tokentempo`.
 
 ## Design notes
 
@@ -224,6 +226,7 @@ The decisions behind it, most of them out of a defect or a measurement. Each is 
 - [Tauri, not Swift](docs/adr/0012-tauri-not-swift.md): a trial before building, all nine checkpoints held.
 - [No bundler, no framework](docs/adr/0013-no-bundler-no-framework-node-only-for-tests.md): what is in the repository is what runs.
 - [Setup runs in the terminal](docs/adr/0014-setup-runs-in-the-terminal-not-from-the-app.md): macOS protects Documents, and a new signature would ask again after every build.
+- [Setup is a command of the core](docs/adr/0023-setup-is-a-command-of-the-core.md): a script in a clone cannot install a core that came without one, and a copy next to the origin keeps the hooks working after the origin is gone.
 - [The login item uses `SMAppService`](docs/adr/0015-the-login-item-uses-smappservice.md): System Settings showed "tokentempo-app" with a generic icon.
 - [Ad hoc signature, fixed identifier](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md): measured, the login item broke with every build before.
 - [The JSON contract is in English](docs/adr/0017-the-json-contract-is-in-english.md): `unknown` meant two things, so the placeholder became `missing`.

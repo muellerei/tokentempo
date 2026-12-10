@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import budget, paths
+from . import __version__, budget, paths
 from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
+from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
@@ -32,6 +33,8 @@ CODES: Dict[str, Dict[str, str]] = {
     "statusline": {"ok": OK, "missing": WARNING},
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
+    "install": {"ok": OK, "missing": WARNING, "origin_removed": WARNING, "copy_stale": WARNING,
+                "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
 }
 CHECKS = tuple(CODES)
 UNREADABLE = "unreadable"  # any check can end this way (see ``_run_check``); texts: doctor.unreadable[.fix]
@@ -50,8 +53,7 @@ class Context:
     def build(cls, home: Optional[Path] = None, now: Optional[float] = None,
               config: Optional[Config] = None) -> "Context":
         home = Path(home) if home is not None else Path.home()
-        override = os.environ.get("CLAUDE_CONFIG_DIR")  # as guard.user_agents_dir
-        claude_dir = Path(override).expanduser() if override else home / ".claude"
+        claude_dir = paths.claude_dir(home)
         settings_path = claude_dir / "settings.json"
         settings = read_json(settings_path, default=None)
         return cls(home, claude_dir, time.time() if now is None else now, config or load_config(), settings_path,
@@ -80,29 +82,20 @@ def _agent_hook_commands(settings: Dict[str, Any]) -> List[str]:
     return commands
 
 
-def _is_guard_command(command: str) -> bool:
-    return "tokentempo" in command and "guard" in command.replace("tokentempo", "")
-
-
 def _hook_registered(ctx: Context) -> bool:
-    return ctx.settings is not None and any(_is_guard_command(c) for c in _agent_hook_commands(ctx.settings))
-
-
-def _expand_home(command: str, home: Path) -> str:
-    """The command with ``$HOME``, ``${HOME}`` and a leading ``~/`` (also after a quote or ``=``) replaced by the home."""
-    for variable in ("${HOME}", "$HOME"):
-        command = command.replace(variable, str(home))
-    return re.sub(r"(^|[\s'\"=])~/", lambda m: m.group(1) + str(home) + "/", command)
+    return ctx.settings is not None and any(is_guard_command(c) for c in _agent_hook_commands(ctx.settings))
 
 
 def check_hook(ctx: Context) -> Dict[str, Any]:
     if ctx.settings is None:
         return _result("hook", "no_settings", path=str(ctx.settings_path))
-    commands = [c for c in _agent_hook_commands(ctx.settings) if _is_guard_command(c)]
+    commands = [c for c in _agent_hook_commands(ctx.settings) if is_guard_command(c)]
     if not commands:
         return _result("hook", "missing")
     binary = ctx.binary()
-    if not any(str(binary) in _expand_home(c, ctx.home) for c in commands):
+    # setup quotes the path for bash ('it'\''s'): compare without the quoting
+    plain = [plain_command(c, ctx.home) for c in commands]
+    if not any(unquoted(str(binary)) in c for c in plain):
         return _result("hook", "other_path", binary=str(binary))
     if not (binary.is_file() and os.access(binary, os.X_OK)):
         return _result("hook", "no_binary", binary=str(binary))
@@ -161,8 +154,13 @@ def check_budget(ctx: Context) -> Dict[str, Any]:
 def check_statusline(ctx: Context) -> Dict[str, Any]:
     line = (ctx.settings or {}).get("statusLine")
     command = line.get("command") if isinstance(line, dict) else None
-    # Ours directly; a chained previous statusline sits in config.json, ours stays the entry in settings.json.
-    if isinstance(command, str) and "tokentempo" in command:
+    # Ours as ``setup`` sees it (all three levels of ``own_level``); a chained previous statusline sits in
+    # config.json, ours stays the entry in settings.json. A foreign command that merely names tokentempo is foreign.
+    lay = layout(ctx.home)
+    wrote = (read_record(lay) or {}).get("wrote")
+    wrote_command = wrote.get("statusline") if isinstance(wrote, dict) else None
+    if isinstance(command, str) and own_level(
+            command, lay, wrote_command if isinstance(wrote_command, str) else None) is not None:
         return _result("statusline", "ok")
     return _result("statusline", "missing")
 
@@ -170,6 +168,70 @@ def check_statusline(ctx: Context) -> Dict[str, Any]:
 def check_skill(ctx: Context) -> Dict[str, Any]:
     link = ctx.claude_dir / "skills" / "tokentempo"
     return _result("skill", "ok" if link.exists() else "missing")  # exists() follows the link: a dangling one is missing
+
+
+def _app_version(ctx: Context) -> Optional[str]:
+    """``CFBundleShortVersionString`` of the app copy in ``~/Applications``; None if absent or unreadable."""
+    import plistlib  # late: only this check needs it, and doctor is loaded by every command
+
+    try:
+        with open(layout(ctx.home).bundle / "Contents" / "Info.plist", "rb") as handle:
+            data = plistlib.load(handle)
+    except Exception:  # noqa: BLE001 - a broken or missing plist is just "no version" (expat raises its own type)
+        return None
+    version = data.get("CFBundleShortVersionString") if isinstance(data, dict) else None
+    return version if isinstance(version, str) and version else None
+
+
+_WRAPPER_LOOP = re.compile(r"^for PY in (.*); do$", re.MULTILINE)
+_QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"')
+
+
+def _wrapper_pythons(wrapper: Path) -> Optional[List[str]]:
+    """The interpreters the wrapper tries, in order (its ``for PY in`` line); None if it cannot be read that way."""
+    try:
+        text = wrapper.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    match = _WRAPPER_LOOP.search(text)
+    if not match:
+        return None  # a wrapper from before 0.2.0 has no such line
+    found = [re.sub(r"\\(.)", r"\1", item) for item in _QUOTED.findall(match.group(1))]
+    return found or None
+
+
+def _runnable(path: str) -> bool:
+    return Path(path).is_file() and os.access(path, os.X_OK)
+
+
+def check_install(ctx: Context) -> Dict[str, Any]:
+    """The install record: origin, the core the wrapper starts, a stale fallback copy, an app that lags the core."""
+    record = read_json(paths.data_dir() / "install.json", default=None)
+    if not isinstance(record, dict):
+        return _result("install", "missing")
+    candidates = _wrapper_pythons(layout(ctx.home).wrapper)
+    chosen = next((p for p in candidates if _runnable(p)), "") if candidates else ""
+    remembered = record.get("python")
+    origin = record.get("origin")
+    kind = origin if origin in ("clone", "homebrew") else "unknown"
+    recorded = record.get("origin_path")
+    core = "copy"  # what the wrapper starts: the Homebrew origin while it is there, else the copy
+    if candidates and not chosen:  # nothing runs at all, so this comes before every other note
+        return _result("install", "no_python", origin=kind, core=core)
+    if kind == "homebrew" and isinstance(recorded, str) and recorded:
+        base = Path(recorded)
+        if not (base / "src" / "cli.py").is_file():
+            return _result("install", "origin_removed", origin=kind, core=core)
+        core = "origin"
+        if not copy_matches(base, paths.data_dir() / "app"):
+            return _result("install", "copy_stale", origin=kind, core=core)
+    if chosen and isinstance(remembered, str) and remembered and not _runnable(remembered):
+        return _result("install", "python_missing", origin=kind, core=core, python=chosen, remembered=remembered)
+    app_version = _app_version(ctx)
+    if app_version is not None and app_version != __version__:
+        return _result("install", "app_outdated", origin=kind, core=core, app_version=app_version,
+                       core_version=__version__)
+    return _result("install", "ok", origin=kind, core=core, python=chosen)
 
 
 def _last_log_ts() -> Optional[float]:
@@ -193,7 +255,8 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 
 
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
-                    "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log}
+                    "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
+                    "install": check_install}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:
@@ -226,6 +289,8 @@ def message_keys() -> List[str]:
         keys.append(f"doctor.name.{check}")
         for code, status in codes.items():
             keys.append(f"doctor.{check}.{code}")
+            if (check, code) == ("install", "ok"):
+                keys.append("doctor.install.ok.python")
             if status != OK:
                 keys.append(f"doctor.{check}.{code}.fix")
     return keys
@@ -239,7 +304,10 @@ def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
         detail["age"] = t.duration(detail["age"])
     if check["code"] == UNREADABLE:
         return t(f"doctor.{UNREADABLE}{suffix}")
-    return t(f"doctor.{check['id']}.{check['code']}{suffix}", **detail)
+    key = f"doctor.{check['id']}.{check['code']}"
+    if key == "doctor.install.ok" and detail.get("python"):
+        key += ".python"  # the wrapper's interpreter is known (a wrapper before 0.2.0 does not tell)
+    return t(key + suffix, **detail)
 
 
 def localized(data: Dict[str, Any], t: Translator) -> Dict[str, Any]:

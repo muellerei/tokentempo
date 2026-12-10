@@ -16,7 +16,7 @@ Three reasons:
 
 ## Consequences
 
-Without Rust there is no display in the menu bar: the app has to be built locally with Rust until there is a Homebrew formula. Whoever does not want that still has the statusline, the command line and the MCP server.
+Without Rust there is no display in the menu bar: the app has to be built locally with Rust until there is a Homebrew formula. With the formula the app comes prebuilt and needs no Rust on the user's machine ([ADR 0024](0024-the-formula-ships-the-app-prebuilt.md)). Whoever does not want that still has the statusline, the command line and the MCP server.
 
 The setting `bar_mode` now only shapes the statusline (`compact` or `full`). The value `quiet` only ever acted in the plugin and is gone; a saved `quiet` counts as `compact`, like any other invalid value ([ADR 0019](0019-no-migration-code-in-the-repository.md): no migration code). The installer has no `--no-swiftbar` option any more and no code that cleans up an old plugin or an old `detail.html`.
 

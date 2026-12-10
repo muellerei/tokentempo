@@ -7,7 +7,7 @@ of tokentempo and replaces the earlier Claude artifact.
 ## Requirements
 
 - macOS 13 or newer (the login item needs `SMAppService`).
-- The core is installed (`install.sh`, see `docs/installation.md`). Without it the app shows sample data and the command to install it.
+- The core is installed (`tokentempo setup`, or `install.sh` in the clone; see `docs/installation.md`). Without it the app shows sample data and the commands to install it.
 - Rust (`cargo`, `rustc`) and the Tauri command line: `cargo install tauri-cli`. Versions: `cargo tauri --version`,
   libraries in `src-tauri/Cargo.lock`.
 
@@ -42,7 +42,7 @@ Tests:
 - `src-tauri/tests/`: core call against a test program (`core_cli.rs`) and the app's permissions (`capabilities.rs`)
 - Plugins: `notification`, `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`); permissions in `src-tauri/capabilities/default.json`
 - Window 480 × 820 without a frame; `⌘W` hides it, a click on the Dock icon brings it back, `⌘Q` quits; a second start brings the running app's window to the front
-- Login item: on at the first start (system login item "TokenTempo"); `uninstall.sh` unregisters it through the app, with `--purge` it removes the app too
+- Login item: on at the first start (system login item "TokenTempo"); `tokentempo teardown` (`uninstall.sh`) unregisters it through the app, with `--purge` it removes the app too
 
 ## Notes
 

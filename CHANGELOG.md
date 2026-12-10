@@ -30,6 +30,12 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 
 - `install.sh` and `uninstall.sh` ran the first Python they found, also one that belongs to another account (`/usr/local/bin/python3` on a Mac with several accounts) and that could be replaced by that account. The shells and the wrapper now take only a Python owned by root or by you, and `setup` takes an origin only if no one else can write it.
 - An interrupted `install.sh` between removing and copying left no core, and with it a statusline and hook that called into nothing. The copy is now swapped by renaming, and the next run heals a copy that an interrupted run left half-swapped.
+- A Python that is a link was judged only where it points, but the wrapper keeps the link as written; whoever may write the folder of the link could repoint it after `setup`. `setup` now judges the link and its folders too, and `install.sh` and `uninstall.sh` check the owner and the write rights of the link and its folder.
+- A statusline from before `setup` was never taken over once `install.json` existed, so after `install.sh --core-only` (the app build) the next full `setup` and `teardown` left it pointing at a removed wrapper; the same after a first `setup` interrupted before the statusline step. The record now marks the statusline as open until a full run has handled it.
+- `teardown` removed every equivalent guard hook once it had written one; an equivalent hook from someone else next to it now stays.
+- `teardown` left the `.new-*` and `.old-*` folders of an interrupted swap (with `--purge` also beside the app). It removes them now.
+- The release workflow builds with a read token and no signing token; publishing and the attestation moved to a second job that only handles the finished zip.
+- The hint for a missing `claude` quotes the path of the wrapper, which holds a space in the default location.
 
 ## [0.1.0-beta.1] - 2026-12-10
 

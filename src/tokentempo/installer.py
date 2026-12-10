@@ -59,15 +59,21 @@ def _unsafe(st: os.stat_result, uid: int, admin_gid: int, strict: bool) -> bool:
 def untrusted(path: Any, uid: int, admin_gid: int, strict: Sequence[Any] = ()) -> Optional[Path]:
     """The first place that makes ``path`` untrustworthy, or None.
 
-    Checked on the resolved path and every parent up to ``/``: the owner is the user or root, nobody but the owner
-    may write, and the group only if it is ``admin``. ``strict`` paths (the files themselves) must not be group
-    writable at all.
+    Checked on the resolved path and every parent up to ``/``, and on the literal path (the link itself and the
+    folders it sits in, not followed): the wrapper keeps a link as written, so whoever may write its folder could
+    repoint it. The owner is the user or root, nobody but the owner may write, and the group only if it is
+    ``admin``. ``strict`` paths (the files themselves) must not be group writable at all.
     """
     real = Path(os.path.realpath(path))
+    literal = Path(os.path.abspath(path))
     try:
         for place in (real, *real.parents):
             if _unsafe(os.stat(place), uid, admin_gid, strict=False):
                 return place
+        if literal != real:
+            for place in (literal, *literal.parents):
+                if _unsafe(os.lstat(place), uid, admin_gid, strict=False):
+                    return place
         for place in strict:
             if _unsafe(os.stat(place), uid, admin_gid, strict=True):
                 return Path(place)
@@ -435,9 +441,9 @@ class _RecordWriter:
         self.lines.extend(lines)
         if remembered is not None:
             self.updates[key] = remembered
-            self._persist()
+            self.persist()
 
-    def _persist(self) -> None:
+    def persist(self) -> None:
         if self.dry_run or self.failed:
             return
         self.record["wrote"] = {**self.wrote, **self.updates}
@@ -484,6 +490,11 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
               "wrote": wrote}
     if previous is not None and previous.get("installed_at") is not None:
         record["installed_at"] = previous["installed_at"]
+    # The record is written before the statusline step, and a core-only run (the app build) or an interrupted first
+    # run stops in between: until a full run has handled the statusline, one from before still counts as ours.
+    first_record = previous is None or previous.get("statusline_pending") is True
+    if first_record:
+        record["statusline_pending"] = True
     try:
         script = wrapper_text(lay, pythons, homebrew)
         wrapper_new = write_executable_atomic(lay.wrapper, script) if not dry_run else \
@@ -520,8 +531,10 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     if options.no_statusline:
         lines.append(Line("statusline", "skipped", "--no-statusline"))
     else:
-        line, remembered = step_statusline(lay, dry_run, takeover=previous is None, wrote=wrote)
+        line, remembered = step_statusline(lay, dry_run, takeover=first_record, wrote=wrote)
         writer.step("statusline", [line], remembered)
+    if record.pop("statusline_pending", None) is not None:
+        writer.persist()
     if options.guard:
         line, remembered = step_guard(lay, dry_run, wrote)
         writer.step("hook", [line], remembered)
@@ -678,6 +691,15 @@ def _remove(label: str, path: Path, dry_run: bool) -> Line:
     return Line(label, "ok", str(path), detail_first=True)
 
 
+def _leftovers(label: str, target: Path, dry_run: bool) -> List[Line]:
+    """Remove ``.new-*``/``.old-*`` that an interrupted swap left beside ``target`` (``setup`` heals them, this is
+    the way out for someone who does not run ``setup`` again). One line per leftover, none if there is nothing."""
+    if not target.parent.is_dir():
+        return []
+    found = sorted(target.parent.glob(f"{target.name}.new-*")) + sorted(target.parent.glob(f"{target.name}.old-*"))
+    return [_remove(label, path, dry_run) for path in found]
+
+
 def _holds(data: Path, home: Path) -> bool:
     """True if ``data`` is the home, one of its parents or the root: a purge would delete far too much."""
     data, home = Path(os.path.realpath(data)), Path(os.path.realpath(home))
@@ -728,10 +750,12 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
         return lines
     # Last the own code: the copy this process may be running from, then the wrapper and the record.
     lines.append(_remove("copy", lay.app, dry_run))
+    lines += _leftovers("copy leftover", lay.app, dry_run)
     lines.append(_remove("wrapper", lay.wrapper.parent, dry_run))
     lines.append(_remove("install record", lay.record, dry_run))
     if purge:
         lines.append(_remove("app", lay.bundle, dry_run))
+        lines += _leftovers("app leftover", lay.bundle, dry_run)
         lines += [_remove("app data", folder, dry_run) for folder in lay.app_folders]
         lines.append(_remove("data", lay.data, dry_run))
     else:

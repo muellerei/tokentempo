@@ -253,7 +253,7 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1, 3, 4 and 5) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only, no OIDC token, and hands the zip on as an artifact. The job `publish` (steps 2, 6 and 7) holds the rights to publish and to sign, runs only our own steps and first compares the SHA-256 of the downloaded zip with the one `build` measured. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
 2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
@@ -271,7 +271,7 @@ gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokent
 
 The check passes only for a file built by this repository's workflow from that tag; `--source-ref` is what pins the tag, without it a zip from a rehearsal or another branch passes as well. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
 
-**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, does steps 3 to 6 for the zip only, publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. A rehearsal does not come from a tag, so the check with `--source-ref refs/tags/v<version>` fails for its zip on purpose; verify it with `--source-ref refs/heads/<branch>` instead.
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 3 to 5), lets a read-only job `rehearsal` attest the zip (step 6, for the zip only), publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. A rehearsal does not come from a tag, so the check with `--source-ref refs/tags/v<version>` fails for its zip on purpose; verify it with `--source-ref refs/heads/<branch>` instead.
 
 ## Tests
 

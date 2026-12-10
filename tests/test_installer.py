@@ -530,6 +530,27 @@ class TrustTest(InstallerTestCase):
         link.symlink_to(real)
         self.assertEqual(self.setup(origin=link).code, 1)
 
+    def test_a_python_link_in_a_writable_folder_is_not_written_into_the_wrapper(self) -> None:
+        # The wrapper keeps the link path, so whoever may write the folder of the link could repoint it.
+        linkdir = self.root / "bin"
+        linkdir.mkdir()
+        link = linkdir / "python3"
+        link.symlink_to(self.pythons[0])
+        linkdir.chmod(0o777)
+        result = self.setup(candidates=[str(link), self.pythons[1]])
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        wrapper = (self.lay.data / "bin/tokentempo").read_text()
+        self.assertNotIn(str(link), wrapper)
+        self.assertIn(self.pythons[1], wrapper)
+
+    def test_a_python_link_in_a_foreign_folder_is_refused_and_a_trusted_one_kept(self) -> None:
+        linkdir = self.root / "bin"
+        linkdir.mkdir()
+        link = linkdir / "python3"
+        link.symlink_to(self.pythons[0])
+        self.assertIsNone(installer.untrusted(link, os.getuid(), 80))
+        self.assertIsNotNone(installer.untrusted(link, os.getuid() + 12345, 80))
+
     def test_a_python_in_a_group_writable_folder_is_not_written_into_the_wrapper(self) -> None:
         (self.root / "py1").chmod(0o775)
         result = self.setup(admin_gid=os.getgid() + 1)
@@ -714,8 +735,76 @@ class StatuslineTest(InstallerTestCase):
         self.setup()
         self.assertEqual(self.record()["wrote"], {})
 
+    def test_takeover_after_a_core_only_run_of_the_statusline_from_before_the_record(self) -> None:
+        # install.sh --core-only (the app build) writes the record first; the old statusline must still be taken over.
+        self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
+        self.setup(core_only=True)
+        self.assertEqual(self.record()["wrote"], {})
+        self.setup()
+        self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
+        self.assertNotIn("statusline_pending", self.record())
+        down = self.teardown()
+        self.assertEqual(self.statuses(down)["statusline"], "ok")
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_takeover_after_a_first_run_interrupted_before_the_statusline(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
+
+        def interrupted() -> str:
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.setup(bootstrap=interrupted)
+        self.setup()
+        self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
+        self.assertNotIn("statusline_pending", self.record())
+
+    def test_the_core_only_mark_ends_with_the_first_full_run(self) -> None:
+        self.setup(core_only=True)
+        self.setup(no_statusline=True)
+        self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
+        self.setup()
+        self.assertEqual(self.record()["wrote"], {})
+
+    def test_a_core_only_run_on_a_full_record_sets_no_mark(self) -> None:
+        self.setup(no_statusline=True)
+        self.setup(core_only=True)
+        self.assertNotIn("statusline_pending", self.record())
+
 
 class TeardownTest(InstallerTestCase):
+    def leftovers(self) -> "tuple[list[Path], list[Path]]":
+        """Leftovers of an interrupted swap: beside the copy in the data folder and beside the bundle."""
+        apps = self.home / "Applications"
+        apps.mkdir(exist_ok=True)
+        copy = [self.lay.data / "app.new-1", self.lay.data / "app.old-2"]
+        bundle = [apps / "TokenTempo.app.new-3", apps / "TokenTempo.app.old-4"]
+        for path in copy + bundle:
+            (path / "x").mkdir(parents=True)
+        return copy, bundle
+
+    def test_teardown_removes_the_leftovers_of_an_interrupted_copy_swap(self) -> None:
+        self.setup(no_statusline=True)
+        copy, bundle = self.leftovers()
+        result = self.teardown()
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        self.assertEqual([p for p in copy if p.exists()], [])
+        self.assertEqual([p for p in bundle if p.exists()], bundle, "the bundle stays without --purge")
+
+    def test_purge_removes_the_leftovers_of_an_interrupted_bundle_swap_too(self) -> None:
+        self.setup(no_statusline=True)
+        copy, bundle = self.leftovers()
+        result = self.teardown(purge=True)
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        self.assertEqual([p for p in copy + bundle if p.exists()], [])
+
+    def test_dry_run_leaves_the_leftovers_alone_but_names_them(self) -> None:
+        self.setup(no_statusline=True)
+        copy, bundle = self.leftovers()
+        result = self.teardown(purge=True, dry_run=True)
+        self.assertEqual([p for p in copy + bundle if not p.exists()], [])
+        self.assertEqual(sum(x.status == "would remove" for x in result.lines if "leftover" in (x.label or "")), 4)
+
     def test_teardown_removes_what_setup_wrote(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
         self.setup()
@@ -1367,6 +1456,24 @@ class GuardSwitchTest(InstallerTestCase):
         self.assertEqual(self.statuses(result)["hook"], "ok")
         self.assertEqual(self.read_settings()["hooks"], {"PreToolUse": [foreign]})
 
+    def test_teardown_keeps_an_equivalent_hook_of_someone_else_next_to_ours(self) -> None:
+        self.setup(guard=True)
+        settings = self.read_settings()
+        settings["hooks"]["PreToolUse"].append(self.agent_entry(self.HQ))
+        self.settings(settings)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["hook"], "ok")
+        self.assertEqual(self.agent_hooks(), [self.HQ])
+
+    def test_teardown_reports_an_equivalent_hook_as_kept_when_ours_is_gone(self) -> None:
+        self.setup(guard=True)
+        settings = self.read_settings()
+        settings["hooks"]["PreToolUse"] = [self.agent_entry(self.HQ)]
+        self.settings(settings)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["hook"], "kept")
+        self.assertEqual(self.agent_hooks(), [self.HQ])
+
     def test_teardown_drops_the_containers_it_emptied(self) -> None:
         self.setup(guard=True)
         self.teardown()
@@ -1439,6 +1546,16 @@ class McpSwitchTest(InstallerTestCase):
         self.assertEqual(result.code, 0)
         self.assertIn("claude mcp add", [x.text for x in result.lines if x.label == "mcp"][0])
         self.assertNotIn("mcp", self.record()["wrote"])
+
+    def test_the_hint_without_claude_can_be_pasted_into_a_shell(self) -> None:
+        # The default data folder has a space ("Application Support"): the path must stay one word.
+        import shlex
+        self.runner.claude_missing = True
+        result = self.setup(mcp=True)
+        detail = [x.detail for x in result.lines if x.label == "mcp"][0]
+        command = detail.split("run: ", 1)[1]
+        self.assertIn(" ", str(self.lay.wrapper))
+        self.assertEqual(shlex.split(command)[-2:], [str(self.lay.wrapper), "mcp"])
 
     def test_a_failing_add_is_failed_and_the_other_steps_run(self) -> None:
         self.runner.claude_add_rc = 1

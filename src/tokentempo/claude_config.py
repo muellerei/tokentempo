@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -174,13 +175,12 @@ def step_guard_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, A
         return failed
     wrote = wrote_of(record).get("hook")
     found = [(entry, hook, hook_level(hook["command"], lay, wrote)) for entry, hook in _agent_hooks(settings)]
-    ours = [(entry, hook) for entry, hook, level in found if level in (1, 2)]
+    # Only a hook word for word like the one setup wrote is ours; an equivalent one from someone else stays.
+    ours = [(entry, hook) for entry, hook, _ in found if wrote and hook["command"] == wrote]
     if not ours:
-        # Nothing equivalent is left; a foreign guard hook that replaced ours is still not ours to touch.
-        changed = bool(wrote) and any(is_guard_command(hook["command"]) for _, hook, _ in found)
-        return Line("hook", "kept", "not ours") if changed else Line("hook", "unchanged")
-    if not wrote:
-        return Line("hook", "kept", "not ours")
+        # Nothing of ours is left; an equivalent or foreign guard hook is still not ours to touch.
+        foreign = any(level in (1, 2) or (wrote and is_guard_command(hook["command"])) for _, hook, level in found)
+        return Line("hook", "kept", "not ours") if foreign else Line("hook", "unchanged")
     if dry_run:
         return Line("hook", "would remove")
     hooks = settings["hooks"]
@@ -231,7 +231,7 @@ def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bo
     if level == 1:
         return [Line("mcp", "unchanged"), info(MCP_NOTE)], False
     if runner(["claude", "--version"])[0] == 127:
-        hint = " ".join(_mcp_add(lay))
+        hint = shlex.join(_mcp_add(lay))
         return [Line("mcp", "skipped", f"claude not found in PATH; run: {hint}")], False
     if dry_run:
         return [Line("mcp", "would replace" if level == 3 else "would write"), info(MCP_NOTE)], False

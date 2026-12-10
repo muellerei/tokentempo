@@ -222,5 +222,35 @@ class PythonCandidateOwnerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.ran(), "")
 
+    def test_a_candidate_in_a_folder_writable_for_everybody_is_skipped(self) -> None:
+        # A link is judged as written: whoever may write its folder could repoint it after the check.
+        own = self.python("own")
+        link = self.root / "writable" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        link.parent.chmod(0o777)
+        result = self.run_script(link)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_candidate_in_a_folder_writable_for_a_foreign_group_is_skipped(self) -> None:
+        own = self.python("own")
+        link = self.root / "grouped" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        link.parent.chmod(0o775)
+        result = self.run_script(link)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.ran(), "")
+
+    def test_a_candidate_in_a_folder_only_the_owner_writes_is_used(self) -> None:
+        own = self.python("own")
+        link = self.root / "fine" / "python3"
+        link.parent.mkdir()
+        link.symlink_to(own)
+        self.assertEqual(self.run_script(link).returncode, 0)
+        self.assertIn("own ", self.ran())
+
+
 if __name__ == "__main__":
     unittest.main()

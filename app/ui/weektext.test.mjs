@@ -69,5 +69,5 @@ test("the sample answer of today renders to a sentence from its point and high",
 
 test("index.html loads texts.js before weektext.js and bumps the version", () => {
   assert.match(html, /<script src="texts\.js"><\/script>\s*<script src="weektext\.js"><\/script>/);
-  assert.match(html, /APP_VERSION = "25"/);
+  assert.match(html, /APP_VERSION = "26"/);
 });

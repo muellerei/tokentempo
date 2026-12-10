@@ -144,12 +144,6 @@ class AppOutputTests(StatsTestCase):
                 text = guardstats.format_table(guardstats.report(now=self.now, days=days), t)
                 self.assertEqual(text.splitlines()[-1], expected)
 
-    def test_detail_view_title_uses_singular(self) -> None:
-        self.log(self.start())
-        app.detail(config=Config(language="de"), now=self.now)
-        text = paths.detail_file().read_text(encoding="utf-8")
-        self.assertIn("Bremse: 1 Subagent-Start in den letzten 7 Tagen", text)
-
     def test_table_without_data_says_so(self) -> None:
         text = app.guard_stats_text(Config(language="de"), now=self.now)
         self.assertIn("Keine Starts", text)
@@ -159,17 +153,3 @@ class AppOutputTests(StatsTestCase):
         data = json.loads(app.export_json(Config(), self.now))
         self.assertEqual(data["guard_stats"], guardstats.report(now=self.now))
         self.assertEqual(data["guard_stats"]["decisions"]["hint"], 1)
-
-    def test_detail_view_has_a_guard_section(self) -> None:
-        for language, heading, empty in (("de", "Bremse", "Keine Starts"), ("en", "Guard", "No starts")):
-            app.detail(config=Config(language=language), now=self.now)
-            text = paths.detail_file().read_text(encoding="utf-8")
-            self.assertIn(f"<h2>{heading}</h2>", text)
-            self.assertIn(empty, text)
-            self.assertNotIn("<table class=\"gs\">", text)
-        self.log(self.start(decision="ask", family="opus"), self.start(decision="none", subagent_type=SECRET))
-        app.detail(config=Config(language="de"), now=self.now)
-        text = paths.detail_file().read_text(encoding="utf-8")
-        self.assertIn("<table class=\"gs\">", text)
-        self.assertIn("Rückfrage", text)
-        self.assertNotIn(SECRET, text)

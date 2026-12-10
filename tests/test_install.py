@@ -26,7 +26,7 @@ class InstallTest(unittest.TestCase):
         self.env = {"HOME": str(self.home), "PATH": f"{shims}:/usr/bin:/bin"}
 
     def install(self) -> None:
-        subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline", "--no-swiftbar"],
+        subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline"],
                        env=self.env, capture_output=True, text=True, check=True)
 
     def test_collector_runs_through_the_wrapper(self) -> None:
@@ -39,6 +39,13 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(wrapper.is_file() and os.access(wrapper, os.X_OK))
         self.assertEqual(plist["Label"], "io.github.muellerei.tokentempo.collector")
         self.assertEqual(plist["StartInterval"], 900)
+
+    def test_the_removed_menu_bar_plugin_option_is_unknown(self) -> None:
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "--no-swiftbar"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Unknown option", result.stdout + result.stderr)
+        self.assertFalse((self.home / "Library").exists())
 
     def core_only(self) -> subprocess.CompletedProcess:
         return subprocess.run(["/bin/bash", str(SCRIPT), "--core-only"],

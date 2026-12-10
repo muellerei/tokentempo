@@ -178,6 +178,11 @@ class CollectorTests(TempHomeTestCase):
         with self.assertRaises(SystemExit):
             app.set_config("usage_probe", "off")
 
+    def test_a_saved_quiet_bar_mode_falls_back_to_compact(self) -> None:
+        from tokentempo.config import load_config
+        paths.config_file().write_text(json.dumps({"bar_mode": "quiet"}))
+        self.assertEqual(load_config().bar_mode, "compact")
+
     def test_idle_mac_is_not_polled(self) -> None:
         now = time.time()
         self._state(7200, now)
@@ -332,25 +337,6 @@ class ConfigCommandTests(TempHomeTestCase):
 
 
 class OutputTests(TempHomeTestCase):
-    def test_menu_and_detail(self) -> None:
-        reset = int(time.time() + 3 * 86400)
-        store = Store(paths.database_file())
-        for k in range(1, 4):
-            for ts, used, r in synthetic_week(reset - k * WEEK, 70 + k):
-                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
-        now = time.time()
-        snap = Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 45, reset),
-                                                  "five_hour": Window("five_hour", 22, int(now + 7800))})
-        app.save_snapshot(snap, None)
-        menu = app.menu(Config(language="en"), now)
-        self.assertIn("Weekly limit", menu)
-        self.assertIn("5-hour window", menu)
-        html = paths.detail_file()
-        app.detail(config=Config(language="de"), now=now)
-        text = html.read_text()
-        self.assertIn("Wochenlimit", text)
-        self.assertIn("<svg", text)
-
     def test_json_export(self) -> None:
         now = time.time()
         app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK / 2))}), None)
@@ -387,28 +373,9 @@ class OutputTests(TempHomeTestCase):
         week = json.loads(app.export_json(Config(), now))["week"]
         self.assertIs(week["typical_now_estimated"], False)
 
-    def test_detail_tile_marks_an_estimated_typical_value(self) -> None:
-        from dataclasses import replace
-        from tokentempo.forecast import forecast_week
-        from tokentempo.i18n import Translator
-        from tokentempo.render import render_detail
-        now = time.time()
-        window = Window("seven_day", 40, int(now + WEEK / 2))
-        week = forecast_week(window, [], now)
-        week = replace(week, typical_now=51.0, typical_now_estimated=False)
-        snapshot = Snapshot(int(now), "statusline", {"seven_day": window})
-        t = Translator("de")
-        plain = render_detail(t, snapshot, week, None, None, now)
-        marked = render_detail(t, snapshot, replace(week, typical_now_estimated=True), None, None, now)
-        self.assertIn("51", plain)
-        self.assertNotIn("~51", plain)
-        self.assertIn("~51", marked)
-
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
 
-    def test_menu_without_data(self) -> None:
-        self.assertIn("Claude ?", app.menu(Config(language="en")))
 
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
 # Objects with changing keys (or with sub-fields the doc describes only in prose) count as one field: their parent.

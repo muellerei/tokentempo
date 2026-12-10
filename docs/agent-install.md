@@ -41,10 +41,10 @@ Expected: every command prints a version. Report anything missing before you go 
 ```bash
 git clone https://github.com/muellerei/tokentempo.git
 cd tokentempo
-./install.sh --no-swiftbar
+./install.sh
 ```
 
-Run `install.sh` in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). It copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever the installer changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`. Leave out `--no-swiftbar` only if the user uses SwiftBar.
+Run `install.sh` in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). It copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever the installer changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`.
 
 Expected output, in this order:
 

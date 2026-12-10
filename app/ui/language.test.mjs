@@ -105,7 +105,7 @@ for (const lang of ["de", "en"]) {
       assert.match(body, lang === "de" ? /Reduziere auf etwa 80 %|Claude-Limit ist erreicht/ : /slow down to about 80 %|Claude limit is reached/);
     }
     const none = await runPage(liveData(lang), { installed: false });
-    assert.match(none.el("setup").innerHTML, /<pre>\.\/install\.sh --no-swiftbar<\/pre>/);
+    assert.match(none.el("setup").innerHTML, /<pre>\.\/install\.sh<\/pre>/);
     assert.match(none.el("setup").innerHTML, /docs\/installation\.md/);
   });
 }

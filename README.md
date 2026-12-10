@@ -71,7 +71,7 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 
 **Built to be safe**
 
-- **Reads Claude Code's data, writes mostly its own.** It writes to its own data folder. The installer adds a statusline entry, a LaunchAgent, on request a SwiftBar plugin, and the app in `~/Applications`.
+- **Reads Claude Code's data, writes mostly its own.** It writes to its own data folder. The installer adds a statusline entry, a LaunchAgent, and the app in `~/Applications`.
 - **No network by default.** The statusline needs none. The usage endpoint is opt-in, and the app has no network connection at all.
 - **No credentials by default.** The Claude Code token is read only if you switch the endpoint on.
 - **The guard never refuses a start.** It adds a hint or asks, fails open on any error and can be switched off ([ADR 0007](docs/adr/0007-the-guard-asks-never-denies-and-fails-open.md)).
@@ -141,7 +141,7 @@ Tight week
 ## What it can reach
 
 - **Reads:** the statusline JSON Claude Code passes in; from the session logs (`~/.claude/projects/**/*.jsonl`) only timestamps, token counts, model, git branch, the subagent flag and the working directory, never message text; for the cost report also `agentType` and `toolUseId` from subagent metadata. If you switch the endpoint on: the Claude Code token, from the Keychain or `~/.claude/.credentials.json`.
-- **Writes:** its own folder `~/Library/Application Support/tokentempo/` (state, history, benchmark, guard log), the statusline entry in `~/.claude/settings.json` with a backup, a LaunchAgent, optionally a SwiftBar plugin, and the app.
+- **Writes:** its own folder `~/Library/Application Support/tokentempo/` (state, history, benchmark, guard log), the statusline entry in `~/.claude/settings.json` with a backup, a LaunchAgent, and the app.
 - **Network:** nothing, except the usage endpoint if you switch it on. The app's content security policy allows no network sources.
 - **Processes:** the app starts only a fixed list of core calls, without a shell, with a time limit. If you already had a statusline, tokentempo runs that command and shows its output.
 

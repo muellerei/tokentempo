@@ -35,7 +35,7 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `stale_after_minutes` | when statusline data counts as stale | `30` |
 | `idle_pause_minutes` | no queries while the Mac has been unused for this long | `30` |
 | `poll_base_minutes` / `poll_max_minutes` | beat and maximum pause of the collector | `15` / `240` |
-| `bar_mode` | SwiftBar: `compact`, `full`, `quiet` | `compact` |
+| `bar_mode` | statusline: `compact` (usage and forecast) or `full` (week with elapsed time); any other value counts as `compact` | `compact` |
 | `language` | `auto`, `de`, `en` | `auto` |
 | `chain_statusline_command` | previous statusline that keeps being shown | set by the installer |
 | `agent_guard_enabled` | guard for subagents on/off, without touching `settings.json` | `true` |

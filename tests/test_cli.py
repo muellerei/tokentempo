@@ -19,7 +19,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard")
+COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard")
 
 
 def run(*argv: str) -> str:
@@ -41,6 +41,17 @@ class HelpTests(unittest.TestCase):
             self.assertIn(f"usage: tokentempo {command}", text)
             description = text.split("\n\n")[1].strip() if "\n\n" in text else ""
             self.assertTrue(description and not description.startswith("options"), command)
+
+
+class RemovedCommandTests(unittest.TestCase):
+    def test_the_menu_and_detail_commands_are_unknown(self) -> None:
+        for command in ("menu", "detail"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                cli.main([command])
+            self.assertEqual(raised.exception.code, 2, command)
+            self.assertIn("invalid choice", err.getvalue(), command)
+            self.assertNotIn(command, run("--help"))
 
 
 class BudgetCommandTests(TempHomeTestCase):

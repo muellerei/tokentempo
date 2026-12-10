@@ -13,14 +13,14 @@ An agent can follow [agent-install.md](agent-install.md) step by step instead.
 In the terminal, in the cloned folder (not from the app, macOS protects the Documents folder):
 
 ```bash
-./install.sh --no-swiftbar
+./install.sh
 ```
 
 The script copies the core to `~/Library/Application Support/tokentempo/app`, creates `bin/tokentempo`, builds the cold start from the session logs, schedules the collector (launchd) and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core.
 
 The collector appears in System Settings under "General > Login Items > Allow in the Background" as "tokentempo" (without a signature as an item of an unknown developer). Older installations show "python3" until `install.sh` runs again. The collector starts through the wrapper `bin/tokentempo` instead of directly through Python, because System Settings would otherwise show "python3". A bundle ID in the plist does not help without a team ID (measured on the app's login item), and collecting inside the app would not work without a running app.
 
-Options: `--no-statusline`, `--no-swiftbar` (without this option the SwiftBar plugin is set up if SwiftBar is present).
+Option: `--no-statusline`.
 
 ## MCP server and skill for agents
 
@@ -86,8 +86,6 @@ If the core is already installed, `app/build.sh` also replaces its program files
 - **Login:** At the first start the app switches "Launch at login" on; switching it off is possible in the settings. The entry appears in System Settings under "General > Login Items" as "TokenTempo".
 - **If the core is missing,** the app shows sample data and the terminal command for the installer. It sets nothing up
   from inside the app (macOS protects the Documents folder).
-- **The SwiftBar plugin stays optional.** If it runs next to the app, there are two menu bar items (see
-  `--no-swiftbar` of the installer).
 
 The interface used to be a Claude artifact in the Claude desktop app. That route has been replaced. If you still have the artifact
 installed, quit and uninstall it before the first start of the Mac app (the app lives under

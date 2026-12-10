@@ -1,4 +1,4 @@
-"""Section "Kosten" of the detail view: content, escaping, empty state and the cache."""
+"""The costs report of the app: content, the 15-minute cache and the `costs` field of `json`."""
 
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ from helpers import DAY, TempHomeTestCase, response
 from test_costs import write_lines
 from tokentempo import app, costs, paths
 from tokentempo.config import Config
-from tokentempo.i18n import Translator
-from tokentempo.render import costs_section
 
 
 def sample(now: float) -> dict:
@@ -29,45 +27,7 @@ def sample(now: float) -> dict:
             "roles_total": 1, "roles_omitted": 0}
 
 
-class SectionTests(TempHomeTestCase):
-    def test_mix_features_and_roles(self) -> None:
-        text = costs_section(Translator("de"), sample(time.time()))
-        self.assertIn("Hauptsitzung", text)
-        self.assertIn("Subagenten", text)
-        self.assertIn("67 %", text)        # opus 90 of 135 in the main session
-        self.assertIn("100 %", text)       # haiku is all of the subagents
-        self.assertIn("app / feat-a", text)  # only the last folder of the project
-        self.assertNotIn("/work/app", text)
-        self.assertIn("ohne Feature", text)
-        self.assertIn("bauer", text)
-        self.assertIn("+5 weitere", text)
-
-    def test_english(self) -> None:
-        text = costs_section(Translator("en"), sample(time.time()))
-        self.assertIn("Main session", text)
-        self.assertIn("no feature", text)
-        self.assertIn("+5 more", text)
-
-    def test_values_are_escaped(self) -> None:
-        data = sample(time.time())
-        data["features"][0].update(project="/w/<b>x</b>", feature="<script>alert(1)</script>")
-        data["roles"][0]["role"] = "<img src=x>"
-        data["main"]["families"] = {"<i>fam</i>": {"weighted": 135.0}}
-        text = costs_section(Translator("en"), data)
-        for raw in ("<script>", "<img", "<b>x", "<i>fam"):
-            self.assertNotIn(raw, text)
-        self.assertIn("&lt;script&gt;", text)
-
-    def test_no_data_gives_a_short_note(self) -> None:
-        empty = {"window_days": 7, "total_weighted": 0.0, "main": {"weighted": 0.0, "families": {}},
-                 "subagent": {"weighted": 0.0, "families": {}}, "features": [], "roles": [],
-                 "features_omitted": 0, "roles_omitted": 0}
-        text = costs_section(Translator("de"), empty)
-        self.assertIn("Keine Kosten", text)
-        self.assertNotIn("<table", text)
-
-
-class DetailTests(TempHomeTestCase):
+class CostsDetailTests(TempHomeTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.now = time.time()
@@ -81,42 +41,37 @@ class DetailTests(TempHomeTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def html(self) -> str:
-        app.detail(config=Config(language="de"), now=self.now)
-        return paths.detail_file().read_text()
-
     def test_report_has_families_per_part(self) -> None:
         data = costs.report(now=self.now, roots=[self.root])
         self.assertEqual(sorted(data["main"]["families"]), ["opus", "sonnet"])
         self.assertEqual(list(data["subagent"]["families"]), ["haiku"])
 
-    def test_detail_has_the_section(self) -> None:
-        text = self.html()
-        self.assertIn("<h2>Kosten</h2>", text)
-        self.assertIn("myapp / feat-a", text)
-        self.assertNotIn("/work/myapp", text)
+    def test_report_names_the_feature_and_the_role(self) -> None:
+        data = app.costs_detail(self.now)
+        self.assertEqual(data["window_days"], 7)
+        self.assertIn("/work/myapp", [row["project"] for row in data["features"]])
 
     def test_second_call_uses_the_cache(self) -> None:
-        self.html()
+        first = app.costs_detail(self.now)
         self.assertTrue(paths.costs_cache_file().exists())
         with mock.patch("tokentempo.costs.report", side_effect=AssertionError("read the logs again")):
-            self.assertIn("myapp / feat-a", self.html())
+            self.assertEqual(app.costs_detail(self.now), first)
 
     def test_old_cache_is_rebuilt(self) -> None:
-        self.html()
+        app.costs_detail(self.now)
         later = self.now + 16 * 60
         with mock.patch("tokentempo.costs.report", wraps=costs.report) as spy:
-            app.detail(config=Config(language="de"), now=later)
+            app.costs_detail(later)
         self.assertEqual(spy.call_count, 1)
 
     def test_damaged_cache_is_rebuilt(self) -> None:
         paths.costs_cache_file().write_text("{not json")
-        self.assertIn("myapp / feat-a", self.html())
+        self.assertIsNotNone(app.costs_detail(self.now))
         saved = json.loads(paths.costs_cache_file().read_text())
         self.assertEqual(saved["saved_at"], int(self.now))
 
     def test_cache_holds_no_message_text(self) -> None:
-        self.html()
+        app.costs_detail(self.now)
         self.assertNotIn("geheimer", paths.costs_cache_file().read_text())
 
     def test_json_export_has_the_costs(self) -> None:

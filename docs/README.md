@@ -28,4 +28,3 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 - **Statusline hook**: Claude Code calls it after every answer; it writes the current limits to a local file.
 - **Collector** (launchd, every 15 minutes): steps in only when the statusline has delivered nothing for a while, and once a day computes the forecast benchmark.
 - **Mac app** (`app/`, a Tauri shell around `app/ui/index.html`): window, menu bar item, Dock badge, notifications, settings. It reads only what the core delivers through `tokentempo json` and has no network connection. Details: [app/README.md](../app/README.md).
-- Optional: a **SwiftBar plugin** as a second menu bar display next to the app.

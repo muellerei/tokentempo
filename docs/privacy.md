@@ -28,7 +28,7 @@
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |
 | `guard-log.jsonl` | subagent starts of the last 35 days: time (`ts`), session (`session_id`), identifier (`toolUseId`), type (`subagent_type`), model (`model`), family (`family`), level (`level`) and factor (`factor`) and the guard's decision (`decision`: `none`, `hint`, `ask`, `ask_unattended`); no task text |
-| `costs-cache.json` | costs of the detail view and of the field `costs` of `json` for the last 7 days, valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), no message text |
+| `costs-cache.json` | costs of the field `costs` of `json` for the last 7 days, valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), no message text |
 | `baseline.json` | shares per model family (main session, subagents) over 14 days, once before the steering |
 | `logs/collector.log` | output of the collector |
 
@@ -49,10 +49,8 @@ Deleting: `./uninstall.sh` removes the login item, `./uninstall.sh --purge` also
 - A rejected or failed agent start counts as running for up to 60 s, because the guard writes the log before the
   start and there is then no `meta.json` for it.
 - A line in the session logs with `Infinity` as a token count or timestamp aborts the cost report, also the
-  "Costs" section of the detail view. Claude Code does not write such values; the cold start reads the same
+  "Costs" section of the app. Claude Code does not write such values; the cold start reads the same
   logs and would have the same limit.
-- `detail.html` is readable by all users of the Mac (0644) and, since the "Costs" section, contains project folders,
-  branch and role names. `costs-cache.json` with the full paths is readable by the owner only (0600).
 - The cache files listed in `shared_caches` are read without checking owner or permissions. If one of them lies in a
   folder every account can write to, such as `/tmp`, another account on the same Mac can create it while it is
   missing and feed wrong values into the display, the history and `budget.json`. List only files in your own folders.

@@ -50,8 +50,8 @@ The core gets its numbers in three ways, stores them locally and computes the fo
  │     fixed list: json, collect    │            baseline_compare, rhythm,
  │     --force, config api_fallback │            guard_stats
  │     on|off                       │
- │   • menu bar, Dock, window,      │            menu | detail ──────────────────▶ SwiftBar plugin
- │     ticker every 3 min           │                                               (alternative)
+ │   • menu bar, Dock, window,      │
+ │     ticker every 3 min           │
  │             ▲ desktop.js         │
  │  Interface: app/ui/index.html    │
  │   (vanilla JS, computes nothing  │
@@ -102,8 +102,6 @@ would have hit, and delivers the width of the band (`benchmark.json`); it import
   (also with the window hidden; a JS timer would be throttled there), and it draws the window, menu bar and
   Dock badge. `json` also delivers the cost report (`costs`); it rereads the histories (a few seconds) only
   every 15 minutes, otherwise it comes from the cache. Structure and building: `app/README.md`.
-- **SwiftBar plugin** (alternative): calls `tokentempo menu`, the detail page comes from `tokentempo detail`
-  as static HTML.
 - **Statusline**: see above.
 
 ### Measured decisions of the app and the statusline
@@ -116,10 +114,10 @@ hidden (2 Dec 2026): 32 of 32 events of the shell arrived on the beat, the JS ti
 a lock of 500 ms against showing it again immediately: The loss of focus hides the window before the click on the
 item, otherwise the second click would open it again at once.
 
-**Cache of the detail view.** The costs of the detail view (7 days, 5 items per list) live for 15 minutes in
+**Cache of the costs.** The costs of the app (7 days, 5 items per list) live for 15 minutes in
 `costs-cache.json`. Measured cold 3 to 6 s with about 8 GB of session logs, with the cache under 0.1 s. A cache was chosen
-instead of a shorter window because the detail view runs only on a click and the number should apply to 7 days; a
-delay of up to 15 minutes is uncritical there. Without a cache every detail view would reread all histories.
+instead of a shorter window because the window shows the costs only while it is open and the number should apply to 7 days; a
+delay of up to 15 minutes is uncritical there. Without a cache every call of `json` would reread all histories.
 
 **Statusline: extra work per call** (Python 3.11.8, 1 Dec 2026, copy of the real data folder, limit 50 ms):
 
@@ -177,8 +175,7 @@ running `./install.sh` again.
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
 | `pending_drop.json` | unconfirmed big drops (possible early reset) |
-| `detail.html` | detail page for SwiftBar |
-| `costs-cache.json` | compact cost report (7 days, 5 per list) for the detail view and the field `costs` of `json`, valid for 15 minutes (`paths.costs_cache_file()`, written by `app.costs_detail`) |
+| `costs-cache.json` | compact cost report (7 days, 5 per list) for the field `costs` of `json`, valid for 15 minutes (`paths.costs_cache_file()`, written by `app.costs_detail`) |
 | `logs/` | logs of the collector |
 | `budget.json`, `budget.lock` | budget state for agents (schema in [cli.md](cli.md)) and its write lock |
 | `guard-log.jsonl` | starts that the guard has seen (written by `guard.py`, read by `costs` and `guardstats`), 35 days |
@@ -219,10 +216,9 @@ Outside the data folder the Mac app creates only:
 | `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
 | `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
 | `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
-| `render.py` | static detail page (SwiftBar) |
-| `app.py` | statusline hook, collector, bootstrap, JSON export, menu, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
+| `app.py` | statusline hook, collector, bootstrap, JSON export, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
 
-Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
+Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
 
 ## Technology stack
@@ -234,7 +230,6 @@ Description and schema: [cli.md](cli.md).
 | Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
 | Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
 | Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`), signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
-| Menu bar alternative | SwiftBar plugin (shell) | optional |
 | Installation | Bash (`install.sh`, `uninstall.sh`) | macOS only |
 | Tests | `unittest` | without network, without real Claude data |
 

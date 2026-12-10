@@ -7,10 +7,8 @@ command shows its options with `--help`.
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
-| `menu` | SwiftBar | menu for the menu bar |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `bootstrap [--force]` | installer, collector | initial history from the session logs |
-| `detail [--open]` | SwiftBar, by hand | HTML detail page |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
 | `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
@@ -380,8 +378,7 @@ not with percentage points.
 
 `json` contains under `costs` the compact cost report of the last 7 days with at most 5 entries per list, so
 the same object as `costs --json --days 7 --limit 5` (schema above, with `features_total`/`features_omitted` and
-`roles_total`/`roles_omitted` for what the cut leaves out). It is the same report as in the section "Costs" of the
-detail view, with the same sums (project path, branch, role, model family, tokens, no message text). The
+`roles_total`/`roles_omitted` for what the cut leaves out). It is the report the app window shows in its section "Costs", with the same sums (project path, branch, role, model family, tokens, no message text). The
 report lives for 15 minutes in `costs-cache.json`; within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If the report fails (histories or cache not readable or writable),
 `"costs": null` appears. `json --no-costs` does not build or read the report at all and always gives
@@ -395,7 +392,7 @@ per requested model family and per level (`level`) at the start. Window: `--days
 log is kept; fractions allowed, invalid values are a parser error). Without `--json` a short table (language by
 the setting `language`), with `--json` the schema below. Reads only `ts`, `decision`, `family` and `level` of every
 line, never task text, session or type. The same object is delivered by the MCP tool `guard_stats` (input `days`),
-the field `guard_stats` of `json` (window 7 days) and the section "Guard" of the detail view.
+the field `guard_stats` of `json` (window 7 days) and the section "Guard" of the app window.
 
 | Field | Meaning |
 |---|---|

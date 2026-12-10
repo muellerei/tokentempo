@@ -156,7 +156,7 @@ table.
 
 ## Sentence under the bar
 
-The detail view and the app show a sentence instead of a list of what was learned:
+The app shows a sentence instead of a list of what was learned:
 "Likely 80 % at the reset, 95 % in the worst case." If the upper edge rounded to whole percent is 100 or
 more, it says "in the worst case the limit is reached before the reset", without an upper edge only the first part. Too early
 in the week the sentence stays "The week has just started.", at the limit it is omitted. Half values are

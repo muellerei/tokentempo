@@ -509,7 +509,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "25";
+  const APP_VERSION = "26";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
@@ -876,7 +876,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       // No core, so no language source: the sample data names the fallback of the core.
       applyLanguage(SAMPLE);
       showSetup(`<h1>${txt("app.setup.title")}</h1><p class="note">${txt("app.setup.text", { settings: '<span class="num">~/.claude/settings.json</span>', doc: '<span class="num">docs/installation.md</span>' })}</p>
-        <pre>./install.sh --no-swiftbar</pre>`);
+        <pre>./install.sh</pre>`);
       render(SAMPLE, { banner: txt("app.sample.setup") });
       return;
     }

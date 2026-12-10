@@ -1,7 +1,7 @@
 """Evaluation of the guard log: how often the budget guard did nothing, hinted or asked at a subagent start.
 
 Own module, not part of ``guard``: the hook loads ``guard`` on every Agent start and must stay small and fast,
-the evaluation is only needed by the command, the MCP tool, ``tokentempo json`` and the detail view. Reads only
+the evaluation is only needed by the command, the MCP tool, ``tokentempo json``. Reads only
 the fields ``ts``, ``decision``, ``family`` and ``level`` of each line, never the task text or the session.
 """
 

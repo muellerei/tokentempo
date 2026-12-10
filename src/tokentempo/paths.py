@@ -42,11 +42,6 @@ def database_file() -> Path:
     return data_dir() / "history.sqlite3"
 
 
-def detail_file() -> Path:
-    """Rendered detail view (HTML)."""
-    return data_dir() / "detail.html"
-
-
 def session_history_file() -> Path:
     """Hourly activity rebuilt from Claude Code session logs (cold start)."""
     return data_dir() / "session_history.json"
@@ -78,5 +73,5 @@ def baseline_file() -> Path:
 
 
 def costs_cache_file() -> Path:
-    """Compact costs report of the detail view, reused for a few minutes (JSON)."""
+    """Compact costs report of the app, reused for a few minutes (JSON)."""
     return data_dir() / "costs-cache.json"

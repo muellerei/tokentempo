@@ -46,7 +46,7 @@ measurable time, with a segment about 5 ms (determining the language); the time 
 
 ## Detail view (app window)
 
-Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fields `guard_stats` and `costs`; the app draws them from those. The same sections also appear in the static page that `tokentempo detail --open` produces (SwiftBar), there as HTML from the same data.
+Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fields `guard_stats` and `costs`; the app draws them from those.
 
 1. **Header:** reset time, time remaining, elapsed share of the window, plan (from the Claude Code credentials).
 2. **Direction:** badge with arrow and word, plus the [factor](../GLOSSARY.md#factor) (e.g. `×1.06`) and an explanatory sentence.
@@ -58,7 +58,7 @@ Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fie
 8. **Earlier weeks:** final values; estimated weeks hatched with "~". The dashed bar for this week is missing in the early phase; the note below then says "forecast follows".
 9. **Your rhythm:** heat map weekday × hour. The note below names the period it rests on: "Average week from N days of measurement" for your own measurements, "Sum of N days of Claude Code history, preliminary until about <date>" while the estimate from the history is still used. The date is today plus the days missing to 14 days of own measurement ("about", because days without usage do not count). A frame marks the current hour (local time); hovering a cell shows weekday, hours and the value as a percentage of the strongest cell.
 10. **Guard:** how often the guard did nothing, gave a hint or asked at subagent starts in the last 7 days, by decision and by requested family; without starts a short note.
-11. **Costs:** the last 7 days in weighted tokens: model mix (share per model family, main session and subagents separately), the 5 largest items per feature (project folder and branch, only the last folder name) and per role; without costs a short note. The data comes from the same evaluation as `tokentempo costs --json`. Reading the histories takes a few seconds (measured cold 3 to 6 s per call), so the result is valid for 15 minutes from `costs-cache.json`; within that time `tokentempo detail` produces the page at no extra cost, and the costs window then lags by up to 15 minutes.
+11. **Costs:** the last 7 days in weighted tokens: model mix (share per model family, main session and subagents separately), the 5 largest items per feature (project folder and branch, only the last folder name) and per role; without costs a short note. The data comes from the same evaluation as `tokentempo costs --json`. Reading the histories takes a few seconds (measured cold 3 to 6 s per call), so the result is valid for 15 minutes from `costs-cache.json`; within that time further calls cost nothing extra, and the costs then lag by up to 15 minutes.
 12. **Footer:** source and age of the data, time of the last query, "Refresh".
 
 ## Dock

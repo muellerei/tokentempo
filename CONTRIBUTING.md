@@ -33,7 +33,7 @@ A few things help a pull request go in smoothly. None of them is a hurdle, and n
 
 - A test that fails without your change, so we both see it works.
 - A line under `[Unreleased]` in `CHANGELOG.md` when behaviour changes.
-- One thought per pull request, with a short subject line in English ("Show the limit time in the detail view").
+- One thought per pull request, with a short subject line in English ("Show the limit time in the app window").
 - Documentation in English, with no path of your own machine in any file. The tests check both.
 
 Not sure about any of it? Open the pull request anyway and we'll sort it out together. It doesn't need an issue first, and a change written with an AI tool is welcome too. Please run the checks and read the diff yourself before you send it.

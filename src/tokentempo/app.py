@@ -1,4 +1,4 @@
-"""Use cases: statusline hook, background collector, menu bar output, detail view."""
+"""Use cases: statusline hook, background collector, statusline title, JSON export."""
 
 from __future__ import annotations
 
@@ -13,12 +13,11 @@ from typing import Callable, Dict, List, Optional
 
 from . import benchmark, budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
-from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
+from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
-from .render import explain, factor_text, render_detail
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
 from .sessionlogs import build_history
@@ -26,7 +25,6 @@ from .sessionlogs import build_history
 TEXT_VARIANT = "︎"  # forces text (non-emoji) rendering of symbols like ⚠
 # Written by the removed `/usage` fallback; dropped from collector.json on the next run.
 RETIRED_STATE_KEYS = ("last_probe_at", "probe_error", "probe_disabled")
-CLI_PATH = Path(__file__).resolve().parent.parent / "cli.py"
 
 
 # ---------------------------------------------------------------- state helpers
@@ -122,7 +120,7 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
         text = _run_chained(config.chain_statusline_command, raw_input)
     else:
         t = Translator(detect_language(config.language))
-        text = menu_title(t, shown, config, current, for_statusline=True) if shown is not None else ""
+        text = menu_title(t, shown, config, current) if shown is not None else ""
     kind = _warning_kind(budget_state, current, config)
     if kind is None:
         return text
@@ -351,7 +349,7 @@ def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
     return f"rebuilt from {history['files']} session files"
 
 
-# ---------------------------------------------------------------- menu bar
+# ---------------------------------------------------------------- statusline title
 
 def _sym(status: str) -> str:
     return STATUS_SYMBOLS[status] + TEXT_VARIANT
@@ -363,7 +361,7 @@ def age_shown_after(config: Config) -> int:
     return config.stale_after_minutes * 60 * 2
 
 
-def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float, for_statusline: bool = False) -> str:
+def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float) -> str:
     week, five, _ = build_forecasts(snapshot, now)
     if week is None and five is None:
         return t("no_data_short")
@@ -379,74 +377,10 @@ def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float, fo
     age = now - snapshot.observed_at
     if age > age_shown_after(config):
         parts.append(f"({t.duration(age)})")
-    calm = (STATUS_ROOM, STATUS_ON_PACE, STATUS_EARLY)
-    if config.bar_mode == "quiet" and not for_statusline and status in calm:
-        if not five or five.status in calm:
-            return "◦"
     return " · ".join(parts)
 
 
-def _item(text: str, **params: str) -> str:
-    clean = text.replace("|", "¦")
-    if not params:
-        return clean
-    # SwiftBar accepts double-quoted parameter values (needed for paths with spaces).
-    rendered = " ".join(f'{k}="{v}"' if " " in v else f"{k}={v}" for k, v in params.items())
-    return f"{clean} | {rendered}"
-
-
-def _action(label: str, *args: str) -> str:
-    params = {"bash": sys.executable, "param1": str(CLI_PATH),
-              "terminal": "false", "refresh": "true"}
-    for i, arg in enumerate(args, start=2):
-        params[f"param{i}"] = arg
-    return _item(label, **params)
-
-
-def menu(config: Optional[Config] = None, now: Optional[float] = None) -> str:
-    """SwiftBar plugin output."""
-    config = config or load_config()
-    current = now if now is not None else time.time()
-    t = Translator(detect_language(config.language))
-    snapshot = load_snapshot()
-    lines: List[str] = []
-    if snapshot is None or not snapshot.active_windows(current):
-        lines += [t("no_data_short"), "---", t("no_data")]
-    else:
-        week, five, _ = build_forecasts(snapshot, current)
-        lines += [_item(menu_title(t, snapshot, config, current), font="Menlo", size="13"), "---"]
-        if week:
-            window = snapshot.windows[SEVEN_DAY]
-            lines.append(f"{t('week')}: {_sym(week.status)} {t('status.' + week.status)} {factor_text(t, week)}".rstrip())
-            lines.append(explain(t, week))
-            lines.append(f"{t.pct(week.used)} {t('used')} · {t.pct(week.elapsed)} {t('elapsed')}")
-            if week.status != STATUS_EARLY:
-                band = (f"{round(week.low)}–{round(week.high)} %" if week.low is not None and week.high is not None
-                        else t.pct(week.point))
-                lines.append(f"{t('forecast')}: {band}")
-            if week.limit_at and week.status == STATUS_EASE:
-                lines.append(f"{t('limit_at')}: {t.when(week.limit_at)}")
-            lines.append(f"{t('reset')} {t.when(window.resets_at)} · {t('remaining')} {t.duration(window.resets_at - current)}")
-            lines.append(f"{t('daily_budget')}: {t.number(week.daily_budget or 0)} % {t('per_day')}")
-        if five:
-            window = snapshot.windows[FIVE_HOUR]
-            lines += ["---", f"{t('five')}: {_sym(five.status)} {t('status.' + five.status)} · {t.pct(five.used)} "
-                      f"{factor_text(t, five)}".rstrip(),
-                      t("five.calc", elapsed=round(five.elapsed), fc=round(five.point)),
-                      t("reset_in", duration=t.duration(window.resets_at - current))]
-        lines += ["---", _action(t("open_details"), "detail", "--open")]
-        name = t({"statusline": "source.statusline", "shared-cache": "source.cache"}.get(snapshot.source, "source.api"))
-        lines.append(_item(f"{t('updated')}: {name} · {t('source.age', age=t.duration(current - snapshot.observed_at))}",
-                           size="11"))
-        if snapshot.plan:
-            lines.append(_item(f"{t('plan')}: {snapshot.plan}", size="11"))
-    lines += ["---", _action(t("refresh"), "collect", "--force"),
-              _action(t("api_on") if config.api_fallback else t("api_off"),
-                      "config", "api_fallback", "off" if config.api_fallback else "on")]
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------- detail view
+# ---------------------------------------------------------------- costs
 
 COSTS_CACHE_SECONDS = 15 * 60
 COSTS_DETAIL_DAYS = 7
@@ -454,7 +388,7 @@ COSTS_DETAIL_LIMIT = 5
 
 
 def costs_detail(now: float) -> Optional[Dict[str, object]]:
-    """Compact costs report for the detail view; reading the logs takes seconds, so it is cached for 15 minutes.
+    """Compact costs report for the app (field `costs` of `json`); reading the logs takes seconds, so it is cached for 15 minutes.
 
     The cache holds the same sums as `costs --json` (project, branch, role, tokens), no message text.
     A missing, damaged or future-dated cache is rebuilt; a failing rebuild gives no section.
@@ -471,20 +405,6 @@ def costs_detail(now: float) -> Optional[Dict[str, object]]:
     except (OSError, ValueError):
         return None
     return data
-
-
-def detail(open_in_browser: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
-    config = config or load_config()
-    current = now if now is not None else time.time()
-    t = Translator(detect_language(config.language))
-    snapshot = load_snapshot() or Snapshot(observed_at=int(current), source="statusline")
-    week, five, rhythm_data = build_forecasts(snapshot, current)
-    target = paths.detail_file()
-    target.write_text(render_detail(t, snapshot, week, five, rhythm_data, current,
-                                    guardstats.report(current), costs_detail(current)), encoding="utf-8")
-    if open_in_browser:
-        subprocess.run(["open", str(target)], check=False)
-    return str(target)
 
 
 # ---------------------------------------------------------------- machine-readable output

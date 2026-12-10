@@ -4,10 +4,8 @@
 Subcommands:
   statusline        read Claude Code statusline JSON from stdin, print status text
   collect [--force] run one background collector cycle (launchd)
-  menu              print SwiftBar menu
   json              print all data as JSON (desktop app)
   bootstrap         rebuild a start history from Claude Code session logs
-  detail [--open]   render the HTML detail view
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
@@ -81,13 +79,10 @@ def main(argv: "list[str] | None" = None) -> int:
     command("statusline", "Read Claude Code statusline JSON from stdin, record it, print the statusline text.")
     collect = command("collect", "Run one background collector cycle (started by launchd).")
     collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
-    command("menu", "Print the SwiftBar menu.")
     json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
     json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost report (\"costs\" is null)")
     boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
     boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
-    detail = command("detail", "Render the HTML detail view.")
-    detail.add_argument("--open", action="store_true", help="open it in the browser")
     config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
@@ -146,14 +141,10 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.handle_statusline(sys.stdin.read()))
     elif args.command == "collect":
         print(app.collect(force=args.force))
-    elif args.command == "menu":
-        print(app.menu())
     elif args.command == "bootstrap":
         print(app.bootstrap(force=args.force))
     elif args.command == "json":
         print(app.export_json(costs=not args.no_costs))
-    elif args.command == "detail":
-        print(app.detail(open_in_browser=args.open))
     elif args.command == "config":
         print(app.set_config(args.key, args.value))
     elif args.command == "budget":

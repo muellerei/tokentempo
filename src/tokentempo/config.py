@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import paths
 from .jsonio import read_json, write_json_atomic
 
-BAR_MODES = ("compact", "full", "quiet")
+BAR_MODES = ("compact", "full")
 
 
 # Allowed range (inclusive) for each float setting; out-of-range values fall back to the default.
@@ -31,7 +31,7 @@ class Config:
     # With api_fallback on: also cross-check fresh statusline data every poll and keep the
     # higher value (the endpoint reports decimals, the statusline whole and slightly lagging numbers).
     api_crosscheck: bool = True
-    # Menu bar style: "compact" (usage -> forecast), "full" (with time), "quiet" (only on warning).
+    # Statusline style: "compact" (usage -> forecast) or "full" (with time).
     bar_mode: str = "compact"
     # Statusline data older than this (minutes) counts as stale.
     stale_after_minutes: int = 30

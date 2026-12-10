@@ -12,7 +12,7 @@ The interface is plain HTML and JavaScript, so the same interface runs in the sh
 
 **The Claude artifact** (the interface inside the Claude desktop app) was replaced: changes ran through a prompt and a restart, and guard and costs were missing.
 
-**SwiftBar** stays an optional second menu bar display next to the app.
+**SwiftBar** as a second menu bar display next to the app was dropped later, see [ADR 0022](0022-the-swiftbar-plugin-was-removed.md).
 
 ## Consequences
 

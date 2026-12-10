@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs tokentempo for the current macOS user.
-#   ./install.sh [--no-statusline] [--no-swiftbar] [--core-only]
+#   ./install.sh [--no-statusline] [--core-only]
 #   --core-only only replaces the program files of an installed core (what the Mac app build runs).
 set -euo pipefail
 
@@ -14,12 +14,10 @@ CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 WITH_STATUSLINE=1
-WITH_SWIFTBAR=1
 CORE_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --no-statusline) WITH_STATUSLINE=0 ;;
-    --no-swiftbar) WITH_SWIFTBAR=0 ;;
     --core-only) CORE_ONLY=1 ;;
     -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
@@ -97,28 +95,6 @@ if [[ "$WITH_STATUSLINE" == 1 ]]; then
   "$PYTHON" "$APP_DIR/settings_tool.py" install "$CLAUDE_SETTINGS" "'$BIN' statusline" "$DATA_DIR/config.json"
 fi
 
-# 4. SwiftBar plugin (menu bar)
-if [[ "$WITH_SWIFTBAR" == 1 ]]; then
-  PLUGIN_DIR="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)"
-  if [[ -n "$PLUGIN_DIR" && -d "$PLUGIN_DIR" ]]; then
-    PLUGIN="$PLUGIN_DIR/tokentempo.2m.sh"
-    cat > "$PLUGIN" <<PLUGINSH
-#!/bin/bash
-# <xbar.title>tokentempo</xbar.title>
-# <xbar.desc>Claude subscription usage vs. elapsed time, with forecast.</xbar.desc>
-# <swiftbar.hideAbout>true</swiftbar.hideAbout>
-# <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>
-# <swiftbar.hideLastUpdated>true</swiftbar.hideLastUpdated>
-exec "$PYTHON" "$APP_DIR/cli.py" menu
-PLUGINSH
-    chmod +x "$PLUGIN"
-    open -g "swiftbar://refreshallplugins" 2>/dev/null || true
-    echo "SwiftBar plugin installed: $PLUGIN"
-  else
-    echo "SwiftBar not found or not set up. Install it (brew install --cask swiftbar), choose a plugin folder, then run ./install.sh again."
-  fi
-fi
-
 echo
-echo "Done. Use Claude Code once; the menu bar shows your usage after the first answer."
+echo "Done. Use Claude Code once; the statusline shows your usage after the first answer."
 echo "Optional fallback via the undocumented usage endpoint: \"$BIN\" config api_fallback on"

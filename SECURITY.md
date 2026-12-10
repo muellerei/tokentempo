@@ -15,7 +15,7 @@ tokentempo runs as you, in your login session, with no administrator rights. It 
 - **Network: nothing, except that endpoint.** The only network call is `GET https://api.anthropic.com/api/oauth/usage`, made only with `api_fallback` on. The Mac app has no network connection: its content security policy allows none, and it starts only a fixed list of core calls, without a shell.
 - **One command you chose.** If you had a statusline before, tokentempo runs that command (`chain_statusline_command` in `config.json`) through the shell with the statusline JSON as input and shows its output. The command comes from your own configuration.
 
-[What is read, stored and never sent](docs/privacy.md) has the full list, and [Known limits](docs/privacy.md#known-limits) names what is not covered. The file `detail.html` of the detail view, for instance, is readable by every user of the Mac.
+[What is read, stored and never sent](docs/privacy.md) has the full list, and [Known limits](docs/privacy.md#known-limits) names what is not covered. Cache files listed in `shared_caches`, for instance, are read without checking owner or permissions.
 
 ## The usage endpoint and the terms of service
 

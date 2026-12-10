@@ -67,6 +67,9 @@ For a subagent's role two more sources come in: `agent-<id>.meta.json` next to i
 (`agentType`, `toolUseId`) and `guard-log.jsonl` (`subagent_type`, `family`, `level`, `factor`, linked through `toolUseId`; the log keeps 35 days). Message
 and task text stay unread. Fields and output: [cli.md](cli.md).
 
+Only the app window shows the costs, so the app asks for them only while the window is visible: the beat of a hidden
+window runs `json --no-costs` (the costs part stays `null`), and showing the window runs `json` once.
+
 `budget --reserve-like` uses the same report and in addition `session_history.json` (hourly activity of the
 last 12 weeks, same weighting) to calibrate the typical week. The ratio of percent per activity ([`k`](../GLOSSARY.md#k))
 comes from the measured hours of finished weeks, from the current week only without such weeks.

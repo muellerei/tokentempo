@@ -532,8 +532,10 @@ def _rhythm_output(data: Optional[Dict[str, object]]) -> Optional[Dict[str, obje
     return {**data, "matrix": matrix}
 
 
-def export_json(config: Optional[Config] = None, now: Optional[float] = None) -> str:
-    """Everything a UI needs, as JSON (used by the desktop app)."""
+def export_json(config: Optional[Config] = None, now: Optional[float] = None, costs: bool = True) -> str:
+    """Everything a UI needs, as JSON (used by the desktop app).
+
+    Without `costs` the slow cost report is skipped and the field is `null`, as when the report fails."""
     config = config or load_config()
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
@@ -541,7 +543,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
-                                 "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
+                                 "guard_stats": guardstats.report(current), "costs": costs_detail(current) if costs else None}
     collector = read_json(paths.collector_state_file(), default={}) or {}
     result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at")}
     if snapshot is not None:

@@ -6,7 +6,7 @@ Everything in this document is shown by the Mac app (`app/`). It reads only what
 
 - **Window:** 480 × 820, at least 380 wide, without a system frame. It can be dragged by the top strip. `⌘W` and
   closing hide it and the app keeps running; a click on the Dock icon brings it back, `⌘Q` quits the app.
-- **Refresh:** every 3 minutes, also while the window is hidden (the shell sets the beat). In addition the
+- **Refresh:** every 3 minutes, also while the window is hidden (the shell sets the beat). A hidden window reads `json --no-costs`, because only the window shows the costs and calculating them is the slow part; the menu bar item, the badge and the notifications follow as usual. Showing the window, whichever way (menu bar click, shortcut, menu, Dock), reads `json` once, so the costs are fresh when it opens; until then the window shows the costs of the last read. In addition the
   "Refresh" button in the footer and "TokenTempo > Refresh now" in the app menu; both ask the core with `collect --force`.
 - **When a read fails:** the window keeps the last real values and shows a banner "As of 14:05, current values could not be read: …" with the error. If the very first read fails, the window shows only the error, no number. Sample data appear only without a core. The menu bar item and the Dock badge are set again from the last values after a failed read.
 - **Without a core:** sample data and the terminal command for the installer, without a button to set anything up.

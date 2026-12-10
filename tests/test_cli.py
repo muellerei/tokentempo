@@ -8,6 +8,7 @@ import json
 import sys
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from helpers import TempHomeTestCase, WEEK
@@ -63,6 +64,21 @@ class BudgetCommandTests(TempHomeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JsonCommandTests(TempHomeTestCase):
+    def test_no_costs_option_gives_null_costs_without_calling_the_report(self) -> None:
+        with mock.patch("tokentempo.app.costs_detail") as spy:
+            data = json.loads(run("json", "--no-costs"))
+        self.assertEqual(spy.call_count, 0)
+        self.assertIsNone(data["costs"])
+        self.assertEqual(data["version"], 2)
+
+    def test_without_the_option_the_report_is_called(self) -> None:
+        with mock.patch("tokentempo.app.costs_detail", return_value={"x": 1}) as spy:
+            data = json.loads(run("json"))
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(data["costs"], {"x": 1})
 
 
 class GuardStatsCommandTests(TempHomeTestCase):

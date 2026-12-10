@@ -39,14 +39,19 @@ export async function runPage(data, options = {}) {
   get("sample-data").textContent = sampleText;
   get("settingsDlg").querySelector = sel => (sel === "form" ? form : null);
   const documentElement = { lang: "" };
+  const listeners = { window: {}, document: {} };
+  const listen = target => (type, fn) => { (listeners[target][type] ??= []).push(fn); };
   const desktop = {
     core: async args => {
       log.calls.push(args);
       if (options.coreFails) throw new Error("call not allowed");
       if (args[0] === "config" && options.onConfig) options.onConfig(args);
-      return args[0] === "json"
-        ? { code: 0, stdout: JSON.stringify(typeof data === "function" ? data() : data), stderr: "" }
-        : { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
+      if (args[0] === "json") {
+        const d = structuredClone(typeof data === "function" ? data() : data);
+        if (args.includes("--no-costs")) d.costs = null; // what the core prints with the option
+        return { code: 0, stdout: JSON.stringify(d), stderr: "" };
+      }
+      return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },
     coreInstalled: async () => options.installed !== false,
     tray: { set: async o => { log.trays.push(o); return true; } },
@@ -61,7 +66,7 @@ export async function runPage(data, options = {}) {
   const ctx = {
     document: {
       getElementById: get, createElement: tag => (tag === "canvas" ? canvas() : element(tag)),
-      addEventListener: noop, visibilityState: "visible", hasFocus: () => true, documentElement,
+      addEventListener: listen("document"), visibilityState: "visible", hasFocus: () => true, documentElement,
     },
     localStorage: { getItem: key => (options.stored ?? {})[key] ?? null, setItem: noop },
     location: { reload: () => { log.reloads += 1; } },
@@ -70,14 +75,18 @@ export async function runPage(data, options = {}) {
     window: null,
   };
   ctx.window = ctx;
-  ctx.addEventListener = noop;
+  ctx.addEventListener = listen("window");
   ctx.claude = { use: async name => (name === "desktop" && !options.browser ? desktop : null) };
   vm.createContext(ctx);
   vm.runInContext(read("texts.js"), ctx);
   vm.runInContext(read("weektext.js"), ctx);
   vm.runInContext(pageScript, ctx);
   await settle();
-  return { ctx, log, form, documentElement, el: get, settle, desktop };
+  // Plays what the shell does: the window becomes visible or hidden, or a tick arrives.
+  const fire = (target, type, event = {}) => (listeners[target][type] || []).forEach(fn => fn(event));
+  const setVisibility = state => { ctx.document.visibilityState = state; fire("document", "visibilitychange"); };
+  const tick = () => fire("window", "desktop", { detail: { type: "tick" } });
+  return { ctx, log, form, documentElement, el: get, settle, desktop, setVisibility, tick };
 }
 
 // Opens the settings the way the app menu does.

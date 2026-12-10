@@ -82,7 +82,8 @@ def main(argv: "list[str] | None" = None) -> int:
     collect = command("collect", "Run one background collector cycle (started by launchd).")
     collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
     command("menu", "Print the SwiftBar menu.")
-    command("json", "Print all data as JSON (used by the desktop app).")
+    json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
+    json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost report (\"costs\" is null)")
     boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
     boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
     detail = command("detail", "Render the HTML detail view.")
@@ -150,7 +151,7 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "bootstrap":
         print(app.bootstrap(force=args.force))
     elif args.command == "json":
-        print(app.export_json())
+        print(app.export_json(costs=not args.no_costs))
     elif args.command == "detail":
         print(app.detail(open_in_browser=args.open))
     elif args.command == "config":

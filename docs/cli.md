@@ -8,7 +8,7 @@ command shows its options with `--help`.
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
 | `menu` | SwiftBar | menu for the menu bar |
-| `json` | Mac app | all data as JSON, fields and schema in the section `json` below; including `guard_stats` (guard) and `costs` (costs) |
+| `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `bootstrap [--force]` | installer, collector | initial history from the session logs |
 | `detail [--open]` | SwiftBar, by hand | HTML detail page |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
@@ -59,7 +59,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `rhythm.days` | number | days with data, see `rhythm`: fields |
 | `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
 | `guard_stats` | object | look back at the guard of the last 7 days, schema in the section `guard-stats` |
-| `costs` | object or `null` | compact cost report, schema and caching under "Field `costs` in `json`" |
+| `costs` | object or `null` | compact cost report, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
 
 ### `week` and `five`: fields of the forecast
 
@@ -382,7 +382,9 @@ the same object as `costs --json --days 7 --limit 5` (schema above, with `featur
 detail view, with the same sums (project path, branch, role, model family, tokens, no message text). The
 report lives for 15 minutes in `costs-cache.json`; within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If the report fails (histories or cache not readable or writable),
-`"costs": null` appears. Measured on a copy of the real data: cold cache 3.4 to 6.2 s, warm cache 0.06 s per call.
+`"costs": null` appears. `json --no-costs` does not build or read the report at all and always gives
+`"costs": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
+hidden, because only the window shows the costs. Measured on a copy of the real data: cold cache 3.4 to 6.2 s, warm cache 0.06 s per call.
 
 ## `guard-stats`: looking back at the guard
 

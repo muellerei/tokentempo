@@ -346,8 +346,8 @@ test("index.html: start() listens for the desktop event and refreshes only on th
   assert.deepEqual(calls, [false]);
 });
 
-test("index.html: the three calls use argument lists", () => {
-  for (const call of ['core(["json"])', 'core(["collect", "--force"])',
+test("index.html: the calls use argument lists", () => {
+  for (const call of ['core(withCosts ? ["json"] : ["json", "--no-costs"])', 'core(["collect", "--force"])',
     'core(["config", "api_fallback", on ? "on" : "off"])']) {
     assert.ok(html.includes(call), `${call} missing`);
   }

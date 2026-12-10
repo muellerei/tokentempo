@@ -793,10 +793,37 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     refresh(false);
   }
 
+  // Only a visible window shows the costs, and reading them is the slow part of `json`.
+  // Visible means shown, not focused: a window that keeps its place without focus is still looked at.
+  function windowVisible() {
+    return document.visibilityState === "visible";
+  }
+
+  // The read in flight. Another caller shares it, unless it lacks the costs this one needs: then
+  // it runs after it, so a show during a hidden read still ends with the costs.
+  let inflight = null;
+
+  function readJson(withCosts) {
+    if (inflight && (inflight.withCosts || !withCosts)) return inflight.promise;
+    const before = inflight ? inflight.promise.catch(() => {}) : Promise.resolve();
+    const entry = { withCosts };
+    entry.promise = before
+      .then(() => core(withCosts ? ["json"] : ["json", "--no-costs"]))
+      .then(out => {
+        const data = JSON.parse(out);
+        // Without costs the core prints null: keep the costs of the last read instead of losing the section.
+        if (!withCosts && lastData) data.costs = lastData.costs;
+        return data;
+      })
+      .finally(() => { if (inflight === entry) inflight = null; });
+    inflight = entry;
+    return entry.promise;
+  }
+
   async function refresh(force) {
     try {
       if (force) await core(["collect", "--force"]).catch(() => {});
-      const data = JSON.parse(await core(["json"]));
+      const data = await readJson(windowVisible());
       fetchedAt = Date.now() / 1000;
       applyLanguage(data);
       await updateTray(data);
@@ -858,6 +885,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     });
     // The shell keeps the beat (a JS timer is throttled while the window is hidden).
     window.addEventListener("desktop", onShellEvent);
+    // Every way of showing the window (tray, shortcut, menu, Dock) ends here: read the costs once.
+    document.addEventListener("visibilitychange", () => { if (windowVisible()) refresh(false); });
     await refresh(false);
     // After the first answer, so the entries are in the language the core names.
     setAppMenu();

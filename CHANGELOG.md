@@ -24,6 +24,7 @@ First version. It runs on macOS with Python 3.9 or newer and needs no package be
 - `scripts/check.sh` runs all test suites (core under `python3` and `/usr/bin/python3`, UI with Node, shell with Cargo), and a pre-commit hook runs the parts the staged files touch.
 - `tokentempo json` names `snapshot.age_shown_after`, the age in seconds from which a value is shown with its age. The statusline and the app use the same limit.
 - The menu bar text carries a `~` and the tooltip names the time once the values are older than that limit.
+- `tokentempo json --no-costs` skips the cost report, which takes about 5 s with a cold cache. The app uses it while its window is hidden, so the beat costs about 0.1 s, and reads the costs once whenever the window is shown.
 
 ### Fixed
 

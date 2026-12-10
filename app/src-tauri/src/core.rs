@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 const ALLOWED: &[&[&str]] = &[
     &["json"],
+    &["json", "--no-costs"],
     &["collect", "--force"],
     &["config", "api_fallback", "on"],
     &["config", "api_fallback", "off"],
@@ -133,6 +134,9 @@ mod tests {
         for a in [
             v(&[]),
             v(&["json", "--x"]),
+            v(&["json", "--no-cost"]),
+            v(&["json", "--no-costs", "--x"]),
+            v(&["--no-costs"]),
             v(&["jso"]),
             v(&["jsonx"]),
             v(&["budget", "--json"]),
@@ -157,6 +161,11 @@ mod tests {
     }
 
     #[test]
+    fn json_without_costs_is_allowed() {
+        assert!(allowed(&v(&["json", "--no-costs"])));
+    }
+
+    #[test]
     fn language_is_one_entry_per_value() {
         for value in ["auto", "de", "en"] {
             assert!(allowed(&v(&["config", "language", value])), "{value}");
@@ -168,6 +177,7 @@ mod tests {
     #[test]
     fn limits_are_30_and_100_seconds() {
         assert_eq!(limit_for(&v(&["json"])), Duration::from_secs(30));
+        assert_eq!(limit_for(&v(&["json", "--no-costs"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "api_fallback", "on"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "language", "de"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["collect", "--force"])), Duration::from_secs(100));

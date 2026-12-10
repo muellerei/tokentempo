@@ -125,6 +125,31 @@ class DetailTests(TempHomeTestCase):
         self.assertEqual(data["costs"]["window_days"], 7)
         self.assertEqual(sorted(data["costs"]["main"]["families"]), ["opus", "sonnet"])
 
+    def test_json_export_without_costs_skips_the_report(self) -> None:
+        with mock.patch("tokentempo.app.costs_detail") as spy:
+            data = json.loads(app.export_json(Config(), self.now, costs=False))
+        self.assertEqual(spy.call_count, 0)
+        self.assertIn("costs", data)
+        self.assertIsNone(data["costs"])
+
+    def test_json_export_without_costs_keeps_every_other_key(self) -> None:
+        with_costs = json.loads(app.export_json(Config(), self.now))
+        without = json.loads(app.export_json(Config(), self.now, costs=False))
+        self.assertEqual(list(without), list(with_costs))
+        self.assertEqual({k: v for k, v in without.items() if k != "costs"},
+                         {k: v for k, v in with_costs.items() if k != "costs"})
+        self.assertEqual(without["version"], 2)
+
+    def test_json_export_without_costs_writes_no_cache(self) -> None:
+        cache = paths.costs_cache_file()
+        if cache.exists():
+            cache.unlink()
+        app.export_json(Config(), self.now, costs=False)
+        self.assertFalse(cache.exists())
+
+    def test_json_default_still_has_the_costs(self) -> None:
+        self.assertIsNotNone(json.loads(app.export_json(Config(), self.now))["costs"])
+
     def test_json_export_costs_is_null_when_the_report_fails(self) -> None:
         with mock.patch("tokentempo.costs.report", side_effect=OSError("unreadable")):
             data = json.loads(app.export_json(Config(), self.now))

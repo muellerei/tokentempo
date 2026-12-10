@@ -20,12 +20,12 @@ Documentation (decisions, data sources, forecast logic, troubleshooting): [docs/
 
 ## Features
 
-- **Fair pace.** The target is based on your learned weekly rhythm instead of the clock, so nights and weekends
+- **[Fair pace](GLOSSARY.md#fair-pace).** The target is based on your learned weekly rhythm instead of the clock, so nights and weekends
   do not count as working time.
 
 - **Weekly limit and 5-hour window.** The 5-hour window is shown only when your plan has one.
-- **Direction status shown as arrow and word, not by color alone.** It is based on the pace factor (what still
-  fits into the limit ÷ what you will probably still use):
+- **Direction status shown as arrow and word, not by color alone.** It is the [level](GLOSSARY.md#level) of the
+  [factor](GLOSSARY.md#factor):
   - `↗ room to spare` (1.25 or more)
   - `→ on pace` (1 to 1.25)
   - `↘ ease off` (below 1)
@@ -33,11 +33,11 @@ Documentation (decisions, data sources, forecast logic, troubleshooting): [docs/
 - **Pace bar.** One bar shows the usage (solid), the fair-pace target (tick) and the forecast at the reset
   (hatched).
 - **Learns from day one and keeps improving.** On first start, tokentempo rebuilds a rough weekly rhythm from your
-  local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks). A week you
+  local Claude Code session logs (`~/.claude/projects/**/*.jsonl`, last 12 weeks; the [cold start](GLOSSARY.md#cold-start)). A week you
   measured counts more than the log estimate, and it counts for the hours it was measured, even if tracking began
   mid-week. The detail view puts it in one sentence: where you most likely land at the reset and where in the worst
-  case. The forecast blends what earlier weeks still added with the share you have reached so far, and the band
-  gets tighter with every measured day because a daily check replays each rule on your own weeks. How the forecast improves week by week:
+  case. The forecast is a [blend](GLOSSARY.md#blend) of what earlier weeks still added and the share you have reached so far, and the band
+  gets tighter with every measured day because a daily [benchmark](GLOSSARY.md#benchmark) replays each rule on your own weeks. How the forecast improves week by week:
   [docs/forecast.md](docs/forecast.md#how-the-forecast-gets-better-with-every-week).
 - **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
   subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost
@@ -53,11 +53,12 @@ Documentation (decisions, data sources, forecast logic, troubleshooting): [docs/
 Agents can read the budget and steer their model choice by it. Details: [docs/cli.md](docs/cli.md),
 [docs/installation.md](docs/installation.md).
 
-- **`tokentempo budget --json`** prints the budget state: situation, pace factor and the flags `decision_allowed`
-  and `upgrade_allowed`. Without fresh data it reports `status: unknown`; readers then do not intervene.
-- **MCP server `tokentempo mcp`** (read only) offers `budget_status`, `costs`, `baseline_compare`, `reserve`, `rhythm` and `guard_stats`. The skill in
+- **`tokentempo budget --json`** prints the budget: per window used, forecast, factor and level, plus the flags
+  [`decision_allowed`](GLOSSARY.md#decision-allowed) and [`upgrade_allowed`](GLOSSARY.md#upgrade-allowed). Without fresh data its status is
+  `unknown`; readers then do not intervene.
+- **[MCP server](GLOSSARY.md#mcp-server) `tokentempo mcp`** (read only) offers `budget_status`, `costs`, `baseline_compare`, `reserve`, `rhythm` and `guard_stats`. The skill in
   `skills/tokentempo/` tells agents how to read them. Details: [docs/mcp.md](docs/mcp.md).
-- **Guard `tokentempo guard`** is a PreToolUse hook for the `Agent` tool. It only asks or adds a hint when the
+- **[Guard](GLOSSARY.md#guard) `tokentempo guard`** is a PreToolUse hook for the `Agent` tool. It only asks or adds a hint when the
   budget is tight, never forbids, fails open on any error, and can be switched off with
   `tokentempo config agent_guard_enabled false`.
 - **`tokentempo guard-stats`** shows how often the guard did nothing, hinted or asked at subagent starts (7 to 35 days).

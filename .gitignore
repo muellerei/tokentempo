@@ -1,14 +1,29 @@
+# Python
 __pycache__/
 *.pyc
+# macOS
 .DS_Store
+# Not in the repository: specs, research, notes, working material
 local/
-# Agent setup for the issue tracker: names local paths
+.scratch/
+# Setup for the issue tracker: names local paths
 docs/agents/
-.idea/
-.claude/
+# Agent working instructions: names local paths and habits that have no
+# business in a published repository.
 CLAUDE.md
 AGENTS.md
 AGENT.md
-
+.claude/
+.omp/
+# Credentials
+.env
+.env.*
+# Build output: Tauri (Rust target folder and generated schemas)
 app/src-tauri/target/
 app/src-tauri/gen/schemas/
+# Editors
+.idea/
+.vscode/
+*.swp
+# Logs
+*.log

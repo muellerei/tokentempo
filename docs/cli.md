@@ -42,9 +42,9 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
-| `snapshot` | object or `null` | last stored state of the limits; `null` without a state |
+| `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |
 | `snapshot.observed_at` | number | time of the measurement |
-| `snapshot.source` | text | source: `statusline`, `shared-cache` or `api` |
+| `snapshot.source` | text | the source: `statusline`, `shared-cache` or `api` |
 | `snapshot.plan` | text or `null` | plan name, known only if the endpoint delivered it |
 | `snapshot.age_seconds` | number | age of the measurement in seconds |
 | `week` | object or `null` | forecast of the 7-day window; `null` without an active week window |
@@ -69,26 +69,26 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | Field | Type | Meaning |
 |---|---|---|
 | `week.window`, `five.window` | text | name of the window: `seven_day` or `five_hour` |
-| `week.status`, `five.status` | text | level: `early` (too early: no usage in the week yet, or without comparable weeks before 10 % of the time), `room` (factor from 1.25), `onpace` (from 1), `ease` (below 1, the limit is reached before the reset), `limited` (limit reached) |
-| `week.stage`, `five.stage` | number | quality of the forecast: 1 without prior knowledge, 2 with learned weeks, 3 with verified accuracy (`accuracy`) |
+| `week.status`, `five.status` | text | the [level](../GLOSSARY.md#level): `early` (too early: no usage in the week yet, or without comparable weeks before 10 % of the time), `room` (factor from 1.25), `onpace` (from 1), `ease` (below 1, the limit is reached before the reset), `limited` (limit reached) |
+| `week.stage`, `five.stage` | number | the [stage](../GLOSSARY.md#stage) of the forecast: 1 without prior knowledge, 2 with learned weeks, 3 with verified accuracy (`accuracy`) |
 | `week.used`, `five.used` | number | used share of the limit in percent |
 | `week.elapsed`, `five.elapsed` | number | elapsed share of the window in percent |
 | `week.point`, `five.point` | number | expected usage at the reset in percent; `week`: blend of amount and share with a floor for `S̄` (from the first usage of the week), without comparable weeks the share value (only from 10 % of the time), otherwise linear (see [forecast.md](forecast.md)) |
 | `week.low`, `five.low` | number or `null` | lower bound of `point`: `point` minus the half band width (at least 2 points), not below the usage; `null` without a forecast from the rhythm |
 | `week.high`, `five.high` | number or `null` | upper bound of `point`: `point` plus the half band width, at least the share value; `null` without a forecast from the rhythm |
-| `week.factor`, `five.factor` | number or `null` | how much of the expected rest still fits into the limit: 1 lands exactly on 100 %, 0.5 asks for half the pace; `null` when nothing more is expected and as long as the status is `early` |
-| `week.target_now`, `five.target_now` | number | fair state now (percent): what may have been used if the window ends exactly on 100 % |
-| `week.limit_at`, `five.limit_at` | number or `null` | time at which the forecast reaches 100 %; `null` if the limit is not expected |
+| `week.factor`, `five.factor` | number or `null` | the [factor](../GLOSSARY.md#factor); `null` when nothing more is expected and as long as the status is `early` |
+| `week.target_now`, `five.target_now` | number | [fair pace](../GLOSSARY.md#fair-pace) now (percent) |
+| `week.limit_at`, `five.limit_at` | number or `null` | the [limit time](../GLOSSARY.md#limit-time); `null` if the limit is not expected |
 | `week.daily_budget`, `five.daily_budget` | number or `null` | percentage points per remaining day until the limit is reached; `week` only |
 | `week.pace_24h`, `five.pace_24h` | number or `null` | usage of the last 24 hours in percentage points; `week` only |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | number or `null` | mean usage per 24 hours since the start of the window; `week` only, from one hour of window time |
-| `week.typical_now`, `five.typical_now` | number or `null` | typical state now (percent): mean of the heights of earlier weeks, measured or estimated from the history, at the current hour; the same quantity `S̄` that the blend computes with; `null` without earlier weeks; `week` only |
+| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; `null` without earlier weeks; `week` only |
 | `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history or from before its measurement began); the display then puts "~" before the number; without `typical_now` `false` |
-| `week.accuracy`, `five.accuracy` | number or `null` | mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
-| `week.weeks_of_history`, `five.weeks_of_history` | number | number of finished, fully observed weeks (weeks begun mid-week feed into `confidence`, `measured_days` and `accuracy` but are not counted here) |
-| `week.confidence`, `five.confidence` | number | confidence from 0 to 1, grows with every learned week; the display does not name it, it only controls the budget decision (the band width does not depend on it) |
+| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
+| `week.weeks_of_history`, `five.weeks_of_history` | number | number of finished, fully observed [measured weeks](../GLOSSARY.md#measured-week) (weeks begun mid-week feed into `confidence`, `measured_days` and `accuracy` but are not counted here) |
+| `week.confidence`, `five.confidence` | number | the [confidence](../GLOSSARY.md#confidence) from 0 to 1; the display does not name it, it only controls the budget decision (the band width does not depend on it) |
 | `week.measured_days`, `five.measured_days` | number | measured days the forecast learns from: sum of the own measured hours of all past weeks in the profile (from the first measured value, a full week 7.0) divided by 24, one decimal; the current week does not count; `five` always 0 |
-| `week.log_weeks`, `five.log_weeks` | number | number of weeks reconstructed from the session logs |
+| `week.log_weeks`, `five.log_weeks` | number | number of [log weeks](../GLOSSARY.md#log-week) |
 | `week.resets_at`, `five.resets_at` | number | time at which the window is reset |
 | `week.starts_at`, `five.starts_at` | number | start of the window |
 | `week.curve`, `five.curve` | list | expected course as pairs `[hour, percent]` from now to the end; `five` empty |
@@ -164,14 +164,14 @@ With data:
 | `status` | `ok` or `unknown` (also if the week window is missing) |
 | `plan` | plan as display text, such as `Max 20x`, or `null` |
 | `tightest` | `week` or `five`: window with the smaller factor; windows with status `early` and the 5-hour window under 20 % of its time do not count; `null` if none counts |
-| `decision_allowed` | week window not `early` and confidence ≥ `agent_min_confidence`; only then may the budget influence a model choice |
-| `upgrade_allowed` | `decision_allowed`, week level `room` and backtest error (`accuracy`) present and ≤ `agent_max_accuracy_error` |
+| `decision_allowed` | [`decision_allowed`](../GLOSSARY.md#decision-allowed): week window not `early` and confidence ≥ `agent_min_confidence`; only then may the budget influence a model choice |
+| `upgrade_allowed` | [`upgrade_allowed`](../GLOSSARY.md#upgrade-allowed): `decision_allowed`, week level `room` and backtest error (`accuracy`) present and ≤ `agent_max_accuracy_error` |
 | `windows.week`, `windows.five` | per window the values below or `null` |
 | `used_pct` | usage in percent (one decimal) |
 | `forecast_pct` | forecast at the reset in percent |
-| `factor` | what still fits into the limit ÷ expected remaining usage; `null` when nothing more is expected or as long as `level` is `early` |
+| `factor` | the factor; `null` when nothing more is expected or as long as `level` is `early` |
 | `level` | `early`, `room`, `onpace`, `ease`, `limited`, with hysteresis (see [forecast.md](forecast.md)) |
-| `hint` | forecast ≥ 90 %, with 2 points of hysteresis |
+| `hint` | the hint: forecast ≥ 90 %, with 2 points of hysteresis |
 | `reset_at` | reset of the window (Unix seconds) |
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
@@ -186,14 +186,14 @@ state has changed or the file is older than 5 minutes.
 
 ## `budget --reserve` and `--reserve-like`: factor after a planned use
 
-`--reserve PERCENT` names the week factor that would remain if `PERCENT` percentage points of the weekly limit
+`--reserve PERCENT` names the week factor that would remain if a [reserve](../GLOSSARY.md#reserve) of `PERCENT` percentage points of the weekly limit
 were used up (a number from 0 to 100, otherwise a parser error). It is computed like the factor of the budget state (`pace_factor`):
 usage and forecast rise by the share, the expected remaining usage stays. The basis is the week row of
 `budget.json`.
 
-`--reserve-like BRANCH` estimates the share from the weighted tokens of the branch in the cost report (same
+`--reserve-like BRANCH` estimates the share from the [weighted tokens](../GLOSSARY.md#weighted-tokens) of the branch in the cost report (same
 weighting as `costs`): branch tokens ÷ tokens of a typical week × percent of the limit that this week
-used up (calibration as in the forecast: the same `k` from the measured hours of finished weeks, in the cold start from the
+used up (calibration as in the forecast: the same [`k`](../GLOSSARY.md#k) from the measured hours of finished weeks, in the [cold start](../GLOSSARY.md#cold-start) from the
 current week, `forecast.estimate_log_weeks`, median over the reconstructed earlier weeks). The output is always a rough estimate (`"estimate": true`, text `rough estimate`). Measured
 features are branch items (`kind` `feature`) with tokens in the window, in all projects; `no_feature` and `no_branch`
 do not count. Under 5 there is no numeric value (`no basis`). If the branch occurs in several projects,
@@ -226,7 +226,7 @@ yields. The value is not capped; the factor is then 0.
 
 ## `costs`: costs per feature and role
 
-Sums the tokens of the session logs per project (`cwd`) and Git branch, split by model family and
+Sums the tokens of the session logs per project (`cwd`) and Git branch (a [feature](../GLOSSARY.md#feature)), split by [model family](../GLOSSARY.md#model-family) and
 main session versus subagents, plus per role and model family. Without options two tables (language by the setting `language`, decimal comma in German), with `--json` the schema
 below (fixed English field names and values in every language). Period: the last `--days N` days (default 14, as with `--baseline`; fractions allowed). Reads only
 timestamps, token counts, model, branch, project path and from `meta.json` only `agentType` and `toolUseId`, from
@@ -299,12 +299,12 @@ Limits of the fields from the `guard-log`:
 
 ## `costs --baseline`: starting state before the steering
 
-Records once how the weighted tokens of the last 14 days are distributed over main session and subagents and within them
+Records once the [baseline](../GLOSSARY.md#baseline): how the weighted tokens of the last 14 days are distributed over main session and subagents and within them
 over the model families, and writes that to `baseline.json` in the data folder. After 4 weeks of steering
 the same value is collected again and compared with this one. A second call does not overwrite the file
 (exit 1); `--force` collects anew.
 
-Weighted like the cold start: input, output and cache creation in full, cache reads at 0.1. Duplicate entries
+Tokens are weighted as in `costs`. Duplicate entries
 (same `message.id` and `requestId`) count once, answers with the model `<synthetic>` not at all. A subagent is
 an entry with `isSidechain` or from a file under `subagents/`.
 
@@ -359,7 +359,7 @@ is in the skill `skills/tokentempo/SKILL.md`, a short version is sent by the ser
 
 ### `rhythm`: fields
 
-`null` as long as there are neither own measurements nor session logs. Otherwise an object:
+`null` as long as there are neither own measurements nor session logs. Otherwise an object (the rhythm):
 
 | Field | Meaning |
 |---|---|
@@ -413,10 +413,10 @@ begins at `oldest_ts`.
 
 ## `benchmark`: how well would each rule have hit
 
-Recomputes on the measured weeks and the session logs how well each rule of the week forecast would have hit at hours 24
+The [benchmark](../GLOSSARY.md#benchmark) recomputes on the measured weeks and the session logs how well each rule of the week forecast would have hit at hours 24
 to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--json` a table
 (language by the setting `language`) with the error per candidate and forecast day, coverage of the upper edge per
-start day (day 0 to 6), error by distance, hint and jump share; with `--json` the object below. No
+start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
 time limit, under a second on real data. The collector writes the same object once a day to
 `benchmark.json` in the data folder, numbers only. New fields are optional, a reader ignores the unknown.
 

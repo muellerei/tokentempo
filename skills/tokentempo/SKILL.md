@@ -6,7 +6,8 @@ description: Read the Claude subscription budget from the tokentempo MCP tools (
 # Reading the tokentempo budget
 
 tokentempo forecasts the weekly and 5-hour limits of the Claude subscription. Its MCP server is read-only; every
-tool returns the same JSON as the matching command.
+tool returns the same JSON as the matching command. Terms such as factor, level, window, confidence and hint are
+defined once in the [glossary](../../GLOSSARY.md); the notes below say how to act on them.
 
 ## Tools
 

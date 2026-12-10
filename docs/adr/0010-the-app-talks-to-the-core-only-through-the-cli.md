@@ -1,6 +1,6 @@
 # The app talks to the core only through the command line, and the core stays Python
 
-The Mac app calls the [core](../../GLOSSARY.md) only through the command line (`json`, `collect --force`, `config`). The contract is the output of these commands, documented in [the CLI reference](../cli.md). The core stays Python for now; a Rust port would be a decision of its own.
+The Mac app calls the [core](../../GLOSSARY.md#core) only through the command line (`json`, `collect --force`, `config`). The contract is the output of these commands, documented in [the CLI reference](../cli.md). The core stays Python for now; a Rust port would be a decision of its own.
 
 The app stays unchanged as long as a new core fulfils the same contract. Nothing in the app computes a number, and the same core serves the statusline, the MCP server, the guard and the app.
 

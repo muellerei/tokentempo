@@ -36,9 +36,9 @@ display. As long as nothing is tight, the line stays unchanged. At most one segm
 | tightest window tight, guard off | `↘ tight` (yellow) |
 | situation unknown for over 60 minutes, guard on | `? Budget` (gray) |
 
-Behind both "tight" segments comes the expected limit time of the tightest window in local time, today only the time
+Behind both "tight" segments comes the expected [limit time](../GLOSSARY.md#limit-time) of the tightest window in local time, today only the time
 (`Limit ~14:00`), otherwise with the weekday (`Limit ~Thu 14:00`); without `limit_at` or with a time in the past
-the segment stands alone. The situation comes from `budget.json`, so it is the same one agents follow. The text carries the meaning
+the segment stands alone. The budget comes from `budget.json`, so it is the same one agents follow. The text carries the meaning
 even without color. Switch off with `tokentempo config statusline_warning false`. Without a segment this costs no
 measurable time, with a segment about 5 ms (determining the language); the time comes from `budget.json` and costs under 0.1 ms.
 
@@ -46,8 +46,8 @@ measurable time, with a segment about 5 ms (determining the language); the time 
 
 Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fields `guard_stats` and `costs`; the app draws them from those. The same sections also appear in the static page that `tokentempo detail --open` produces (SwiftBar), there as HTML from the same data.
 
-1. **Header:** reset time, time remaining, share of time elapsed, plan (from the Claude Code credentials).
-2. **Direction:** badge with arrow and word, plus the [factor](../GLOSSARY.md) (e.g. `×1.06`) and an explanatory sentence.
+1. **Header:** reset time, time remaining, elapsed share of the window, plan (from the Claude Code credentials).
+2. **Direction:** badge with arrow and word, plus the [factor](../GLOSSARY.md#factor) (e.g. `×1.06`) and an explanatory sentence.
 3. **Pace bar:** usage (filled), fair pace to 100 % (mark), forecast at the reset (hatched), below it the explanation of the fair-pace mark.
 4. **Forecast sentence:** one sentence on where you will probably land at the reset and where in the worst case ("Likely 80 % at the reset, 95 % in the worst case."). Too early in the week the note about that, at the limit it is omitted.
 5. **Course this week:** usage curve, fair-pace curve following your rhythm, forecast with the uncertainty band. Hours estimated before the measurement began are drawn thinner and lighter.

@@ -1,6 +1,6 @@
 # "Expensive" means every model family except haiku and sonnet
 
-At a tight level the [guard](../../GLOSSARY.md) asks for every determined model family except `haiku` and `sonnet`. An unknown model id (`other`) therefore asks once too often rather than once too little. `unknown` (the family cannot be determined) does not count as expensive; there only the limit and the number of parallel runs decide.
+At a tight level the [guard](../../GLOSSARY.md#guard) asks for every determined model family except `haiku` and `sonnet`. An unknown model id (`other`) therefore asks once too often rather than once too little. `unknown` (the family cannot be determined) does not count as expensive; there only the limit and the number of parallel runs decide.
 
 A list of expensive families (formerly only `opus`) misses every new model, such as `fable`, until somebody extends it. The list of cheap families is short and stable.
 

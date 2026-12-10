@@ -3,7 +3,7 @@
 Checked files: README.md, everything tracked under docs/, the skill, SECURITY.md and CONTRIBUTING.md
 (a file that does not exist yet is skipped). The target must be a tracked file or a folder with tracked
 files, so a link to an ignored file fails here as it would on GitHub. Anchors are compared with the
-headings of the target by GitHub's rule: lower case, punctuation except `-` and `_` removed, spaces
+headings of the target and with explicit `<a id="…">` or `<a name="…">` targets (the glossary uses them) by GitHub's rule: lower case, punctuation except `-` and `_` removed, spaces
 become `-`, duplicates get `-1`, `-2`. Links inside code blocks and inline code do not count.
 """
 
@@ -23,6 +23,7 @@ INLINE_CODE = re.compile(r"`+[^`\n]*`+")
 LINK = re.compile(r"!?\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFERENCE = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*<?(\S+?)>?(?:\s+\"[^\"]*\")?\s*$")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+EXPLICIT_ANCHOR = re.compile(r"<a\s+(?:id|name)=[\"']([^\"']+)[\"']\s*>", re.IGNORECASE)
 
 
 def tracked():
@@ -65,6 +66,7 @@ def anchors(text):
             continue
         if fence is not None:
             continue
+        found.update(EXPLICIT_ANCHOR.findall(INLINE_CODE.sub("", line)))
         heading = HEADING.match(line)
         if heading:
             base = slug(heading.group(1))
@@ -120,6 +122,15 @@ class SlugTest(unittest.TestCase):
 
     def test_duplicates_get_a_counter(self):
         self.assertEqual(anchors("# A\n## A\n### A\n"), {"a", "a-1", "a-2"})
+
+    def test_explicit_targets_count_as_anchors(self):
+        text = '<a id="fair-pace"></a>**fair pace**:\nText <a name="old-name"></a>\n`<a id="in-code"></a>`\n'
+        self.assertEqual(anchors(text), {"fair-pace", "old-name"})
+
+    def test_a_wrong_glossary_slug_is_a_problem(self):
+        files = tracked()
+        self.assertIsNone(resolve("README.md", "GLOSSARY.md#fair-pace", files))
+        self.assertIn("no heading", resolve("README.md", "GLOSSARY.md#fair-pacee", files) or "")
 
     def test_code_blocks_hide_links_and_headings(self):
         text = "[ok](a.md)\n```\n[dead](b.md)\n# not a heading\n```\n`[dead](c.md)`\n"

@@ -1,6 +1,6 @@
 # The band narrows with the days until the reset
 
-The half width of the [band](../../GLOSSARY.md) around the forecast depends on the whole days left to the reset: a fixed table (table B) at first, mixed more and more with the error the [benchmark](../../GLOSSARY.md) measured on the user's own weeks each day, with a minimum of 2 points. The band is meant to get more accurate with every day, not only after weeks. [Confidence](../../GLOSSARY.md) no longer enters its width.
+The half width of the [band](../../GLOSSARY.md#band) around the forecast depends on the whole days left to the reset: a fixed table (table B) at first, mixed more and more with the error the [benchmark](../../GLOSSARY.md#benchmark) measured on the user's own weeks each day, with a minimum of 2 points. The band is meant to get more accurate with every day, not only after weeks. [Confidence](../../GLOSSARY.md#confidence) no longer enters its width.
 
 Table B holds the error as a share of the forecast for 7 and 6, 5, 4, 3, 2 and 1 days left: 0.41, 0.17, 0.09, 0.09, 0.09, 0.08. It rests on ten log weeks, eight of them rated. The weight of the table in the mix is set, not measured. Details: [forecast docs](../forecast.md).
 

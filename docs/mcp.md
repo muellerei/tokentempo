@@ -1,6 +1,6 @@
 # MCP server
 
-`tokentempo mcp` lets an agent ask tokentempo about your Claude subscription budget instead of guessing. It is read
+`tokentempo mcp` (the MCP server) lets an agent ask tokentempo about your Claude subscription budget instead of guessing. It is read
 only, runs locally and makes no network connection: the tools read what tokentempo already stored on your Mac (budget
 state, session history, guard log).
 
@@ -17,7 +17,7 @@ Each tool answers one kind of question. Every answer is a hint for the agent, no
 | How often did the guard hold back a subagent start? | `guard_stats` |
 | When am I usually inactive, so a long run does not collide with my own peak? | `rhythm` |
 
-The budget may only influence a decision when `decision_allowed` is `true`. Without enough data it is `false`, and
+The budget may only influence a decision when [`decision_allowed`](../GLOSSARY.md#decision-allowed) is `true`. Without enough data it is `false`, and
 the agent should report the numbers as information only.
 
 ## Setup

@@ -40,8 +40,8 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `chain_statusline_command` | previous statusline that keeps being shown | set by the installer |
 | `agent_guard_enabled` | guard for subagents on/off, without touching `settings.json` | `true` |
 | `agent_parallel_threshold` | from this many running subagents the guard asks when the budget is tight | `2` |
-| `agent_min_confidence` | below this forecast confidence (0 to 1) the budget does not influence the model choice | `0.5` |
-| `agent_max_accuracy_error` | upgrade only if the backtest error (`accuracy`, the error of the blend at mid-week) is at most this many percentage points (0 to 100) | `10.0` |
+| `agent_min_confidence` | below this [confidence](../GLOSSARY.md#confidence) (0 to 1) the budget does not influence the model choice | `0.5` |
+| `agent_max_accuracy_error` | upgrade only if the [accuracy](../GLOSSARY.md#accuracy) (`accuracy`) is at most this many percentage points (0 to 100) | `10.0` |
 | `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given

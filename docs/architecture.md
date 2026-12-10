@@ -83,14 +83,13 @@ pauses when nothing changes.
 
 ### Cold start from the session logs
 
-At the first start there is no history yet. `tokentempo bootstrap` therefore reads from the local Claude Code
-logs of the last 12 weeks only timestamps and token counts and builds a rough weekly rhythm from them
+At the first start there is no history yet, so the [cold start](../GLOSSARY.md#cold-start) reads from the local Claude Code
+logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token counts and builds a rough weekly rhythm from them
 (`session_history.json`). Message content is never read.
 
 ### Forecast
 
-`forecast.py` computes from history and rhythm where usage lands at the reset, the factor (what still fits ÷
-what is expected to come) and from that the level: room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), "too early" as long as nothing has been used in the week yet (the blend then has no value) or there are no comparable earlier weeks and the share value does not apply yet (it is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
+`forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
 common place for all outputs. `benchmark.py` recomputes once a day in the collector how accurately each rule
 would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
 

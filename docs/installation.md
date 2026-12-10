@@ -36,7 +36,7 @@ The server needs only the Python that the installer found (3.9 or newer), withou
 
 ## Setting up the guard
 
-The [guard](../GLOSSARY.md) is a PreToolUse hook for `Agent` in `~/.claude/settings.json`, with an absolute path and a check that
+The [guard](../GLOSSARY.md#guard) is a PreToolUse hook for `Agent` in `~/.claude/settings.json`, with an absolute path and a check that
 the program is there (if it is missing, the hook ends with exit 0):
 
 ```json

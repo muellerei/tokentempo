@@ -1,12 +1,12 @@
 # The end of the week is forecast from a blend of amount and share
 
-The forecast end of the week is `used + R * (used / S)^beta`, the [blend](../../GLOSSARY.md) of the typical rest `R` and the typical level `S` at this hour. `beta` is fixed at 0.5. The divisor `S` has a floor of 3 % of the mean week end, and the forecast exists from the first unit of usage. The share value (`used` divided by the profile share) stays as a fallback and as the lower anchor of the upper edge of the [band](../../GLOSSARY.md).
+The forecast end of the week is `used + R * (used / S)^beta`, the [blend](../../GLOSSARY.md#blend) of the typical rest `R` and the typical level `S` at this hour. `beta` is fixed at 0.5. The divisor `S` has a floor of 3 % of the mean week end, and the forecast exists from the first unit of usage. The share value (`used` divided by the profile share) stays as a fallback and as the lower anchor of the upper edge of the [band](../../GLOSSARY.md#band).
 
 Decided after measuring on ten log weeks: the blend with `beta` 0.5 had a mean error of 15.9 %, the share alone 27.2 % and the amount alone 52.0 %. A quiet week used to look tight and a strong one too mild when only the share counted.
 
 ## Why `beta` is fixed
 
-With one measured week and 5 to 7 test weeks, an improvement of 1 % is within the noise. A `beta` chosen on a rolling basis lay between 0.10 and 0.25 in the first weeks, which is overfitting. The [benchmark](../../GLOSSARY.md) therefore only reports when another `beta` is clearly better and never changes the rule.
+With one measured week and 5 to 7 test weeks, an improvement of 1 % is within the noise. A `beta` chosen on a rolling basis lay between 0.10 and 0.25 in the first weeks, which is overfitting. The [benchmark](../../GLOSSARY.md#benchmark) therefore only reports when another `beta` is clearly better and never changes the rule.
 
 ## Why a floor and a forecast from the first usage
 

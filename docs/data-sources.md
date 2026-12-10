@@ -26,6 +26,8 @@ The percentages apply to the **whole account**, so also to usage in claude.ai an
 
 ## Statusline
 
+The statusline is the main source.
+
 - After every answer Claude Code hands a JSON to the configured statusline command. In it: `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at` (Unix seconds).
 - Only for Pro/Max/Ultra subscriptions and only after the first answer of a session.
 - An existing statusline is kept: tokentempo processes the JSON and passes it on to the old command (chaining, `chain_statusline_command`).
@@ -53,8 +55,8 @@ Every Claude Code session reports the values from its own last answer. A session
 
 - `io.github.muellerei.tokentempo.collector`, every 15 minutes, with its own pause on errors (doubled up to 240 min).
 - Reads the caches first (rank 2). Queries nothing on the network if the statusline or the cache is fresh (< 30 min) or the Mac has been unused for more than 30 minutes.
-- Starts the [cold start](../GLOSSARY.md) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
-- Computes the [benchmark](../GLOSSARY.md) (`benchmark.json`, [cli.md](cli.md)) once a day, after every run except "waiting". An error or a run of over 5 seconds does not hold up the collector.
+- Starts the [cold start](../GLOSSARY.md#cold-start) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
+- Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, after every run except "waiting". An error or a run of over 5 seconds does not hold up the collector.
 
 ## Costs per feature and role (`costs`)
 
@@ -66,14 +68,13 @@ For a subagent's role two more sources come in: `agent-<id>.meta.json` next to i
 and task text stay unread. Fields and output: [cli.md](cli.md).
 
 `budget --reserve-like` uses the same report and in addition `session_history.json` (hourly activity of the
-last 12 weeks, same weighting) to calibrate the typical week. The ratio of percent per activity ([`k`](../GLOSSARY.md))
+last 12 weeks, same weighting) to calibrate the typical week. The ratio of percent per activity ([`k`](../GLOSSARY.md#k))
 comes from the measured hours of finished weeks, from the current week only without such weeks.
 
 ## Usage outside Claude Code
 
 The session logs see only Claude Code, the limit also counts claude.ai and the desktop app. The benchmark
-therefore reports `jump_share`: the share of the weekly usage that came in jumps of at least 2 points between two
-measurements of the same window. It is an upper estimate: A long turn with many subagents or a switch
+therefore reports `jump_share` (the [jump share](../GLOSSARY.md#jump-share)), an upper estimate of the usage outside Claude Code. A long turn with many subagents or a switch
 between cache and statusline can also count as a jump. There is no table of observation periods, because
 every pause ends with a small increase. The last value of a week counts as its week end, even if it came long before
 the reset (a value is stored only on a change, a gap means "no change seen").

@@ -1,6 +1,6 @@
 # The guard asks, never denies, and ends silently on any error
 
-The [guard](../../GLOSSARY.md), a PreToolUse hook on the `Agent` tool, answers a subagent start with nothing, a hint or a question (`permissionDecision: ask`). It never sets a model and never forbids a start (`deny`), not even at the limit. Every error, including a broken installation, ends silently with exit 0 (fail open). Without a dialog (`claude -p`) the question becomes a hint that asks the model to check first.
+The [guard](../../GLOSSARY.md#guard), a PreToolUse hook on the `Agent` tool, answers a subagent start with nothing, a hint or a question (`permissionDecision: ask`). It never sets a model and never forbids a start (`deny`), not even at the limit. Every error, including a broken installation, ends silently with exit 0 (fail open). Without a dialog (`claude -p`) the question becomes a hint that asks the model to check first.
 
 Extra usage or a wrongly detected window must not lock the user out, and a hook must never block Claude Code. A question keeps the decision with the person.
 

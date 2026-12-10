@@ -12,7 +12,7 @@ The terms used here (used, fair pace, forecast, factor, blend, share, amount, ba
 | → | on pace | 1 ≤ factor < 1.25 |
 | ↘ | ease off | factor < 1 |
 | ■ | limit reached | used ≥ 100 % |
-| … | too early | no usage of your own in the week yet (the blend then has no value), or there are no comparable earlier weeks and 10 % of the time has not yet passed, from which the share value steps in |
+| … | [too early](../GLOSSARY.md#early) | neither the blend nor the share value gives a number yet (the share value steps in from 10 % of the time) |
 
 ## How the forecast gets better with every week
 
@@ -25,18 +25,18 @@ The forecast rests on two sources that answer different questions:
   your work actually costs, and counts in full. It replaces the week from the history for the same
   period: The knowledge does not just grow, it gets more exact.
 
-A week counts as fully observed if the measurement began at most 48 hours after the start of the week or at at most
+A week is a [measured week](../GLOSSARY.md#measured-week) and counts as fully observed if the measurement began at most 48 hours after the start of the week or at at most
 10 % usage. If tokentempo starts in the middle of a week, the beginning of that week is missing. Such a week counts with
 the part it measured, and its final value is its last measurement:
 
 - **Rhythm:** it contributes from the hour of its first measurement, with the share of those hours as its weight (a
   week that begins at hour 120 counts about 0.29). For the hours before that its own Claude Code curve applies
   at half weight, if there is one, otherwise nothing.
-- **Usual at this time:** the [typical level](../GLOSSARY.md), the same quantity `S̄` that the blend computes with (section below).
+- **Usual at this time:** the [typical level](../GLOSSARY.md#typical-level), the same quantity `S̄` that the blend computes with (section below).
 - **Blend:** every earlier week, measured or estimated, enters with its height per hour. For a late-started week
   the first measured value times the log share of those hours applies before the measurement began, without a log the share
   of the profile.
-- **[Accuracy](../GLOSSARY.md) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
+- **[Accuracy](../GLOSSARY.md#accuracy) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
   final value and with the heights and the `k` of the weeks before it.
 
 Only `weeks_of_history` still counts the fully observed weeks alone. The percentage of confidence is internal
@@ -71,8 +71,8 @@ weeks with different weekly amounts, the mean can fall in places. It is therefor
 week ends at its own total.
 
 - Every new week shifts the profile a little: The forecast gets better **continuously**, without fixed stages.
-- **[Confidence](../GLOSSARY.md)** (`confidence`) = evidence / (evidence + 2), evidence = sum of the weights without the prior. It controls the budget decision (`decision_allowed`), does not enter the width of the band and is not displayed: The number is an amount of material, not a hit probability (`measured_days` and `log_weeks` stay in the JSON, see [cli.md](cli.md)).
-- **Profile share:** `used / profile share(now)` is the share value. It stays as a fallback and as the lower anchor of the upper band edge (next section).
+- **[Confidence](../GLOSSARY.md#confidence)** (`confidence`) = evidence / (evidence + 2), evidence = sum of the weights without the prior. It controls the budget decision (`decision_allowed`), does not enter the width of the band and is not displayed: The number is an amount of material, not a hit probability (`measured_days` and `log_weeks` stay in the JSON, see [cli.md](cli.md)).
+- **Profile share:** `used / profile share(now)` is the [share](../GLOSSARY.md#share) value. It stays as a fallback and as the lower anchor of the upper band edge (next section).
 
 ## Forecast: blend of amount and share
 
@@ -164,10 +164,12 @@ rounded up (52.5 gives 53). The header line still shows the range `low` to `high
 
 ## Cold start from the session logs
 
+The [cold start](../GLOSSARY.md#cold-start) works like this:
+
 - At the first start (and then at most daily, until 5 fully observed weeks exist) tokentempo reads `~/.claude/projects/**/*.jsonl` of the last 12 weeks.
 - Weight per answer: `input + output + cache_creation + 0.1 · cache_read`, deduplicated over `message.id` + `requestId`.
 - Only hourly sums are stored, in `session_history.json`.
-- From this come: the rhythm (heat map), profile weeks (weight 0.5) and the following estimates.
+- From this come: the rhythm (heat map), [log weeks](../GLOSSARY.md#log-week) (weight 0.5) and the following estimates.
 
 ## Estimates (initial fill only)
 
@@ -175,7 +177,7 @@ Everything estimated is visibly marked and is replaced by real measurements.
 
 1. **Start of the week before the measurement began:** If the measurement begins in the middle of the week, the course before is reconstructed from the Claude Code activity of that week (otherwise from the profile) and scaled to the first real value. Drawn thinner and lighter, legend "estimated before the measurement began". Applies only if the first value is ≥ 1 %.
 2. **Pace of the last 24 h:** uses this reconstruction and then carries the note "partly estimated".
-3. **Earlier weeks without measurement:** activity of the week times `k`, the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
+3. **Earlier weeks without measurement:** activity of the week times [`k`](../GLOSSARY.md#k), the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
 4. **Replacing:** Every week with at least one measurement has its last measurement as its final value, without a limit on the start
    or end of the measurement (not hatched). A value is stored only on a change, so a gap after it means "no
    change seen". Only weeks entirely without measurement stay estimated. After about 8 weeks nothing is estimated any more.

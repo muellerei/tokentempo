@@ -30,7 +30,8 @@ const canvas = () => ({
 });
 
 // `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
-// false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content.
+// false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content;
+// `options.appVersion` and `options.appVersionFails` play the version the app reports about itself.
 export async function runPage(data, options = {}) {
   const log = { calls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
   const elements = {};
@@ -56,7 +57,11 @@ export async function runPage(data, options = {}) {
     coreInstalled: async () => options.installed !== false,
     tray: { set: async o => { log.trays.push(o); return options.trayAccepts ? options.trayAccepts() : true; } },
     window: { show: async () => {}, hide: async () => {}, place: async () => {} },
-    app: { dock: { setBadge: async t => { log.badges.push(t); } } },
+    app: {
+      dock: { setBadge: async t => { log.badges.push(t); } },
+      // `options.appVersion` is what the app says about itself (default 0.2.0); `appVersionFails` plays a shell that cannot tell.
+      version: async () => { if (options.appVersionFails) throw new Error("no version"); return options.appVersion ?? "0.2.0"; },
+    },
     autostart: { get: async () => true, set: async on => on },
     notification: { show: async n => { log.notifications.push(n); } },
     globalShortcut: { register: async () => {} },

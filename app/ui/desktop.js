@@ -15,6 +15,15 @@
     }
   }
 
+  // The version of the app itself (Cargo.toml), asked from the shell's app API.
+  async function appVersion() {
+    try {
+      return await window.__TAURI__.app.getVersion();
+    } catch (e) {
+      throw e instanceof Error ? e : new Error(String(e));
+    }
+  }
+
   // What the UI last gave to tray.set. Functions cannot cross to the shell, so the shell
   // gets the menu without them and answers with the position of the clicked entry.
   const tray = { clicks: [], click: null };
@@ -74,7 +83,7 @@
         hide: () => call("window_hide"),
         place: ({ anchor = "top_right", margin = 0 } = {}) => call("window_place", { anchor, margin }),
       },
-      app: { dock: { setBadge: text => call("dock_set_badge", { text }) } },
+      app: { dock: { setBadge: text => call("dock_set_badge", { text }) }, version: appVersion },
       autostart: { get: () => call("autostart_get"), set: on => call("autostart_set", { on }) },
       notification: { show: ({ body }) => call("notification_show", { body }) },
       globalShortcut: { register: registerShortcut },

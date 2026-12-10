@@ -41,8 +41,6 @@ pub fn run() {
             commands::window_show,
             commands::window_hide,
             commands::window_place,
-            commands::permission_state,
-            commands::permission_manage,
             commands::dock_set_badge,
             commands::notification_show,
             commands::shortcut_register,

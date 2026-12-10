@@ -1,7 +1,7 @@
 //! Thin Tauri commands: they only call modules without a Tauri dependency.
 
 use crate::core;
-use crate::{appmenu, autostart, menu, system, tray, window};
+use crate::{appmenu, autostart, system, tray, window};
 use serde_json::{json, Value};
 
 /// Runs one of the fixed core calls. A rejected argument list is an error.
@@ -38,20 +38,6 @@ pub fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn window_place(app: tauri::AppHandle, anchor: String, margin: f64) -> Result<(), String> {
     window::place(&app, &anchor, margin)
-}
-
-#[tauri::command]
-pub fn permission_state(app: tauri::AppHandle, name: String) -> String {
-    match name.as_str() {
-        "notifications" => system::notification_state(&app),
-        _ => menu::permission_state(&name).to_string(),
-    }
-}
-
-/// Opens the notification pane of the system settings.
-#[tauri::command]
-pub fn permission_manage() -> Result<(), String> {
-    system::open_notification_settings()
 }
 
 #[tauri::command]

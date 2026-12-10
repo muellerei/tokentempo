@@ -30,7 +30,7 @@ const canvas = () => ({
 });
 
 // `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
-// false plays a Mac without the core; `options.stored` is the localStorage content.
+// false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content.
 export async function runPage(data, options = {}) {
   const log = { calls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
   const elements = {};
@@ -54,14 +54,13 @@ export async function runPage(data, options = {}) {
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },
     coreInstalled: async () => options.installed !== false,
-    tray: { set: async o => { log.trays.push(o); return true; } },
+    tray: { set: async o => { log.trays.push(o); return options.trayAccepts ? options.trayAccepts() : true; } },
     window: { show: async () => {}, hide: async () => {}, place: async () => {} },
-    app: { dock: { setBadge: async t => { log.badges.push(t); }, setIcon: async () => {} } },
+    app: { dock: { setBadge: async t => { log.badges.push(t); } } },
     autostart: { get: async () => true, set: async on => on },
     notification: { show: async n => { log.notifications.push(n); } },
     globalShortcut: { register: async () => {} },
     Menu: { setApplicationMenu: async m => { log.menus.push(m); } },
-    permissions: { state: async () => "granted", request: async () => null, manage: async () => {} },
   };
   const ctx = {
     document: {

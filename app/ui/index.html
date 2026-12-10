@@ -509,7 +509,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "24";
+  const APP_VERSION = "25";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
@@ -530,16 +530,14 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   function trayText() {
-    if (["active", "denied", "prompt", "unavailable"].includes(trayState)) return txt(`app.tray.${trayState}`);
+    if (trayState === "active") return txt("app.tray.active");
     if (trayState.startsWith("error")) return txt("app.tray.error", { detail: esc(trayState.slice(7, 120)) });
     return txt("app.tray.pending");
   }
 
   function trayButton() {
     if (trayState === "active" || trayState === "unknown") return "";
-    return trayState === "denied"
-      ? `<button type="button" data-tray="manage">${txt("app.tray.manage")}</button>`
-      : `<button type="button" class="primary" data-tray="allow">${txt("app.tray.allow")}</button>`;
+    return `<button type="button" class="primary" data-tray="retry">${txt("app.tray.retry")}</button>`;
   }
 
   function trayNotice() {
@@ -547,12 +545,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   function wireTrayButtons(root) {
-    root.querySelectorAll('[data-tray="allow"]').forEach(b => b.onclick = async () => {
-      await desktop.permissions.request(["menu-bar"]).catch(() => null);
-      await afterTrayChange();
-    });
-    root.querySelectorAll('[data-tray="manage"]').forEach(b => b.onclick = async () => {
-      await desktop.permissions.manage().catch(() => {});
+    root.querySelectorAll('[data-tray="retry"]').forEach(b => b.onclick = async () => {
       await afterTrayChange();
     });
   }
@@ -691,19 +684,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   // ---------------------------------------------------------------- icons
 
-  function drawDockIcon() {
-    const c = document.createElement("canvas"); c.width = c.height = 256;
-    const g = c.getContext("2d");
-    g.fillStyle = "#1b1f24"; g.beginPath(); g.roundRect(16, 16, 224, 224, 52); g.fill();
-    g.fillStyle = "#3a4048"; g.beginPath(); g.roundRect(44, 150, 168, 30, 15); g.fill();
-    g.fillStyle = "#eceff2"; g.beginPath(); g.roundRect(44, 150, 104, 30, 15); g.fill();
-    g.fillRect(164, 136, 8, 58);
-    g.strokeStyle = "#74b3ee"; g.lineWidth = 16; g.lineCap = "round"; g.lineJoin = "round";
-    g.beginPath(); g.moveTo(70, 112); g.lineTo(186, 64); g.stroke();
-    g.beginPath(); g.moveTo(140, 58); g.lineTo(188, 63); g.lineTo(168, 106); g.stroke();
-    return c.toDataURL("image/png");
-  }
-
   function drawTrayIcon(main) { return paintTrayIcon(main).toDataURL("image/png"); }
 
   function paintTrayIcon(main) {
@@ -744,8 +724,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     const main = data.week || data.five;
     lastData = data;
     updateBadge(data);
-    const permission = await desktop.permissions.state("menu-bar").catch(() => "unavailable");
-    if (permission !== "granted") { trayState = permission; return; }
     const menu = [];
     if (main) {
       menu.push({ label: `${SYMBOLS[main.status]} ${word(main.status)} ${factorText(main)}`.trim(), enabled: false });
@@ -926,7 +904,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       render(SAMPLE, { banner: txt("app.sample.browser") });
       return;
     }
-    desktop.app.dock.setIcon(drawDockIcon()).catch(() => {});
     await start();
   }
 

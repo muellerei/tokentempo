@@ -15,9 +15,6 @@
     }
   }
 
-  // Stubs for what the shell cannot do yet: a resolved promise, no call to the shell.
-  const stub = value => async () => value;
-
   // What the UI last gave to tray.set. Functions cannot cross to the shell, so the shell
   // gets the menu without them and answers with the position of the clicked entry.
   const tray = { clicks: [], click: null };
@@ -77,17 +74,11 @@
         hide: () => call("window_hide"),
         place: ({ anchor = "top_right", margin = 0 } = {}) => call("window_place", { anchor, margin }),
       },
-      // setIcon is ignored: the Dock icon comes from the bundle.
-      app: { dock: { setBadge: text => call("dock_set_badge", { text }), setIcon: stub() } },
+      app: { dock: { setBadge: text => call("dock_set_badge", { text }) } },
       autostart: { get: () => call("autostart_get"), set: on => call("autostart_set", { on }) },
       notification: { show: ({ body }) => call("notification_show", { body }) },
       globalShortcut: { register: registerShortcut },
       Menu: { setApplicationMenu },
-      permissions: {
-        state: name => call("permission_state", { name }),
-        request: stub(null),
-        manage: () => call("permission_manage"),
-      },
     };
   }
 

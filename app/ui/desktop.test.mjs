@@ -63,22 +63,6 @@ test("coreInstalled() maps to the Rust name core_installed", async () => {
   assert.deepEqual(env.calls, [["core_installed", null]]);
 });
 
-// Every stub resolves and never reaches the shell.
-const stubs = [
-  ["app.dock.setIcon", d => d.app.dock.setIcon("data:image/png;base64,"), undefined],
-  ["permissions.request", d => d.permissions.request(["menu-bar"]), null],
-];
-for (const [name, call, expected] of stubs) {
-  test(`stub ${name} resolves ${JSON.stringify(expected)} without invoke`, async () => {
-    const env = load();
-    const d = await desktopOf(env);
-    const p = call(d);
-    assert.ok(p instanceof Promise || typeof p.then === "function", "returns a promise");
-    assert.deepEqual(await p, expected);
-    assert.deepEqual(env.calls, []);
-  });
-}
-
 test("app.dock.setBadge maps to dock_set_badge, empty text included", async () => {
   const env = load(async () => null);
   const d = await desktopOf(env);
@@ -92,13 +76,6 @@ test("notification.show sends only the body", async () => {
   const d = await desktopOf(env);
   await d.notification.show({ body: "■ Limit", title: "ignored" });
   assert.deepEqual(env.calls, [["notification_show", { body: "■ Limit" }]]);
-});
-
-test("permissions.manage maps to permission_manage", async () => {
-  const env = load(async () => null);
-  const d = await desktopOf(env);
-  await d.permissions.manage();
-  assert.deepEqual(env.calls, [["permission_manage", null]]);
 });
 
 test("globalShortcut.register invokes the shell and the shortcut event runs the handler", async () => {
@@ -299,14 +276,6 @@ test("window.show, hide and place map to the commands window_show, window_hide, 
     ["window_place", { anchor: "top_right", margin: 8 }],
     ["window_place", { anchor: "top_right", margin: 0 }],
   ]);
-});
-
-test("permissions.state asks the shell by name: menu-bar granted", async () => {
-  const env = load(async (op, args) => (op === "permission_state" && args.name === "menu-bar" ? "granted" : "unavailable"));
-  const d = await desktopOf(env);
-  assert.equal(await d.permissions.state("menu-bar"), "granted");
-  assert.equal(await d.permissions.state("notifications"), "unavailable");
-  assert.deepEqual(env.calls, [["permission_state", { name: "menu-bar" }], ["permission_state", { name: "notifications" }]]);
 });
 
 test("only desktop.js knows window.__TAURI__", () => {

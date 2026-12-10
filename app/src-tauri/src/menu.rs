@@ -6,10 +6,6 @@ use serde_json::Value;
 const ID_PREFIX: &str = "tray-menu-";
 const APP_ID_PREFIX: &str = "app-menu-";
 
-/// Where macOS lets the user switch notifications and the Dock badge on. Opened with `open`.
-pub const NOTIFICATION_SETTINGS_URL: &str =
-    "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
-
 /// The global shortcuts the shell may register. Fixed list, like the core calls.
 pub const SHORTCUTS: &[&str] = &["Alt+Shift+T"];
 
@@ -181,14 +177,6 @@ pub fn index_of_id(id: &str) -> Option<usize> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
 
-/// State of a permission the shell owns. The menu bar item needs no consent.
-pub fn permission_state(name: &str) -> &'static str {
-    match name {
-        "menu-bar" => "granted",
-        _ => "unavailable",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,17 +307,5 @@ mod tests {
         assert!(shortcut_allowed("Alt+Shift+T"));
         assert!(!shortcut_allowed("Alt+Shift+Y"));
         assert!(!shortcut_allowed(""));
-    }
-
-    #[test]
-    fn settings_url_is_the_notification_pane() {
-        assert!(NOTIFICATION_SETTINGS_URL.starts_with("x-apple.systempreferences:"));
-        assert!(NOTIFICATION_SETTINGS_URL.contains("Notifications"));
-    }
-
-    #[test]
-    fn menu_bar_is_granted_everything_else_unavailable() {
-        assert_eq!(permission_state("menu-bar"), "granted");
-        assert_eq!(permission_state("notifications"), "unavailable");
     }
 }

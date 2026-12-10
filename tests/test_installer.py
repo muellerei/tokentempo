@@ -1,0 +1,776 @@
+"""setup and teardown of the core: every step in a temp home, launchctl, pgrep and the app are fakes."""
+
+from __future__ import annotations
+
+import json
+import os
+import plistlib
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tokentempo import installer, locking  # noqa: E402
+
+OLD = 1_000_000_000
+LABEL = "io.github.muellerei.tokentempo.collector"
+
+
+class FakeRunner:
+    """Stands in for launchctl, pgrep, osascript, pkill and the app binary; remembers every call."""
+
+    def __init__(self) -> None:
+        self.calls: "list[list[str]]" = []
+        self.loaded = False
+        self.bootstrap_rc = 0
+        self.bootout_rc = 0
+        self.app_running = False
+        self.unregister_rc = 0
+
+    def __call__(self, cmd, timeout: float = 30.0):
+        cmd = list(cmd)
+        self.calls.append(cmd)
+        if cmd[0] == "launchctl":
+            if cmd[1] == "print":
+                return (0 if self.loaded else 113), ""
+            if cmd[1] == "bootstrap":
+                self.loaded = self.loaded or self.bootstrap_rc == 0
+                return self.bootstrap_rc, ""
+            if cmd[1] == "bootout":
+                self.loaded = False
+                return self.bootout_rc, ""
+        if cmd[0] == "pgrep":
+            return (0 if self.app_running else 1), ""
+        if cmd[0] == "osascript":
+            self.app_running = False
+            return 0, ""
+        if cmd[-1] == "--unregister-login-item":
+            return self.unregister_rc, ""
+        return 0, ""
+
+    def writes(self) -> "list[list[str]]":
+        return [c for c in self.calls if c[0] == "launchctl" and c[1] in ("bootout", "bootstrap")]
+
+
+def snapshot(root: Path) -> "dict[str, tuple]":
+    """Every path below root with its type, size and mtime; a changed or new entry shows up."""
+    result = {}
+    for path in sorted(root.rglob("*")):
+        st = path.lstat()
+        result[str(path)] = (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns)
+    return result
+
+
+class InstallerTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.lay = installer.Layout(self.home, self.home / "Library/Application Support/tokentempo",
+                                    self.home / ".claude")
+        self.runner = FakeRunner()
+        self.origin = self.make_origin(self.root / "clone")
+        self.pythons = [self.make_python(self.root / "py1"), self.make_python(self.root / "py2")]
+        self.bootstrap_calls = 0
+
+    # ---- fixtures
+
+    def make_origin(self, base: Path) -> Path:
+        (base / "src/tokentempo").mkdir(parents=True)
+        (base / "skills/tokentempo").mkdir(parents=True)
+        (base / "src/cli.py").write_text("print('cli')\n")
+        (base / "src/tokentempo/__init__.py").write_text("")
+        (base / "src/tokentempo/mod.py").write_text("X = 1\n")
+        (base / "skills/tokentempo/SKILL.md").write_text("skill\n")
+        return base
+
+    def make_python(self, folder: Path) -> str:
+        folder.mkdir(parents=True)
+        path = folder / "python3"
+        path.write_text("#!/bin/sh\nexit 0\n")
+        path.chmod(0o755)
+        return str(path)
+
+    def fake_bootstrap(self) -> str:
+        self.bootstrap_calls += 1
+        (self.lay.data).mkdir(parents=True, exist_ok=True)
+        (self.lay.data / "session_history.json").write_text("{}")
+        return "rebuilt from 0 session files"
+
+    def setup(self, **kw) -> installer.Result:
+        args = dict(origin=self.origin, running_core=None, runner=self.runner, uid=os.getuid(), admin_gid=80,
+                    candidates=self.pythons, probe=lambda path: True, bootstrap=self.fake_bootstrap, now=1000.0)
+        args.update(kw)
+        return installer.setup(self.lay, **args)
+
+    def teardown(self, **kw) -> installer.Result:
+        args = dict(runner=self.runner, sleep=lambda seconds: None, uid=os.getuid())
+        args.update(kw)
+        return installer.teardown(self.lay, **args)
+
+    def settings(self, data) -> None:
+        self.lay.claude.mkdir(parents=True, exist_ok=True)
+        (self.lay.claude / "settings.json").write_text(json.dumps(data))
+
+    def read_settings(self) -> dict:
+        return json.loads((self.lay.claude / "settings.json").read_text())
+
+    def record(self) -> dict:
+        return json.loads((self.lay.data / "install.json").read_text())
+
+    def statuses(self, result: installer.Result) -> "dict[str, str]":
+        return {line.label: line.status for line in result.lines if line.label}
+
+    def own_command(self) -> str:
+        return f"'{self.lay.wrapper}' statusline"
+
+
+class SetupBasicsTest(InstallerTestCase):
+    def test_setup_writes_copy_wrapper_record_plist_and_statusline(self) -> None:
+        result = self.setup()
+        self.assertEqual(result.code, 0, [line.text for line in result.lines])
+        data = self.lay.data
+        self.assertEqual((data / "app/src/cli.py").read_text(), "print('cli')\n")
+        self.assertTrue((data / "app/src/tokentempo/mod.py").is_file())
+        self.assertTrue((data / "app/skills/tokentempo/SKILL.md").is_file())
+        wrapper = data / "bin/tokentempo"
+        self.assertTrue(os.access(wrapper, os.X_OK))
+        self.assertEqual(stat.S_IMODE(wrapper.stat().st_mode), 0o755)
+        record = self.record()
+        self.assertEqual((record["version"], record["origin"], record["origin_path"], record["python"]),
+                         (1, "clone", str(self.origin.resolve()), self.pythons[0]))
+        self.assertEqual(record["installed_at"], 1000)
+        with open(self.home / f"Library/LaunchAgents/{LABEL}.plist", "rb") as handle:
+            plist = plistlib.load(handle)
+        self.assertEqual(plist["ProgramArguments"], [str(wrapper), "collect"])
+        self.assertEqual(self.read_settings()["statusLine"],
+                         {"type": "command", "command": self.own_command(), "padding": 0})
+        self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
+
+    def test_no_hook_mcp_or_skill_link_without_switches(self) -> None:
+        self.setup()
+        self.assertNotIn("hooks", self.read_settings())
+        self.assertFalse((self.lay.claude / "skills").exists())
+        self.assertFalse([c for c in self.runner.calls if c[0] == "claude"])
+
+    def test_history_is_built_once_and_launchctl_is_called(self) -> None:
+        self.setup()
+        self.assertEqual(self.bootstrap_calls, 1)
+        self.assertEqual([c[1] for c in self.runner.writes()], ["bootstrap"])
+
+    def test_a_failing_launchctl_bootstrap_is_a_warning_with_code_0(self) -> None:
+        self.runner.bootstrap_rc = 5
+        result = self.setup()
+        self.assertEqual(result.code, 0)
+        line = [x for x in result.lines if x.label == "collector"][0]
+        self.assertEqual(line.status, "warning")
+        self.assertIn("could not schedule the collector", line.text)
+        self.assertTrue(line.err)
+
+    def test_core_only_stops_after_the_record(self) -> None:
+        result = self.setup(core_only=True)
+        self.assertEqual(result.code, 0)
+        self.assertTrue((self.lay.data / "install.json").is_file())
+        self.assertTrue((self.lay.data / "bin/tokentempo").is_file())
+        self.assertEqual(self.runner.calls, [])
+        self.assertEqual(self.bootstrap_calls, 0)
+        self.assertFalse(self.lay.claude.exists())
+        self.assertFalse((self.home / "Library/LaunchAgents").exists())
+
+    def test_no_statusline_leaves_settings_alone(self) -> None:
+        result = self.setup(no_statusline=True)
+        self.assertEqual(self.statuses(result)["statusline"], "skipped")
+        self.assertFalse(self.lay.claude.exists())
+        self.assertEqual(self.record()["wrote"], {})
+
+
+class IdempotencyTest(InstallerTestCase):
+    def test_second_run_changes_nothing(self) -> None:
+        self.setup()
+        before = snapshot(self.home)
+        calls_before = len(self.runner.calls)
+        result = self.setup(now=5000.0)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.record()["installed_at"], 1000)
+        steps = [x for x in result.lines if x.label and x.label not in ("python", "origin")]
+        self.assertEqual([x.status for x in steps], ["unchanged"] * len(steps), [x.text for x in result.lines])
+        self.assertEqual([c for c in self.runner.calls[calls_before:] if c[1] != "print"], [])
+        self.assertEqual(self.bootstrap_calls, 1)
+
+    def test_a_changed_file_in_the_origin_is_copied_without_a_new_version(self) -> None:
+        self.setup()
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        result = self.setup(now=2000.0)
+        self.assertEqual(self.statuses(result)["copy"], "ok")
+        self.assertEqual((self.lay.data / "app/src/tokentempo/mod.py").read_text(), "X = 2\n")
+        again = self.setup(now=3000.0)
+        self.assertEqual(self.statuses(again)["copy"], "unchanged")
+
+    def test_a_file_only_in_the_copy_is_removed(self) -> None:
+        self.setup()
+        (self.lay.data / "app/stale.py").write_text("old")
+        result = self.setup()
+        self.assertEqual(self.statuses(result)["copy"], "ok")
+        self.assertFalse((self.lay.data / "app/stale.py").exists())
+
+    def test_the_old_flat_layout_is_replaced(self) -> None:
+        (self.lay.data / "app/tokentempo").mkdir(parents=True)
+        (self.lay.data / "app/cli.py").write_text("old")
+        self.setup()
+        self.assertFalse((self.lay.data / "app/cli.py").exists())
+        self.assertTrue((self.lay.data / "app/src/cli.py").is_file())
+
+    def test_pycache_does_not_count_as_a_change(self) -> None:
+        self.setup()
+        cache = self.lay.data / "app/src/tokentempo/__pycache__"
+        cache.mkdir()
+        (cache / "mod.cpython-311.pyc").write_bytes(b"x")
+        self.assertEqual(self.statuses(self.setup())["copy"], "unchanged")
+
+
+class AbortAndCleanupTest(InstallerTestCase):
+    def test_a_failing_copy_aborts_before_wrapper_statusline_and_plist(self) -> None:
+        self.lay.data.mkdir(parents=True)
+        (self.lay.data / "setup.lock").write_text("")
+        self.lay.data.chmod(0o500)
+        self.addCleanup(self.lay.data.chmod, 0o700)
+        result = self.setup()
+        self.assertEqual(result.code, 1)
+        self.assertEqual(self.statuses(result)["copy"], "failed")
+        self.assertNotIn("wrapper", self.statuses(result))
+        self.assertFalse((self.lay.data / "bin").exists())
+        self.assertFalse(self.lay.claude.exists())
+        self.assertFalse((self.home / "Library/LaunchAgents").exists())
+
+    def test_a_failing_collector_step_does_not_stop_the_statusline(self) -> None:
+        (self.home / "Library").mkdir()
+        (self.home / "Library/LaunchAgents").write_text("a file where a folder belongs")
+        result = self.setup()
+        statuses = self.statuses(result)
+        self.assertEqual((result.code, statuses["collector"], statuses["statusline"]), (1, "failed", "ok"))
+        self.assertIn("statusLine", self.read_settings())
+
+    def test_an_interrupted_swap_is_healed_by_the_next_run(self) -> None:
+        self.setup()
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 3\n")
+        real_rename = os.rename
+        calls = []
+
+        def flaky(src, dst):
+            calls.append(str(dst))
+            if len(calls) == 2:
+                raise OSError("power cut")
+            return real_rename(src, dst)
+
+        with mock.patch("tokentempo.installer.os.rename", side_effect=flaky):
+            broken = self.setup()
+        self.assertEqual(broken.code, 1)
+        self.assertFalse((self.lay.data / "app").exists())
+        self.assertEqual(len(list(self.lay.data.glob("app.old-*"))), 1)
+        healed = self.setup()
+        self.assertEqual(healed.code, 0)
+        warnings = [x for x in healed.lines if x.label == "copy" and x.status == "warning"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("restored the copy from an interrupted run", warnings[0].text)
+        self.assertEqual((self.lay.data / "app/src/tokentempo/mod.py").read_text(), "X = 3\n")
+        self.assertEqual(list(self.lay.data.glob("app.*-*")), [])
+
+    def test_leftover_new_and_old_folders_next_to_a_copy_are_removed(self) -> None:
+        self.setup()
+        (self.lay.data / "app.new-123").mkdir()
+        (self.lay.data / "app.new-123/x").write_text("x")
+        (self.lay.data / "app.old-124").mkdir()
+        self.setup()
+        self.assertEqual(list(self.lay.data.glob("app.*-*")), [])
+        self.assertTrue((self.lay.data / "app/src/cli.py").is_file())
+
+    def test_two_old_folders_without_a_copy_are_not_guessed(self) -> None:
+        self.lay.data.mkdir(parents=True)
+        (self.lay.data / "app.old-1").mkdir()
+        (self.lay.data / "app.old-2").mkdir()
+        result = self.setup()
+        self.assertEqual(result.code, 0)
+        self.assertFalse([x for x in result.lines if x.status == "warning"])
+        self.assertEqual(list(self.lay.data.glob("app.*-*")), [])
+
+    def test_a_second_setup_at_the_same_time_is_refused(self) -> None:
+        self.lay.data.mkdir(parents=True)
+        with locking.exclusive(self.lay.data / "setup.lock") as got:
+            self.assertTrue(got)
+            result = self.setup()
+        self.assertEqual(result.code, 1)
+        self.assertIn("failed (another setup is running)", [x.text for x in result.lines][-1].replace("setup: ", ""))
+        self.assertFalse((self.lay.data / "app").exists())
+
+
+class DryRunTest(InstallerTestCase):
+    def test_dry_run_writes_nothing_and_names_the_same_steps(self) -> None:
+        planned = self.setup(dry_run=True)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertEqual(self.runner.writes(), [])
+        self.assertEqual(self.bootstrap_calls, 0)
+        self.assertTrue(all(x.status.startswith("would") or x.status in ("ok", "") for x in planned.lines if x.label),
+                        [x.text for x in planned.lines])
+        real = self.setup()
+        labels = lambda r: sorted({x.label for x in r.lines if x.label})  # noqa: E731
+        self.assertEqual(labels(planned), labels(real))
+
+    def test_dry_run_does_not_create_the_data_folder(self) -> None:
+        self.setup(dry_run=True)
+        self.assertFalse(self.lay.data.exists())
+
+
+class OriginAndPythonTest(InstallerTestCase):
+    def test_a_folder_without_src_cli_is_not_an_origin_and_nothing_is_written(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        result = self.setup(origin=empty)
+        self.assertEqual(result.code, 1)
+        self.assertIn(f"failed (not an origin: {empty}", " ".join(x.text for x in result.lines))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_without_origin_and_record_the_copy_cannot_choose(self) -> None:
+        result = self.setup(origin=None, running_core=self.lay.data / "app")
+        self.assertEqual(result.code, 1)
+        self.assertIn("failed (give --origin)", " ".join(x.text for x in result.lines))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_the_origin_comes_from_the_record_when_the_core_runs_from_the_copy(self) -> None:
+        self.setup()
+        result = self.setup(origin=None, running_core=self.lay.data / "app")
+        self.assertEqual(result.code, 0)
+        self.assertEqual(self.record()["origin_path"], str(self.origin.resolve()))
+
+    def test_the_running_core_outside_the_data_folder_is_the_origin(self) -> None:
+        result = self.setup(origin=None, running_core=self.origin)
+        self.assertEqual(result.code, 0)
+        self.assertEqual(self.record()["origin_path"], str(self.origin.resolve()))
+
+    def test_no_usable_python_fails_before_anything_is_written(self) -> None:
+        result = self.setup(candidates=[str(self.root / "missing/python3")])
+        self.assertEqual(result.code, 1)
+        self.assertIn("Python 3.9+ not found", " ".join(x.text for x in result.lines))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_the_first_python_that_passes_the_probe_is_chosen(self) -> None:
+        self.setup(probe=lambda path: path == self.pythons[1])
+        self.assertEqual(self.record()["python"], self.pythons[1])
+        self.assertNotIn(self.pythons[0], (self.lay.data / "bin/tokentempo").read_text())
+
+
+class TrustTest(InstallerTestCase):
+    """The owner and the group are parameters, so a foreign owner can be simulated by this user."""
+
+    def test_a_foreign_owner_of_the_origin_is_refused(self) -> None:
+        result = self.setup(uid=os.getuid() + 12345)
+        self.assertEqual(result.code, 1)
+        self.assertIn("failed (origin not trusted:", " ".join(x.text for x in result.lines))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_a_folder_writable_for_a_foreign_group_is_refused(self) -> None:
+        self.origin.chmod(0o775)
+        result = self.setup(admin_gid=os.getgid() + 1)
+        self.assertEqual(result.code, 1)
+        self.assertIn("origin not trusted", " ".join(x.text for x in result.lines))
+
+    def test_the_origin_itself_must_not_be_group_writable_even_for_admin(self) -> None:
+        self.origin.chmod(0o775)
+        result = self.setup(admin_gid=os.getgid())
+        self.assertEqual(result.code, 1)
+
+    def test_a_parent_writable_for_admin_is_accepted(self) -> None:
+        parent = self.root / "shared"
+        parent.mkdir()
+        origin = self.make_origin(parent / "clone")
+        parent.chmod(0o775)
+        result = self.setup(origin=origin, admin_gid=os.getgid())
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+
+    def test_a_parent_writable_for_a_foreign_group_is_refused(self) -> None:
+        parent = self.root / "shared"
+        parent.mkdir()
+        origin = self.make_origin(parent / "clone")
+        parent.chmod(0o775)
+        self.assertEqual(self.setup(origin=origin, admin_gid=os.getgid() + 1).code, 1)
+
+    def test_a_folder_writable_for_everybody_is_refused(self) -> None:
+        self.origin.chmod(0o777)
+        self.assertEqual(self.setup().code, 1)
+
+    def test_a_group_writable_source_file_is_refused(self) -> None:
+        (self.origin / "src/tokentempo/mod.py").chmod(0o664)
+        self.assertEqual(self.setup(admin_gid=os.getgid()).code, 1)
+
+    def test_the_trust_is_checked_on_the_resolved_path(self) -> None:
+        shared = self.root / "shared"
+        shared.mkdir()
+        real = self.make_origin(shared / "clone")
+        shared.chmod(0o777)
+        link = self.root / "link"
+        link.symlink_to(real)
+        self.assertEqual(self.setup(origin=link).code, 1)
+
+    def test_a_python_in_a_group_writable_folder_is_not_written_into_the_wrapper(self) -> None:
+        (self.root / "py1").chmod(0o775)
+        result = self.setup(admin_gid=os.getgid() + 1)
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        wrapper = (self.lay.data / "bin/tokentempo").read_text()
+        self.assertNotIn(self.pythons[0], wrapper)
+        self.assertIn(self.pythons[1], wrapper)
+        self.assertEqual(self.record()["python"], self.pythons[1])
+
+
+class WrapperTest(InstallerTestCase):
+    def run_wrapper(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["/bin/bash", str(self.lay.wrapper), *args], capture_output=True, text=True)
+
+    def fake_cli_python(self, folder: str) -> str:
+        path = self.make_python(self.root / folder)
+        Path(path).write_text('#!/bin/sh\necho "py:$0 core:$1 arg:$2"\n')
+        return path
+
+    def test_the_wrapper_starts_the_copy_with_the_first_python_that_exists(self) -> None:
+        good = self.fake_cli_python("good")
+        self.setup(candidates=[self.pythons[0], good], probe=lambda p: True)
+        os.remove(self.pythons[0])
+        out = self.run_wrapper("statusline")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"core:{self.lay.data}/app/src/cli.py arg:statusline", out.stdout)
+        self.assertIn(f"py:{good}", out.stdout)
+
+    def test_without_any_python_the_wrapper_ends_with_127_and_a_message(self) -> None:
+        self.setup()
+        for path in self.pythons:
+            os.remove(path)
+        out = self.run_wrapper("statusline")
+        self.assertEqual(out.returncode, 127)
+        self.assertIn("no Python 3.9+ found", out.stderr)
+
+    def test_a_clone_origin_never_reads_the_clone_at_run_time(self) -> None:
+        self.setup()
+        self.assertNotIn(str(self.origin), self.lay.wrapper.read_text())
+
+    def test_paths_with_special_characters_are_quoted(self) -> None:
+        self.lay = installer.Layout(self.home, self.root / 'da"ta $x`y', self.lay.claude)
+        self.setup(candidates=[self.make_python(self.root / "p z")])
+        out = subprocess.run(["/bin/bash", "-n", str(self.lay.wrapper)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('da\\"ta \\$x\\`y', self.lay.wrapper.read_text())
+
+    def test_the_wrapper_is_replaced_atomically_with_its_final_mode(self) -> None:
+        seen = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            if str(dst) == str(self.lay.wrapper):
+                seen.append((stat.S_IMODE(os.stat(src).st_mode), Path(src).read_text(), Path(src).parent))
+            return real_replace(src, dst)
+
+        with mock.patch("tokentempo.installer.os.replace", side_effect=spy):
+            self.setup()
+        self.assertEqual(len(seen), 1)
+        mode, text, parent = seen[0]
+        self.assertEqual(mode, 0o755)
+        self.assertTrue(text.endswith("exit 127\n"))
+        self.assertEqual(parent, self.lay.wrapper.parent)
+        self.assertEqual(self.lay.wrapper.read_text(), text)
+
+
+class StatuslineTest(InstallerTestCase):
+    def chain(self) -> str:
+        path = self.lay.data / "config.json"
+        return json.loads(path.read_text()).get("chain_statusline_command", "") if path.exists() else ""
+
+    def test_a_foreign_statusline_is_chained(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": "other.sh"}, "keep": 1})
+        result = self.setup()
+        self.assertEqual(self.chain(), "other.sh")
+        self.assertIn("chained: other.sh", [x.text for x in result.lines if x.label == "statusline"][0])
+        self.assertEqual(self.read_settings()["keep"], 1)
+        self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
+        self.assertEqual((self.lay.claude / "settings.json.bak-tokentempo").read_text().count("other.sh"), 1)
+
+    def test_a_foreign_statusline_that_only_mentions_tokentempo_is_chained(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": "echo tokentempo-fan | cat"}})
+        self.setup()
+        self.assertEqual(self.chain(), "echo tokentempo-fan | cat")
+
+    def test_an_own_statusline_at_another_place_is_replaced_never_chained(self) -> None:
+        self.settings({"statusLine": {"type": "command",
+                                      "command": "'/old-home/Library/Application Support/tokentempo/bin/tokentempo' statusline"}})
+        result = self.setup()
+        self.assertEqual(self.chain(), "")
+        self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
+        self.assertEqual([x.status for x in result.lines if x.label == "statusline"], ["ok"])
+
+    def test_an_own_statusline_under_a_custom_data_folder_stays_unchanged(self) -> None:
+        self.lay = installer.Layout(self.home, self.root / "x/foo", self.lay.claude)
+        self.setup()
+        self.assertEqual(self.read_settings()["statusLine"]["command"], f"'{self.root}/x/foo/bin/tokentempo' statusline")
+        result = self.setup()
+        self.assertEqual(self.statuses(result)["statusline"], "unchanged")
+        self.assertEqual(self.chain(), "")
+
+    def test_the_home_variable_form_of_the_own_wrapper_stays_unchanged(self) -> None:
+        self.lay = installer.Layout(self.home, self.home / "daten", self.lay.claude)
+        for form in ("$HOME", "${HOME}", "~"):
+            self.settings({"statusLine": {"type": "command", "command": f'"{form}/daten/bin/tokentempo" statusline'}})
+            result = self.setup()
+            self.assertEqual(self.statuses(result)["statusline"], "unchanged", form)
+            self.assertEqual(self.chain(), "", form)
+
+    def test_a_command_exactly_in_wrote_counts_as_own(self) -> None:
+        self.setup()
+        self.settings({"statusLine": {"type": "command", "command": "weird wrapper call"}})
+        record = self.record()
+        record["wrote"]["statusline"] = "weird wrapper call"
+        (self.lay.data / "install.json").write_text(json.dumps(record))
+        result = self.setup()
+        self.assertEqual(self.statuses(result)["statusline"], "unchanged")
+        self.assertEqual(self.read_settings()["statusLine"]["command"], "weird wrapper call")
+
+    def test_settings_json_cases(self) -> None:
+        for content, failed in (("", False), ("   \n", False), (None, False), ("{kaputt", True), ("[1]", True)):
+            with self.subTest(content=content):
+                shutil.rmtree(self.lay.claude, ignore_errors=True)
+                self.lay.claude.mkdir(parents=True)
+                if content is not None:
+                    (self.lay.claude / "settings.json").write_text(content)
+                result = self.setup()
+                if failed:
+                    self.assertEqual((result.code, self.statuses(result)["statusline"]), (1, "failed"))
+                    self.assertEqual((self.lay.claude / "settings.json").read_text(), content)
+                    self.assertFalse((self.lay.claude / "settings.json.bak-tokentempo").exists())
+                else:
+                    self.assertEqual(result.code, 0)
+                    self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
+
+    def test_a_broken_settings_file_does_not_stop_the_other_steps(self) -> None:
+        self.settings({})
+        (self.lay.claude / "settings.json").write_text("{kaputt")
+        result = self.setup()
+        self.assertEqual(self.statuses(result)["collector"], "ok")
+
+    def test_a_statusline_without_a_command_is_replaced(self) -> None:
+        self.settings({"statusLine": {"type": "text"}})
+        self.setup()
+        self.assertEqual(self.chain(), "")
+        self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
+
+    def test_takeover_of_the_statusline_written_by_install_sh(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
+        result = self.setup()
+        self.assertEqual(self.statuses(result)["statusline"], "unchanged")
+        self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
+        down = self.teardown()
+        self.assertEqual(self.statuses(down)["statusline"], "ok")
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_no_takeover_when_a_record_already_exists(self) -> None:
+        self.setup(no_statusline=True)
+        self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
+        self.setup()
+        self.assertEqual(self.record()["wrote"], {})
+
+
+class TeardownTest(InstallerTestCase):
+    def test_teardown_removes_what_setup_wrote(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
+        self.setup()
+        result = self.teardown()
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        self.assertEqual(self.read_settings()["statusLine"]["command"], "other.sh")
+        self.assertIn("restored: other.sh", [x.text for x in result.lines if x.label == "statusline"][0])
+        data = self.lay.data
+        for gone in ("app", "bin", "install.json"):
+            self.assertFalse((data / gone).exists(), gone)
+        self.assertFalse((self.home / f"Library/LaunchAgents/{LABEL}.plist").exists())
+        self.assertFalse(self.runner.loaded)
+
+    def test_without_a_previous_statusline_the_entry_is_removed(self) -> None:
+        self.setup()
+        self.assertEqual(self.statuses(self.teardown())["statusline"], "ok")
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_data_stays_without_purge(self) -> None:
+        self.setup()
+        (self.lay.data / "history.sqlite3").write_text("x")
+        result = self.teardown()
+        self.assertTrue((self.lay.data / "history.sqlite3").exists())
+        text = "\n".join(x.text for x in result.lines)
+        self.assertIn(str(self.lay.data), text)
+        self.assertIn(str(self.lay.bundle), text)
+
+    def test_a_foreign_statusline_with_tokentempo_in_its_command_is_kept(self) -> None:
+        self.setup(no_statusline=True)
+        command = "echo tokentempo is great"
+        self.settings({"statusLine": {"type": "command", "command": command}})
+        result = self.teardown()
+        line = [x for x in result.lines if x.label == "statusline"][0]
+        self.assertEqual((line.status, line.detail), ("kept", "not ours"))
+        self.assertEqual(self.read_settings()["statusLine"]["command"], command)
+
+    def test_an_equivalent_statusline_that_setup_did_not_write_is_kept_with_a_record(self) -> None:
+        self.setup(no_statusline=True)
+        self.settings({"statusLine": {"type": "command", "command": self.own_command()}})
+        self.assertEqual(self.statuses(self.teardown())["statusline"], "kept")
+
+    def test_without_a_record_an_equivalent_statusline_is_ours(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": self.own_command()}})
+        self.assertEqual(self.statuses(self.teardown())["statusline"], "ok")
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_teardown_twice_and_without_setup_changes_nothing(self) -> None:
+        empty = self.teardown()
+        self.assertEqual(empty.code, 0)
+        self.assertFalse(self.lay.data.exists())
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertTrue(all(x.status in ("unchanged", "skipped") for x in empty.lines if x.label),
+                        [x.text for x in empty.lines])
+        self.setup()
+        self.teardown()
+        again = self.teardown()
+        self.assertEqual(again.code, 0)
+        self.assertTrue(all(x.status in ("unchanged", "skipped") for x in again.lines if x.label),
+                        [x.text for x in again.lines])
+
+    def test_purge_removes_data_the_app_and_its_folders(self) -> None:
+        self.setup()
+        app_id = "io.github.muellerei.tokentempo"
+        extra = [self.home / "Library" / sub / app_id for sub in ("Application Support", "WebKit", "Caches")]
+        prefs = self.home / f"Library/Preferences/{app_id}.plist"
+        for folder in (self.lay.bundle / "Contents", *extra):
+            folder.mkdir(parents=True)
+        prefs.parent.mkdir(parents=True, exist_ok=True)
+        prefs.write_text("<plist/>")
+        result = self.teardown(purge=True)
+        for gone in (self.lay.data, self.lay.bundle, prefs, *extra):
+            self.assertFalse(gone.exists(), gone)
+            self.assertIn(str(gone), "\n".join(x.text for x in result.lines))
+
+    def test_purge_refuses_a_data_folder_that_contains_the_home(self) -> None:
+        self.lay = installer.Layout(self.home, self.home, self.lay.claude)
+        (self.home / "important").write_text("x")
+        result = self.teardown(purge=True)
+        self.assertEqual(result.code, 1)
+        self.assertTrue((self.home / "important").exists())
+
+    def test_the_login_item_is_unregistered_through_the_app(self) -> None:
+        exe = self.lay.bundle / "Contents/MacOS/tokentempo-app"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("")
+        exe.chmod(0o755)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["login item"], "ok")
+        self.assertIn([str(exe), "--unregister-login-item"], self.runner.calls)
+
+    def test_a_failed_unregister_is_a_warning_with_the_manual_hint_and_code_0(self) -> None:
+        exe = self.lay.bundle / "Contents/MacOS/tokentempo-app"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("")
+        exe.chmod(0o755)
+        self.runner.unregister_rc = 1
+        result = self.teardown()
+        line = [x for x in result.lines if x.label == "login item"][0]
+        self.assertEqual((result.code, line.status), (0, "warning"))
+        self.assertIn("System Settings", line.text)
+        self.assertTrue(line.err)
+
+    def test_a_deleted_app_that_ran_once_still_gets_the_hint_even_with_purge(self) -> None:
+        marker = self.home / "Library/Application Support/io.github.muellerei.tokentempo/first-run-done"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("")
+        result = self.teardown(purge=True)
+        self.assertIn("System Settings", "\n".join(x.text for x in result.lines if x.err))
+        self.assertFalse(marker.exists())
+
+    def test_no_hint_when_the_app_never_ran(self) -> None:
+        self.assertNotIn("System Settings", "\n".join(x.text for x in self.teardown().lines))
+
+    def test_a_running_app_is_asked_to_quit_first(self) -> None:
+        self.runner.app_running = True
+        self.teardown()
+        self.assertTrue(any(c[0] == "osascript" and 'io.github.muellerei.tokentempo" to quit' in c[-1]
+                            for c in self.runner.calls))
+
+    def test_no_quit_when_the_app_is_not_running(self) -> None:
+        self.teardown()
+        self.assertFalse([c for c in self.runner.calls if c[0] in ("osascript", "pkill")])
+
+    def test_a_failing_bootout_is_a_warning_with_code_0(self) -> None:
+        self.setup()
+        self.runner.bootout_rc = 5
+        result = self.teardown()
+        self.assertEqual((result.code, self.statuses(result)["collector"]), (0, "warning"))
+
+    def test_dry_run_changes_nothing(self) -> None:
+        self.setup()
+        before = snapshot(self.home)
+        calls = len(self.runner.calls)
+        result = self.teardown(dry_run=True)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual([c for c in self.runner.calls[calls:] if c[0] != "pgrep" and c[1:2] != ["print"]], [])
+        self.assertIn("would remove", [x.status for x in result.lines])
+
+    def test_teardown_is_refused_while_a_setup_runs(self) -> None:
+        self.setup()
+        with locking.exclusive(self.lay.data / "setup.lock") as got:
+            self.assertTrue(got)
+            result = self.teardown()
+        self.assertEqual(result.code, 1)
+        self.assertTrue((self.lay.data / "app").exists())
+
+
+class TeardownFromTheCopyTest(unittest.TestCase):
+    """The real thing: teardown runs from the copy it deletes and must still end with its full output."""
+
+    def test_teardown_from_the_copy_ends_with_0_and_full_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            repo = Path(__file__).resolve().parent.parent
+            shims = root / "shims"
+            shims.mkdir()
+            for name in ("launchctl", "pgrep"):
+                (shims / name).write_text("#!/bin/sh\nexit 1\n")
+                (shims / name).chmod(0o755)
+            env = {"HOME": str(home), "PATH": f"{shims}:/usr/bin:/bin"}
+            first = subprocess.run([sys.executable, str(repo / "src/cli.py"), "setup", "--origin", str(repo),
+                                    "--core-only"], env=env, capture_output=True, text=True)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            data = home / "Library/Application Support/tokentempo"
+            copy_cli = data / "app/src/cli.py"
+            self.assertTrue(copy_cli.is_file())
+            done = subprocess.run([sys.executable, str(copy_cli), "teardown"], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertFalse((data / "app").exists())
+            self.assertFalse((data / "bin").exists())
+            self.assertIn("install.json ok", done.stdout)
+            self.assertIn("data:", done.stdout)
+
+
+class LayoutTest(unittest.TestCase):
+    def test_the_layout_does_not_create_the_data_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": str(Path(tmp) / "x")}):
+                lay = installer.layout(Path(tmp))
+            self.assertEqual(lay.data, Path(tmp) / "x")
+            self.assertFalse((Path(tmp) / "x").exists())
+
+    def test_claude_config_dir_moves_the_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path(tmp) / "cc")}):
+                self.assertEqual(installer.layout(Path(tmp)).claude, Path(tmp) / "cc")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -47,6 +47,30 @@ class InstallTest(unittest.TestCase):
         self.assertIn("Unknown option", result.stdout + result.stderr)
         self.assertFalse((self.home / "Library").exists())
 
+    def test_a_failing_launchctl_bootstrap_warns_and_still_ends_with_0(self) -> None:
+        (self.env_shim("launchctl")).write_text('#!/bin/sh\n[ "$1" = bootstrap ] && exit 5\nexit 0\n')
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not schedule the collector", result.stderr)
+
+    def env_shim(self, name: str) -> Path:
+        return Path(self.env["PATH"].split(":")[0]) / name
+
+    def test_dry_run_writes_nothing(self) -> None:
+        env = {**self.env, "PYTHONDONTWRITEBYTECODE": "1"}  # Apple's Python caches below ~/Library
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "--dry-run"], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertIn("would write", result.stdout)
+
+    def test_a_second_run_changes_nothing_and_does_not_reload_the_collector(self) -> None:
+        self.install()
+        before = self.launchctl_log.read_text()
+        self.install()
+        added = self.launchctl_log.read_text()[len(before):]
+        self.assertNotIn("bootstrap", added)
+        self.assertNotIn("bootout", added)
+
     def core_only(self) -> subprocess.CompletedProcess:
         return subprocess.run(["/bin/bash", str(SCRIPT), "--core-only"],
                               env=self.env, capture_output=True, text=True, check=True)
@@ -61,7 +85,7 @@ class InstallTest(unittest.TestCase):
         self.core_only()
         self.assertEqual((data / "config.json").read_text(), '{"language": "de"}')
         self.assertEqual((data / "state.db").read_text(), "history")
-        self.assertTrue((data / "app/cli.py").is_file())
+        self.assertTrue((data / "app/src/cli.py").is_file())
         self.assertTrue(os.access(data / "bin/tokentempo", os.X_OK))
         self.assertFalse((self.home / "Library/LaunchAgents").exists(), "no collector in core-only mode")
         self.assertFalse(self.launchctl_log.exists())

@@ -47,13 +47,18 @@ class UninstallTest(unittest.TestCase):
         r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
         return r.stdout
 
+    def combined_run(self, *args: str) -> str:
+        env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", RUNNING: ""}
+        r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
+        return r.stdout + r.stderr
+
     def stderr_of_run(self, *args: str) -> str:
         env = {"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", RUNNING: ""}
         r = subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True)
         return r.stderr
 
     def test_without_purge_the_login_item_goes_and_app_and_data_stay(self) -> None:
-        out = self.run_script()
+        out = self.combined_run()
         self.assertTrue(self.app.exists())
         self.assertTrue(self.data.exists())
         self.assertIn("login item", out)
@@ -122,7 +127,7 @@ class UninstallTest(unittest.TestCase):
             self.assertIn(str(d), out)
 
     def test_purge_removes_app_and_data_too(self) -> None:
-        out = self.run_script("--purge")
+        out = self.combined_run("--purge")
         self.assertFalse(self.app.exists())
         self.assertFalse(self.data.exists())
         self.assertIn("login item", out)

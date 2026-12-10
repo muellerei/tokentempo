@@ -32,6 +32,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "statusline": {"ok": OK, "missing": WARNING},
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
+    "install": {"ok": OK, "missing": WARNING},
 }
 CHECKS = tuple(CODES)
 UNREADABLE = "unreadable"  # any check can end this way (see ``_run_check``); texts: doctor.unreadable[.fix]
@@ -50,8 +51,7 @@ class Context:
     def build(cls, home: Optional[Path] = None, now: Optional[float] = None,
               config: Optional[Config] = None) -> "Context":
         home = Path(home) if home is not None else Path.home()
-        override = os.environ.get("CLAUDE_CONFIG_DIR")  # as guard.user_agents_dir
-        claude_dir = Path(override).expanduser() if override else home / ".claude"
+        claude_dir = paths.claude_dir(home)
         settings_path = claude_dir / "settings.json"
         settings = read_json(settings_path, default=None)
         return cls(home, claude_dir, time.time() if now is None else now, config or load_config(), settings_path,
@@ -172,6 +172,14 @@ def check_skill(ctx: Context) -> Dict[str, Any]:
     return _result("skill", "ok" if link.exists() else "missing")  # exists() follows the link: a dangling one is missing
 
 
+def check_install(ctx: Context) -> Dict[str, Any]:
+    record = read_json(paths.data_dir() / "install.json", default=None)
+    if not isinstance(record, dict):
+        return _result("install", "missing")
+    origin = record.get("origin")
+    return _result("install", "ok", origin=origin if origin in ("clone", "homebrew") else "unknown")
+
+
 def _last_log_ts() -> Optional[float]:
     stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
               if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
@@ -193,7 +201,8 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 
 
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
-                    "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log}
+                    "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
+                    "install": check_install}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:

@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import benchmark, budget, costs, doctor as doctor_module, guardstats, paths
+from . import benchmark, budget, costs, doctor as doctor_module, guardstats, installer, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
@@ -529,6 +529,18 @@ def doctor(as_json: bool = False, home: Optional[Path] = None, now: Optional[flo
     text = (json.dumps(doctor_module.localized(data, t), ensure_ascii=False) if as_json
             else doctor_module.format_table(data, t))
     return (1 if data["status"] == doctor_module.ERROR else 0), text
+
+
+def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: bool = False,
+          dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:
+    """`tokentempo setup`: the origin is where this core runs from, unless that is the copy itself."""
+    return installer.setup(installer.layout(home), origin=Path(origin) if origin else None,
+                           running_core=Path(__file__).resolve().parents[2], no_statusline=no_statusline,
+                           core_only=core_only, dry_run=dry_run, bootstrap=lambda: bootstrap())
+
+
+def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:
+    return installer.teardown(installer.layout(home), purge=purge, dry_run=dry_run)
 
 
 def costs_baseline(force: bool = False, now: Optional[float] = None) -> "tuple[int, str]":

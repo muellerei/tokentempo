@@ -4,22 +4,33 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 APP_NAME = "tokentempo"
 
 
-def data_dir() -> Path:
-    """Return the per-user data directory, creating it if needed.
+def data_path(home: Optional[Path] = None) -> Path:
+    """The per-user data directory without creating it (setup and teardown plan with it).
 
     Can be overridden with TOKENTEMPO_HOME (used by tests).
     """
     override = os.environ.get("TOKENTEMPO_HOME")
     if override:
-        path = Path(override).expanduser()
-    else:
-        path = Path.home() / "Library" / "Application Support" / APP_NAME
+        return Path(override).expanduser()
+    return (home if home is not None else Path.home()) / "Library" / "Application Support" / APP_NAME
+
+
+def data_dir() -> Path:
+    """Return the per-user data directory, creating it if needed."""
+    path = data_path()
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def claude_dir(home: Optional[Path] = None) -> Path:
+    """Claude Code's configuration folder: CLAUDE_CONFIG_DIR if set, else ``~/.claude``."""
+    override = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(override).expanduser() if override else (home if home is not None else Path.home()) / ".claude"
 
 
 def state_file() -> Path:

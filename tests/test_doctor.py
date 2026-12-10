@@ -113,6 +113,26 @@ class HookTests(DoctorTestCase):
         self.assertEqual(self.check("hook")["status"], "ok")
 
 
+class InstallRecordTests(DoctorTestCase):
+    def test_without_a_record_it_is_a_warning(self) -> None:
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "missing"))
+
+    def test_with_a_record_it_is_ok_and_names_the_origin(self) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"version": 1, "origin": "clone"}))
+        result = self.check("install")
+        self.assertEqual((result["status"], result["detail"]["origin"]), ("ok", "clone"))
+
+    def test_a_foreign_origin_value_is_not_shown(self) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"origin": FOREIGN}))
+        self.assertNotIn(FOREIGN, json.dumps(self.check("install")))
+
+    def test_the_check_writes_nothing(self) -> None:
+        before = sorted(p.name for p in paths.data_dir().iterdir())
+        self.check("install")
+        self.assertEqual(sorted(p.name for p in paths.data_dir().iterdir()), before)
+
+
 class PermissionTests(DoctorTestCase):
     def allow(self, *entries: str) -> None:
         self.settings({"permissions": {"allow": list(entries)}})

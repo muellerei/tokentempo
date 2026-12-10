@@ -28,8 +28,8 @@ ALLOWED = [
     ("docs/installation.md", "> TokenTempo"),
     ("docs/installation.md", 'as "TokenTempo"'),
     ("docs/features.md", "> TokenTempo"),
-    ("uninstall.sh", 'APP_BUNDLE="$HOME/Applications/TokenTempo.app"'),
-    ("uninstall.sh", "remove TokenTempo under System Settings"),
+    ("src/tokentempo/installer.py", '"TokenTempo.app"'),
+    ("src/tokentempo/installer.py", "remove TokenTempo under System Settings"),
     # window title, menu bar, app menu, notification title, tray text and tooltip
     ("app/src-tauri/tauri.conf.json", '"productName": "TokenTempo"'),
     ("app/src-tauri/tauri.conf.json", '"title": "TokenTempo"'),

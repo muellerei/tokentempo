@@ -267,7 +267,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       p.push(`<text x="${x0 + w / 2}" y="${y(v) - 3}" text-anchor="middle" style="fill:var(--fg)">${kind === "estimated" ? "~" : ""}${Math.round(v)}</text>`);
       p.push(`<text x="${x0 + w / 2}" y="${H - 6}" text-anchor="middle">${lab}</text>`);
     });
-    const notes = ["Gestrichelter Balken: Prognose für diese Woche."];
+    const notes = [fc.status === "early" ? "Diese Woche: Prognose folgt, dann als gestrichelter Balken." : "Gestrichelter Balken: Prognose für diese Woche."];
     if (weeks.some(w => w[2])) notes.push("Schraffiert: geschätzt aus deinem Claude-Code-Verlauf, ohne Nutzung in claude.ai und der Desktop-App. Echte Wochen ersetzen die Schätzung nach und nach.");
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Endstand der letzten Wochen">${p.join("")}</svg><p class="note">${notes.join(" ")}</p>`;
   }
@@ -470,7 +470,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const BADGE_MODES = { off: "Aus", alert: "Nur bei Handlungsbedarf", arrow: "Nur Pfeil", full: "Pfeil und Prozent" };
   const TRAY_PARTS = { arrow: "Richtungspfeil", used: "Verbrauch", forecast: "Prognose beim Reset", five: "5-Stunden-Wert (wenn vorhanden)" };
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "19";
+  const APP_VERSION = "20";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";

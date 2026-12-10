@@ -277,7 +277,10 @@ def weeks_chart(t: Translator, fc: Forecast) -> str:
         parts.append(f'<text x="{x0 + w / 2:.1f}" y="{y(value) - 3:.1f}" text-anchor="middle" '
                      f'style="fill:var(--fg)">{"~" if kind == "estimated" else ""}{round(value)}</text>')
         parts.append(f'<text x="{x0 + w / 2:.1f}" y="{height - 6}" text-anchor="middle">{_e(label)}</text>')
-    note = f'<p class="note">{_e(t("history.estimated"))}</p>' if fc.estimated_weeks else ""
+    notes = [t("history.early" if fc.status == "early" else "history.current")]
+    if fc.estimated_weeks:
+        notes.append(t("history.estimated"))
+    note = f'<p class="note">{_e(" ".join(notes))}</p>'
     return f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{_e(t("history"))}">{"".join(parts)}</svg>{note}'
 
 

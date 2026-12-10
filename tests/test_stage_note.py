@@ -10,7 +10,7 @@ from helpers import TempHomeTestCase  # noqa: F401  (puts src on the path)
 
 from tokentempo.forecast import Forecast
 from tokentempo.i18n import STRINGS, Translator
-from tokentempo.render import stage_note
+from tokentempo.render import stage_note, weeks_chart
 
 
 def fc(point=80.0, high=95.0, status="room") -> Forecast:
@@ -60,6 +60,34 @@ class StageNoteTests(unittest.TestCase):
                 for piece in re.split(r"\{[a-z]+\}", text):
                     if piece.strip():
                         self.assertIn(piece, js, f"{key}: {piece!r} missing in weektext.js")
+
+
+class WeeksChartNoteTests(unittest.TestCase):
+    def chart(self, lang="de", status="room", estimated=False) -> str:
+        week = fc(status=status)
+        week.past_weeks = [(1_700_000_000 + i * 604800, 70.0 + i) for i in range(3)]
+        week.estimated_weeks = [(1_700_000_000 - 604800, 60.0)] if estimated else []
+        return weeks_chart(Translator(lang), week)
+
+    def test_dashed_bar_and_its_sentence_come_together(self) -> None:
+        out = self.chart()
+        self.assertIn("stroke-dasharray", out)
+        self.assertIn("Gestrichelter Balken: Prognose für diese Woche.", out)
+        self.assertIn("Dashed bar: forecast for this week.", self.chart("en"))
+
+    def test_early_has_no_dashed_bar_but_says_the_forecast_follows(self) -> None:
+        out = self.chart(status="early")
+        self.assertNotIn("stroke-dasharray", out)
+        self.assertNotIn("Gestrichelter Balken", out)
+        self.assertIn("Diese Woche: Prognose folgt, dann als gestrichelter Balken.", out)
+        self.assertIn("This week: forecast follows, then as a dashed bar.", self.chart("en", status="early"))
+
+    def test_hatched_sentence_only_with_estimated_weeks_and_after_the_first_sentence(self) -> None:
+        self.assertNotIn("Schraffiert", self.chart())
+        out = self.chart(estimated=True)
+        self.assertLess(out.index("Gestrichelter Balken"), out.index("Schraffiert"))
+        early = self.chart(status="early", estimated=True)
+        self.assertLess(early.index("Prognose folgt"), early.index("Schraffiert"))
 
 
 if __name__ == "__main__":

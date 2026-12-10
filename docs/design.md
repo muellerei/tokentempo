@@ -26,7 +26,7 @@ Darunter eine Legende mit Werten und ein Satz zur Plan-Marke.
 - Verbrauch: dick, durchgezogen. Vor Messbeginn geschätzt: dünn, halbtransparent.
 - Plan (Rhythmus): gepunktet.
 - Prognose: gestrichelt, mit grauem Band.
-- Frühere Wochen: gemessen grau gefüllt, geschätzt schraffiert mit „~“, diese Woche gestrichelt.
+- Frühere Wochen: gemessen grau gefüllt, geschätzt schraffiert mit „~“, diese Woche gestrichelt, mit dem Satz dazu nur, wenn der Balken da ist; in der frühen Phase kein Balken, dafür „Prognose folgt“.
 
 ## Sprache
 

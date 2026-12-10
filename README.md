@@ -14,6 +14,8 @@ The menu bar item, the window, the Dock badge and the notifications come from th
 small Tauri shell around the interface. It only reads what `tokentempo json` returns and makes no network connection. Build
 it with `app/build.sh`.
 
+Terms such as factor, level, band and guard are defined in [GLOSSARY.md](GLOSSARY.md).
+
 German documentation (decisions, data sources, forecast logic, troubleshooting): [docs/README.md](docs/README.md).
 
 ## Features

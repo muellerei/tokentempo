@@ -47,6 +47,8 @@ ALLOWED = [
     ("app/ui/index.html", "die TokenTempo-App"),
     ("docs/einstellungen.md", "Menü „TokenTempo“"),
     ("docs/funktionen.md", "„TokenTempo > "),
+    # the glossary entry that defines the spelling rule
+    ("GLOSSARY.md", '"TokenTempo" is the Mac app'),
     # this file
     ("tests/test_naming.py", ""),
 ]

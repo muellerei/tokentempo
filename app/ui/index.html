@@ -14,13 +14,13 @@
   :root:not([data-theme="light"]) {
     --bg: #15181c; --surface: #23272d; --surface-2: #2b3037; --fg: #eceff2; --muted: #a1a9b3; --hair: #3a4048;
     --band: rgba(200, 210, 225, 0.16); --ok: #74b3ee; --warn: #f2a54a; --over: #eceff2; --over-fg: #15181c;
-    --focus: #74b3ee; color-scheme: dark;
+    --focus: #74b3ee; color-scheme: dark; --icon-filter: invert(1);
   }
 }
 :root[data-theme="dark"] {
   --bg: #15181c; --surface: #23272d; --surface-2: #2b3037; --fg: #eceff2; --muted: #a1a9b3; --hair: #3a4048;
   --band: rgba(200, 210, 225, 0.16); --ok: #74b3ee; --warn: #f2a54a; --over: #eceff2; --over-fg: #15181c;
-  --focus: #74b3ee; color-scheme: dark;
+  --focus: #74b3ee; color-scheme: dark; --icon-filter: invert(1);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -45,6 +45,8 @@ h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
 h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
 p { margin: 0; }
 .note { color: var(--muted); font-size: 12px; }
+/* The icon is black on transparent like the template icon; the dark schemes turn it white. */
+.previewicon canvas { width: 16px; height: 16px; vertical-align: -4px; margin: 0 4px; filter: var(--icon-filter, none); }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .banner { font-size: 12px; background: var(--surface-2); border: 1px dashed var(--hair); border-radius: 8px; padding: 8px 10px; }
 .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; padding: 3px 10px;
@@ -507,7 +509,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "23";
+  const APP_VERSION = "24";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
@@ -597,7 +599,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         ${radio("trayOnlyAlert", "always", txt("app.settings.always"), !settings.trayOnlyAlert)}
         ${radio("trayOnlyAlert", "alert", txt("app.settings.only_alert"), settings.trayOnlyAlert)}
       </fieldset>
-      <p class="note" id="trayPreview"></p>
+      <p class="note preview" id="trayPreview"><span id="trayPreviewPre"></span><span id="trayPreviewIcon" class="previewicon" hidden></span><span id="trayPreviewTitle"></span></p>
       <fieldset><legend>${txt("app.settings.click")}</legend>
         ${radio("trayClick", "popover", txt("app.settings.click_window"), settings.trayClick !== "menu")}
         ${radio("trayClick", "menu", txt("app.settings.click_menu"), settings.trayClick === "menu")}
@@ -618,7 +620,17 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       <span class="note">${txt("app.settings.footer", { version: APP_VERSION })}</span>
     </form>`;
     const form = dlg.querySelector("form");
-    const preview = () => { $("trayPreview").textContent = lastData ? txt("app.settings.preview", { title: trayTitle(lastData) || txt("app.settings.symbol_only") }) : ""; };
+    // Shows what the menu bar shows: the icon (the same drawing, as a canvas because the CSP allows no
+    // data: image in CSS) in front of the title, only when `trayLook` gives the item an icon.
+    const preview = () => {
+      const [before, after] = txt("app.settings.preview", { title: "\u0001" }).split("\u0001");
+      const look = lastData ? trayLook(lastData) : null;
+      $("trayPreviewPre").textContent = look ? before : "";
+      $("trayPreviewTitle").textContent = look ? (look.title || txt("app.settings.symbol_only")) + after : "";
+      const box = $("trayPreviewIcon");
+      box.hidden = !(look && look.icon);
+      box.replaceChildren(...(box.hidden ? [] : [paintTrayIcon(lastData.week || lastData.five)]));
+    };
     preview();
     form.onchange = async (ev) => {
       const t = ev.target;
@@ -692,7 +704,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return c.toDataURL("image/png");
   }
 
-  function drawTrayIcon(main) {
+  function drawTrayIcon(main) { return paintTrayIcon(main).toDataURL("image/png"); }
+
+  function paintTrayIcon(main) {
     // Template icon (black on transparent, macOS tints it): a mini pace bar with the
     // usage as fill and the plan as a tick, so the icon itself follows the data.
     const c = document.createElement("canvas"); c.width = c.height = 36;
@@ -700,7 +714,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     g.fillStyle = "#000"; g.strokeStyle = "#000";
     const x0 = 2.5, w = 31, y0 = 13, h = 10;
     g.lineWidth = 2; g.beginPath(); g.roundRect(x0, y0, w, h, 5); g.stroke();
-    if (!main) { g.font = "bold 16px sans-serif"; g.textAlign = "center"; g.fillText("?", 18, 11); return c.toDataURL("image/png"); }
+    if (!main) { g.font = "bold 16px sans-serif"; g.textAlign = "center"; g.fillText("?", 18, 11); return c; }
     const used = Math.max(0, Math.min(100, main.used)) / 100;
     if (used > 0) { g.beginPath(); g.roundRect(x0, y0, Math.max(h, w * used), h, 5); g.fill(); }
     if (main.target_now != null) {
@@ -708,7 +722,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       g.clearRect(tx - 2.5, y0 - 6, 5, h + 12);
       g.fillRect(tx - 1.25, y0 - 6, 2.5, h + 12);
     }
-    return c.toDataURL("image/png");
+    return c;
   }
 
   // ---------------------------------------------------------------- desktop app

@@ -17,7 +17,7 @@ function element(id) {
   const el = {
     id, innerHTML: "", textContent: "", hidden: false, open: false, title: "", className: "", children: [],
     onclick: null, onchange: null, style: {},
-    querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, appendChild() {}, addEventListener() {},
+    replaceChildren(...nodes) { el.children = nodes; }, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, appendChild() {}, addEventListener() {},
     showModal() { el.open = true; }, close() { el.open = false; },
   };
   return el;

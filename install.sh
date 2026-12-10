@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs tokentempo for the current macOS user: runs `tokentempo setup` from this clone.
-#   ./install.sh [--no-statusline] [--core-only] [--dry-run]
+#   ./install.sh [--no-statusline] [--guard] [--mcp] [--skill-link] [--core-only] [--dry-run]
+#   --guard, --mcp and --skill-link add the guard hook, the MCP server and the skill link (see `tokentempo setup`).
 #   --core-only only replaces the program files of an installed core (what the Mac app build runs).
 set -euo pipefail
 
@@ -8,8 +9,8 @@ SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 for arg in "$@"; do
   case "$arg" in
-    --no-statusline|--core-only|--dry-run) ;;
-    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    --no-statusline|--guard|--mcp|--skill-link|--core-only|--dry-run) ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done

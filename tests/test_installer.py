@@ -32,6 +32,32 @@ class FakeRunner:
         self.bootout_rc = 0
         self.app_running = False
         self.unregister_rc = 0
+        self.claude_missing = False
+        self.claude_add_rc = 0
+        self.claude_remove_rc = 0
+        self.claude_json: "Path | None" = None  # where the fake claude keeps its servers, like ~/.claude.json
+
+    def _claude(self, cmd):
+        if self.claude_missing:
+            return 127, ""
+        if cmd[1:3] == ["mcp", "add"]:
+            if self.claude_add_rc == 0 and self.claude_json is not None:
+                self._servers(lambda servers: servers.__setitem__(
+                    "tokentempo", {"type": "stdio", "command": cmd[-2], "args": [cmd[-1]], "env": {}}))
+            return self.claude_add_rc, ""
+        if cmd[1:3] == ["mcp", "remove"]:
+            if self.claude_remove_rc == 0 and self.claude_json is not None:
+                self._servers(lambda servers: servers.pop("tokentempo", None))
+            return self.claude_remove_rc, ""
+        return 0, ""
+
+    def _servers(self, change) -> None:
+        try:
+            data = json.loads(self.claude_json.read_text())
+        except (OSError, ValueError):
+            data = {}
+        change(data.setdefault("mcpServers", {}))
+        self.claude_json.write_text(json.dumps(data))
 
     def __call__(self, cmd, timeout: float = 30.0):
         cmd = list(cmd)
@@ -45,6 +71,8 @@ class FakeRunner:
             if cmd[1] == "bootout":
                 self.loaded = False
                 return self.bootout_rc, ""
+        if cmd[0] == "claude":
+            return self._claude(cmd)
         if cmd[0] == "pgrep":
             return (0 if self.app_running else 1), ""
         if cmd[0] == "osascript":
@@ -77,6 +105,7 @@ class InstallerTestCase(unittest.TestCase):
         self.lay = installer.Layout(self.home, self.home / "Library/Application Support/tokentempo",
                                     self.home / ".claude")
         self.runner = FakeRunner()
+        self.runner.claude_json = self.home / ".claude.json"
         self.origin = self.make_origin(self.root / "clone")
         self.pythons = [self.make_python(self.root / "py1"), self.make_python(self.root / "py2")]
         self.bootstrap_calls = 0
@@ -131,6 +160,25 @@ class InstallerTestCase(unittest.TestCase):
 
     def own_command(self) -> str:
         return f"'{self.lay.wrapper}' statusline"
+
+    def guard_command(self) -> str:
+        return f"B='{self.lay.wrapper}'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"
+
+    def agent_hooks(self) -> "list[str]":
+        return [h["command"] for e in self.read_settings().get("hooks", {}).get("PreToolUse", [])
+                if "Agent" in e.get("matcher", "").split("|") for h in e["hooks"]]
+
+    def servers(self) -> dict:
+        try:
+            return json.loads(self.runner.claude_json.read_text()).get("mcpServers", {})
+        except (OSError, ValueError):
+            return {}
+
+    def mcp_calls(self, verb: str) -> "list[list[str]]":
+        return [c for c in self.runner.calls if c[0] == "claude" and c[1:3] == ["mcp", verb]]
+
+    def link(self) -> Path:
+        return self.lay.claude / "skills" / "tokentempo"
 
 
 class SetupBasicsTest(InstallerTestCase):
@@ -1071,3 +1119,430 @@ class LayoutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardSwitchTest(InstallerTestCase):
+    HQ = ('B="$HOME/Library/Application Support/tokentempo/bin/tokentempo"; [ -x "$B" ] || exit 0; '
+          '"$B" guard || exit 0')
+
+    def agent_entry(self, command: str, matcher: str = "Agent") -> dict:
+        return {"matcher": matcher, "hooks": [{"type": "command", "timeout": 3, "command": command}]}
+
+    def test_the_hook_from_the_docs_is_written_and_remembered(self) -> None:
+        result = self.setup(guard=True)
+        self.assertEqual(self.statuses(result)["hook"], "ok")
+        self.assertEqual(self.read_settings()["hooks"]["PreToolUse"],
+                         [{"matcher": "Agent", "hooks": [{"type": "command", "timeout": 3,
+                                                          "command": self.guard_command()}]}])
+        self.assertEqual(self.record()["wrote"]["hook"], self.guard_command())
+
+    def test_without_the_switch_no_hook_and_no_permission(self) -> None:
+        self.setup()
+        self.assertNotIn("hooks", self.read_settings())
+        self.assertNotIn("permissions", self.read_settings())
+        self.setup(guard=True)
+        self.assertNotIn("permissions", self.read_settings())
+
+    def test_the_second_run_is_unchanged_and_writes_nothing(self) -> None:
+        self.setup(guard=True)
+        before = snapshot(self.home)
+        result = self.setup(guard=True, now=5000.0)
+        self.assertEqual(self.statuses(result)["hook"], "unchanged")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_foreign_hooks_and_other_events_stay(self) -> None:
+        foreign = self.agent_entry("other-guard.sh")
+        other_matcher = {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash-hook.sh"}]}
+        self.settings({"hooks": {"PreToolUse": [foreign, other_matcher], "Stop": [{"hooks": []}]},
+                       "theme": "dark"})
+        self.setup(guard=True)
+        settings = self.read_settings()
+        self.assertEqual(settings["hooks"]["PreToolUse"][:2], [foreign, other_matcher])
+        self.assertEqual(self.agent_hooks(), ["other-guard.sh", self.guard_command()])
+        self.assertEqual(settings["hooks"]["Stop"], [{"hooks": []}])
+        self.assertEqual(settings["theme"], "dark")
+
+    def test_the_home_form_of_hq_is_equivalent_and_not_remembered(self) -> None:
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(self.HQ)]}})
+        before = self.read_settings()
+        result = self.setup(guard=True, no_statusline=True)
+        self.assertEqual(self.statuses(result)["hook"], "unchanged")
+        self.assertEqual(self.read_settings(), before)
+        self.assertNotIn("hook", self.record()["wrote"])
+
+    def test_tilde_and_double_quotes_are_equivalent_too(self) -> None:
+        command = (f'B="~/{self.lay.wrapper.relative_to(self.home)}"; [ -x "$B" ] || exit 0; "$B" guard || exit 0')
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(command)]}})
+        self.assertEqual(self.statuses(self.setup(guard=True))["hook"], "unchanged")
+        self.assertEqual(self.agent_hooks(), [command])
+
+    def test_an_own_hook_at_another_place_is_replaced_never_doubled(self) -> None:
+        old = "B='/old/home/Library/tokentempo/bin/tokentempo'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(old)]}})
+        self.assertEqual(self.statuses(self.setup(guard=True))["hook"], "ok")
+        self.assertEqual(self.agent_hooks(), [self.guard_command()])
+
+    def test_a_foreign_hook_that_only_mentions_tokentempo_and_guard_is_not_equivalent(self) -> None:
+        foreign = self.agent_entry("echo tokentempo guard")
+        self.settings({"hooks": {"PreToolUse": [foreign]}})
+        self.setup(guard=True)
+        self.assertEqual(self.agent_hooks(), ["echo tokentempo guard", self.guard_command()])
+
+    def test_the_wrapper_without_the_exit_guard_is_not_equivalent(self) -> None:
+        bare = f"'{self.lay.wrapper}' guard"
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(bare)]}})
+        self.setup(guard=True)
+        self.assertEqual(self.agent_hooks(), [bare, self.guard_command()])
+
+    def test_a_hook_on_another_matcher_does_not_count(self) -> None:
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(self.guard_command(), matcher="Bash")]}})
+        self.setup(guard=True)
+        self.assertEqual(self.agent_hooks(), [self.guard_command()])
+
+    def test_a_broken_hooks_value_fails_and_leaves_the_file_alone(self) -> None:
+        for broken in ({"hooks": []}, {"hooks": {"PreToolUse": {}}}):
+            self.settings(broken)
+            raw = (self.lay.claude / "settings.json").read_bytes()
+            result = self.setup(guard=True, no_statusline=True)
+            self.assertEqual(self.statuses(result)["hook"], "failed")
+            self.assertEqual(result.code, 1)
+            self.assertEqual((self.lay.claude / "settings.json").read_bytes(), raw)
+
+    def test_a_broken_settings_file_fails_the_hook_but_not_the_rest(self) -> None:
+        self.lay.claude.mkdir(parents=True)
+        (self.lay.claude / "settings.json").write_text("{nope")
+        result = self.setup(guard=True, mcp=True)
+        self.assertEqual(self.statuses(result)["hook"], "failed")
+        self.assertEqual(self.statuses(result)["mcp"], "ok")
+        self.assertEqual((self.lay.claude / "settings.json").read_text(), "{nope")
+
+    def test_teardown_removes_only_our_hook_and_keeps_the_rest(self) -> None:
+        foreign = self.agent_entry("other-guard.sh")
+        self.settings({"hooks": {"PreToolUse": [foreign]}})
+        self.setup(guard=True)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["hook"], "ok")
+        self.assertEqual(self.read_settings()["hooks"], {"PreToolUse": [foreign]})
+
+    def test_teardown_drops_the_containers_it_emptied(self) -> None:
+        self.setup(guard=True)
+        self.teardown()
+        self.assertNotIn("hooks", self.read_settings())
+
+    def test_teardown_keeps_a_hook_that_setup_did_not_write(self) -> None:
+        self.setup()
+        self.settings({**self.read_settings(), "hooks": {"PreToolUse": [self.agent_entry(self.guard_command())]}})
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["hook"], "kept")
+        self.assertEqual(self.agent_hooks(), [self.guard_command()])
+
+    def test_teardown_keeps_a_hook_that_was_changed_after_setup(self) -> None:
+        self.setup(guard=True)
+        settings = self.read_settings()
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "/opt/tokentempo-fork/guard.sh guard"
+        self.settings(settings)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["hook"], "kept")
+        self.assertEqual(self.agent_hooks(), ["/opt/tokentempo-fork/guard.sh guard"])
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.setup()
+        before = snapshot(self.home)
+        result = self.setup(guard=True, dry_run=True)
+        self.assertEqual(self.statuses(result)["hook"], "would write")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_the_settings_follow_the_config_dir(self) -> None:
+        self.lay = installer.Layout(self.home, self.lay.data, self.root / "cfg")
+        self.setup(guard=True)
+        self.assertEqual(self.agent_hooks(), [self.guard_command()])
+        self.assertFalse((self.home / ".claude").exists())
+
+
+class McpSwitchTest(InstallerTestCase):
+    def own_entry(self, command=None) -> dict:
+        return {"type": "stdio", "command": command or str(self.lay.wrapper), "args": ["mcp"], "env": {}}
+
+    def put(self, entry) -> None:
+        self.runner.claude_json.write_text(json.dumps({"mcpServers": {"tokentempo": entry}, "keep": 1}))
+
+    def test_claude_mcp_add_is_called_with_the_wrapper(self) -> None:
+        result = self.setup(mcp=True)
+        self.assertEqual(self.statuses(result)["mcp"], "ok")
+        self.assertEqual(self.mcp_calls("add"),
+                         [["claude", "mcp", "add", "--scope", "user", "tokentempo", "--", str(self.lay.wrapper),
+                           "mcp"]])
+        self.assertTrue(self.record()["wrote"]["mcp"])
+
+    def test_the_output_names_what_the_server_tells_agents(self) -> None:
+        text = " ".join(x.text for x in self.setup(mcp=True).lines).lower()
+        self.assertIn("project paths", text)
+        self.assertIn("every connected agent", text)
+
+    def test_the_second_run_does_not_add_again(self) -> None:
+        self.setup(mcp=True)
+        result = self.setup(mcp=True, now=5000.0)
+        self.assertEqual(self.statuses(result)["mcp"], "unchanged")
+        self.assertEqual(len(self.mcp_calls("add")), 1)
+
+    def test_without_the_switch_claude_is_never_called(self) -> None:
+        self.setup()
+        self.assertFalse([c for c in self.runner.calls if c[0] == "claude"])
+
+    def test_without_claude_the_step_is_skipped_with_code_0(self) -> None:
+        self.runner.claude_missing = True
+        result = self.setup(mcp=True)
+        self.assertEqual(self.statuses(result)["mcp"], "skipped")
+        self.assertEqual(result.code, 0)
+        self.assertIn("claude mcp add", [x.text for x in result.lines if x.label == "mcp"][0])
+        self.assertNotIn("mcp", self.record()["wrote"])
+
+    def test_a_failing_add_is_failed_and_the_other_steps_run(self) -> None:
+        self.runner.claude_add_rc = 1
+        result = self.setup(mcp=True, guard=True, skill_link=True)
+        statuses = self.statuses(result)
+        self.assertEqual((statuses["mcp"], statuses["hook"], statuses["skill link"]), ("failed", "ok", "ok"))
+        self.assertEqual(result.code, 1)
+        self.assertNotIn("mcp", self.record()["wrote"])
+
+    def test_an_entry_with_a_foreign_command_is_kept(self) -> None:
+        self.put({"type": "stdio", "command": "/usr/local/bin/other", "args": ["mcp"]})
+        result = self.setup(mcp=True)
+        self.assertEqual(self.statuses(result)["mcp"], "kept")
+        self.assertIn("not ours", [x.text for x in result.lines if x.label == "mcp"][0])
+        self.assertEqual(self.mcp_calls("add"), [])
+        self.assertEqual(result.code, 0)
+
+    def test_the_wrapper_with_other_arguments_is_foreign(self) -> None:
+        self.put({"type": "stdio", "command": str(self.lay.wrapper), "args": ["serve"]})
+        self.assertEqual(self.statuses(self.setup(mcp=True))["mcp"], "kept")
+
+    def test_an_entry_that_is_not_an_object_is_foreign(self) -> None:
+        self.put("tokentempo mcp")
+        self.assertEqual(self.statuses(self.setup(mcp=True))["mcp"], "kept")
+
+    def test_an_own_entry_in_the_home_form_is_unchanged_and_not_remembered(self) -> None:
+        self.put(self.own_entry(f"$HOME/{self.lay.wrapper.relative_to(self.home)}"))
+        result = self.setup(mcp=True)
+        self.assertEqual(self.statuses(result)["mcp"], "unchanged")
+        self.assertEqual(self.mcp_calls("add"), [])
+        self.assertNotIn("mcp", self.record()["wrote"])
+
+    def test_an_own_entry_at_another_place_is_replaced(self) -> None:
+        self.put(self.own_entry("/old/home/Library/Application Support/tokentempo/bin/tokentempo"))
+        result = self.setup(mcp=True)
+        self.assertEqual(self.statuses(result)["mcp"], "ok")
+        self.assertEqual([len(self.mcp_calls("remove")), len(self.mcp_calls("add"))], [1, 1])
+        self.assertEqual(self.servers()["tokentempo"]["command"], str(self.lay.wrapper))
+
+    def test_other_servers_in_the_file_are_never_touched(self) -> None:
+        self.runner.claude_json.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "keep": 1}))
+        self.setup(mcp=True)
+        data = json.loads(self.runner.claude_json.read_text())
+        self.assertEqual((data["keep"], data["mcpServers"]["other"]), (1, {"command": "x"}))
+
+    def test_the_entry_is_found_under_the_config_dir(self) -> None:
+        cfg = self.root / "cfg"
+        cfg.mkdir()
+        self.lay = installer.Layout(self.home, self.lay.data, cfg)
+        self.runner.claude_json = cfg / ".claude.json"
+        self.setup(mcp=True)
+        self.assertEqual(self.statuses(self.setup(mcp=True, now=5000.0))["mcp"], "unchanged")
+        self.assertEqual(len(self.mcp_calls("add")), 1)
+
+    def test_dry_run_calls_no_add_and_writes_nothing(self) -> None:
+        self.setup()
+        before = snapshot(self.home)
+        result = self.setup(mcp=True, dry_run=True)
+        self.assertEqual(self.statuses(result)["mcp"], "would write")
+        self.assertEqual(self.mcp_calls("add"), [])
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_dry_run_without_claude_says_skipped(self) -> None:
+        self.runner.claude_missing = True
+        self.assertEqual(self.statuses(self.setup(mcp=True, dry_run=True))["mcp"], "skipped")
+
+    def test_teardown_removes_our_entry_through_claude(self) -> None:
+        self.setup(mcp=True)
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["mcp"], "ok")
+        self.assertEqual(self.mcp_calls("remove"),
+                         [["claude", "mcp", "remove", "--scope", "user", "tokentempo"]])
+        self.assertEqual(self.servers(), {})
+
+    def test_teardown_keeps_an_equivalent_entry_that_setup_did_not_write(self) -> None:
+        self.setup()
+        self.put(self.own_entry())
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["mcp"], "kept")
+        self.assertEqual(self.mcp_calls("remove"), [])
+
+    def test_teardown_keeps_an_entry_that_was_changed_after_setup(self) -> None:
+        self.setup(mcp=True)
+        self.put({"type": "stdio", "command": "/usr/local/bin/other", "args": ["mcp"]})
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["mcp"], "kept")
+        self.assertEqual(self.mcp_calls("remove"), [])
+
+    def test_teardown_without_an_entry_is_unchanged(self) -> None:
+        self.setup()
+        self.assertEqual(self.statuses(self.teardown())["mcp"], "unchanged")
+        self.assertEqual(self.mcp_calls("remove"), [])
+
+    def test_a_failing_remove_is_failed_and_teardown_goes_on(self) -> None:
+        self.setup(mcp=True)
+        self.runner.claude_remove_rc = 1
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["mcp"], "failed")
+        self.assertEqual(result.code, 1)
+        self.assertFalse(self.lay.app.exists())
+
+    def test_teardown_without_claude_warns_with_the_command_and_code_0(self) -> None:
+        self.setup(mcp=True)
+        self.runner.claude_missing = True
+        result = self.teardown()
+        self.assertEqual(self.statuses(result)["mcp"], "warning")
+        self.assertIn("claude mcp remove", [x.text for x in result.lines if x.label == "mcp"][0])
+        self.assertEqual(result.code, 0)
+
+    def test_teardown_dry_run_removes_nothing(self) -> None:
+        self.setup(mcp=True)
+        result = self.teardown(dry_run=True)
+        self.assertEqual(self.statuses(result)["mcp"], "would remove")
+        self.assertEqual(self.mcp_calls("remove"), [])
+
+
+class SkillLinkSwitchTest(InstallerTestCase):
+    def target(self) -> Path:
+        return self.lay.app / "skills" / "tokentempo"
+
+    def test_the_link_points_to_the_copy_in_the_data_folder(self) -> None:
+        result = self.setup(skill_link=True)
+        self.assertEqual(self.statuses(result)["skill link"], "ok")
+        self.assertTrue(self.link().is_symlink())
+        self.assertEqual(os.readlink(self.link()), str(self.target()))
+        self.assertEqual((self.link() / "SKILL.md").read_text(), "skill\n")
+        self.assertEqual(self.record()["wrote"]["skill_link"], str(self.target()))
+
+    def test_the_second_run_is_unchanged_and_writes_nothing(self) -> None:
+        self.setup(skill_link=True)
+        before = snapshot(self.home)
+        self.assertEqual(self.statuses(self.setup(skill_link=True, now=5000.0))["skill link"], "unchanged")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_without_the_switch_no_link(self) -> None:
+        self.setup()
+        self.assertFalse(os.path.lexists(self.link()))
+
+    def test_a_folder_is_kept(self) -> None:
+        self.link().mkdir(parents=True)
+        (self.link() / "mine.txt").write_text("x")
+        result = self.setup(skill_link=True)
+        self.assertEqual(self.statuses(result)["skill link"], "kept")
+        self.assertIn("not ours", [x.text for x in result.lines if x.label == "skill link"][0])
+        self.assertTrue(self.link().is_dir() and not self.link().is_symlink())
+        self.assertEqual(result.code, 0)
+
+    def test_a_foreign_link_is_kept_even_when_it_dangles(self) -> None:
+        self.link().parent.mkdir(parents=True)
+        self.link().symlink_to(self.root / "somewhere-gone")
+        self.assertEqual(self.statuses(self.setup(skill_link=True))["skill link"], "kept")
+        self.assertEqual(os.readlink(self.link()), str(self.root / "somewhere-gone"))
+
+    def test_a_link_into_the_clone_like_hq_keeps_is_not_ours(self) -> None:
+        self.link().parent.mkdir(parents=True)
+        self.link().symlink_to(self.origin / "skills" / "tokentempo")
+        self.assertEqual(self.statuses(self.setup(skill_link=True))["skill link"], "kept")
+        self.assertNotIn("skill_link", self.record()["wrote"])
+
+    def test_a_plain_file_is_kept(self) -> None:
+        self.link().parent.mkdir(parents=True)
+        self.link().write_text("x")
+        self.assertEqual(self.statuses(self.setup(skill_link=True))["skill link"], "kept")
+        self.assertEqual(self.link().read_text(), "x")
+
+    def test_our_link_to_an_earlier_data_folder_is_replaced(self) -> None:
+        self.setup(skill_link=True)
+        old = self.root / "old-data/app/skills/tokentempo"
+        os.unlink(self.link())
+        self.link().symlink_to(old)
+        record = self.record()
+        record["wrote"]["skill_link"] = str(old)
+        (self.lay.data / "install.json").write_text(json.dumps(record))
+        self.assertEqual(self.statuses(self.setup(skill_link=True, now=5000.0))["skill link"], "ok")
+        self.assertEqual(os.readlink(self.link()), str(self.target()))
+
+    def test_the_link_follows_the_config_dir(self) -> None:
+        self.lay = installer.Layout(self.home, self.lay.data, self.root / "cfg")
+        self.setup(skill_link=True)
+        self.assertTrue(os.path.islink(self.root / "cfg/skills/tokentempo"))
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.setup()
+        before = snapshot(self.home)
+        self.assertEqual(self.statuses(self.setup(skill_link=True, dry_run=True))["skill link"], "would write")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_doctor_sees_the_link_as_ok_and_a_missing_copy_as_missing(self) -> None:
+        from tokentempo import doctor
+        from tokentempo.config import Config
+        self.setup(skill_link=True)
+        ctx = doctor.Context(self.home, self.lay.claude, 0.0, Config(), self.lay.settings, None)
+        self.assertEqual(doctor.check_skill(ctx)["status"], "ok")
+        shutil.rmtree(self.lay.app)
+        self.assertEqual(doctor.check_skill(ctx)["status"], "warning")
+
+    def test_teardown_removes_our_link(self) -> None:
+        self.setup(skill_link=True)
+        self.assertEqual(self.statuses(self.teardown())["skill link"], "ok")
+        self.assertFalse(os.path.lexists(self.link()))
+
+    def test_teardown_keeps_a_link_that_setup_did_not_write(self) -> None:
+        self.setup()
+        self.link().parent.mkdir(parents=True)
+        self.link().symlink_to(self.target())
+        self.assertEqual(self.statuses(self.teardown())["skill link"], "kept")
+        self.assertTrue(os.path.islink(self.link()))
+
+    def test_teardown_keeps_a_link_that_was_changed_and_a_folder(self) -> None:
+        self.setup(skill_link=True)
+        os.unlink(self.link())
+        self.link().mkdir()
+        self.assertEqual(self.statuses(self.teardown())["skill link"], "kept")
+        self.assertTrue(self.link().is_dir())
+
+    def test_teardown_without_a_link_is_unchanged(self) -> None:
+        self.setup()
+        self.assertEqual(self.statuses(self.teardown())["skill link"], "unchanged")
+
+    def test_teardown_dry_run_keeps_the_link(self) -> None:
+        self.setup(skill_link=True)
+        self.assertEqual(self.statuses(self.teardown(dry_run=True))["skill link"], "would remove")
+        self.assertTrue(os.path.islink(self.link()))
+
+
+class AllSwitchesTest(InstallerTestCase):
+    def test_dry_run_with_all_three_writes_nothing_and_names_the_steps(self) -> None:
+        before = snapshot(self.root)
+        result = self.setup(guard=True, mcp=True, skill_link=True, dry_run=True)
+        self.assertEqual(snapshot(self.root), before)
+        statuses = self.statuses(result)
+        self.assertEqual([statuses[k] for k in ("hook", "mcp", "skill link")], ["would write"] * 3)
+        self.assertEqual(self.mcp_calls("add"), [])
+
+    def test_everything_twice_then_teardown_leaves_no_trace_of_the_switches(self) -> None:
+        self.setup(guard=True, mcp=True, skill_link=True)
+        result = self.setup(guard=True, mcp=True, skill_link=True, now=5000.0)
+        steps = [x for x in result.lines if x.label in ("hook", "mcp", "skill link")]
+        self.assertEqual([x.status for x in steps], ["unchanged"] * 3)
+        self.teardown()
+        self.assertNotIn("hooks", self.read_settings())
+        self.assertEqual(self.servers(), {})
+        self.assertFalse(os.path.lexists(self.link()))
+        self.assertFalse((self.lay.data / "install.json").exists())
+
+    def test_core_only_skips_the_switches(self) -> None:
+        self.setup(core_only=True, guard=True, mcp=True, skill_link=True)
+        self.assertFalse(self.mcp_calls("add"))
+        self.assertFalse(os.path.lexists(self.link()))

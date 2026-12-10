@@ -543,11 +543,13 @@ def doctor(as_json: bool = False, home: Optional[Path] = None, now: Optional[flo
 
 
 def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: bool = False,
-          dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:
+          dry_run: bool = False, home: Optional[Path] = None, guard: bool = False, mcp: bool = False,
+          skill_link: bool = False) -> installer.Result:
     """`tokentempo setup`: the origin is where this core runs from, unless that is the copy itself."""
     return installer.setup(installer.layout(home), origin=Path(origin) if origin else None,
                            running_core=_core_root(), no_statusline=no_statusline,
-                           core_only=core_only, dry_run=dry_run, bootstrap=lambda: bootstrap())
+                           core_only=core_only, dry_run=dry_run, guard=guard, mcp=mcp, skill_link=skill_link,
+                           bootstrap=lambda: bootstrap())
 
 
 def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:

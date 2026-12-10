@@ -47,6 +47,25 @@ class InstallTest(unittest.TestCase):
         self.assertIn("Unknown option", result.stdout + result.stderr)
         self.assertFalse((self.home / "Library").exists())
 
+    def test_the_three_switches_reach_setup_with_a_fake_claude(self) -> None:
+        claude_log = self.home.parent / "claude.log"
+        shim = self.env_shim("claude")
+        shim.write_text(f'#!/bin/sh\necho "$@" >> "{claude_log}"\nexit 0\n')
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline", "--guard", "--mcp", "--skill-link"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
+        self.assertIn(f"mcp add --scope user tokentempo -- {wrapper} mcp", claude_log.read_text())
+        self.assertIn(" guard ", (self.home / ".claude/settings.json").read_text())
+        self.assertTrue((self.home / ".claude/skills/tokentempo").is_symlink())
+
+    def test_the_help_names_the_three_switches(self) -> None:
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "--help"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        for switch in ("--guard", "--mcp", "--skill-link"):
+            self.assertIn(switch, result.stdout)
+
     def test_a_failing_launchctl_bootstrap_warns_and_still_ends_with_0(self) -> None:
         (self.env_shim("launchctl")).write_text('#!/bin/sh\n[ "$1" = bootstrap ] && exit 5\nexit 0\n')
         result = subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline"], env=self.env, capture_output=True, text=True)

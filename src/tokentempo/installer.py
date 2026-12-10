@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import doctor, locking, paths
-from .jsonio import safe_text, write_json_atomic
+from .jsonio import read_json, safe_text, write_json_atomic
 
 LABEL = "io.github.muellerei.tokentempo.collector"
 APP_ID = "io.github.muellerei.tokentempo"
@@ -410,7 +410,7 @@ def save_json_file(path: Path, data: Dict[str, Any]) -> bool:
 
 # ---------------------------------------------------------------- own entries ("equivalent" to this install)
 
-_MOVED_WRAPPER = re.compile(r"/tokentempo/bin/tokentempo(?=\s|$)")
+_MOVED_WRAPPER = re.compile(r"/tokentempo/bin/tokentempo(?=[\s;]|$)")
 
 
 def own_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
@@ -470,6 +470,264 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
     except (OSError, ValueError) as exc:
         return Line("statusline", "failed", safe_text(exc)), None
     return Line("statusline", "ok", note), command
+
+
+# ---------------------------------------------------------------- hook, MCP server, skill link (steps 8 to 10)
+
+HOOK_TIMEOUT = 3
+# The protection in front of the call: ``[ -x "$B" ] || exit 0``; the guard call must come after it.
+_GUARD_CHECK = re.compile(r"\[ -x [^\]]*\] \|\| exit 0")
+MCP_NOTE = ("note: the MCP server gives every connected agent the project paths and branch names of your projects "
+            "with token sums (no message content); register with --scope project or local if you do not want that "
+            "for every session")
+
+
+def _plain(command: str, lay: Layout) -> str:
+    return doctor._expand_home(command, lay.home).replace('"', "").replace("'", "")
+
+
+def _squote(path: str) -> str:
+    """A path inside single quotes in bash."""
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
+def guard_command(lay: Layout) -> str:
+    """The hook command of ``docs/installation.md``."""
+    return f'B={_squote(str(lay.wrapper))}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'
+
+
+def hook_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
+    """How a hook command relates to this install, or None if it is foreign (levels as in ``own_level``).
+
+    The wrapper path may stand in an assignment (``B="$HOME/..."``), as in the hook of hq; ``guard`` must follow
+    ``[ -x ... ] || exit 0``.
+    """
+    plain = _plain(command, lay)
+    check = _GUARD_CHECK.search(plain)
+    if check is None:
+        return None
+    wrapper = str(lay.wrapper)
+    tail = _MOVED_WRAPPER.sub("", plain[check.end():].replace(wrapper, ""))
+    if "guard" not in tail:
+        return None
+    if wrapper in plain:
+        return 1
+    if wrote and command == wrote:
+        return 2
+    return 3 if _MOVED_WRAPPER.search(plain) else None
+
+
+def _agent_hooks(settings: Dict[str, Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """(entry, hook) of every command hook in a PreToolUse entry whose matcher names Agent."""
+    hooks = settings.get("hooks")
+    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    found = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("matcher"), str):
+            continue
+        if "Agent" not in entry["matcher"].split("|") or not isinstance(entry.get("hooks"), list):
+            continue
+        found += [(entry, hook) for hook in entry["hooks"]
+                  if isinstance(hook, dict) and isinstance(hook.get("command"), str)]
+    return found
+
+
+def _hooks_shape_ok(settings: Dict[str, Any]) -> bool:
+    hooks = settings.get("hooks")
+    return hooks is None or (isinstance(hooks, dict) and isinstance(hooks.get("PreToolUse", []), list))
+
+
+def _backup_settings(lay: Layout) -> None:
+    backup = lay.settings.with_name(lay.settings.name + ".bak-tokentempo")
+    if lay.settings.exists() and not backup.exists():
+        shutil.copy2(lay.settings, backup)
+
+
+def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
+    """Step 8. Returns the line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
+    try:
+        settings = load_json_file(lay.settings)
+    except (OSError, ValueError):
+        return Line("hook", "failed", f"{lay.settings} is not a valid JSON object, left unchanged"), None
+    if not _hooks_shape_ok(settings):
+        return Line("hook", "failed", f"hooks in {lay.settings} has an unexpected shape, left unchanged"), None
+    found = [(hook, hook_level(hook["command"], lay, wrote.get("hook"))) for _, hook in _agent_hooks(settings)]
+    if any(level in (1, 2) for _, level in found):
+        return Line("hook", "unchanged"), None
+    moved = next((hook for hook, level in found if level == 3), None)
+    verb = "replace" if moved is not None else "write"
+    if dry_run:
+        return Line("hook", f"would {verb}"), None
+    command = guard_command(lay)
+    if moved is not None:
+        moved["command"] = command
+    else:
+        hooks = settings.setdefault("hooks", {})
+        hooks.setdefault("PreToolUse", []).append(
+            {"matcher": "Agent", "hooks": [{"type": "command", "timeout": HOOK_TIMEOUT, "command": command}]})
+    try:
+        _backup_settings(lay)
+        save_json_file(lay.settings, settings)
+    except OSError as exc:
+        return Line("hook", "failed", safe_text(exc)), None
+    return Line("hook", "ok"), command
+
+
+def step_guard_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
+    try:
+        settings = load_json_file(lay.settings)
+    except (OSError, ValueError):
+        return Line("hook", "failed", f"{lay.settings} is not a valid JSON object, left unchanged")
+    wrote = _wrote(record).get("hook")
+    found = [(entry, hook, hook_level(hook["command"], lay, wrote)) for entry, hook in _agent_hooks(settings)]
+    ours = [(entry, hook) for entry, hook, level in found if level in (1, 2)]
+    if not ours:
+        # Nothing equivalent is left; a foreign guard hook that replaced ours is still not ours to touch.
+        changed = bool(wrote) and any(doctor._is_guard_command(hook["command"]) for _, hook, _ in found)
+        return Line("hook", "kept", "not ours") if changed else Line("hook", "unchanged")
+    if not wrote:
+        return Line("hook", "kept", "not ours")
+    if dry_run:
+        return Line("hook", "would remove")
+    hooks = settings["hooks"]
+    for entry, hook in ours:
+        entry["hooks"].remove(hook)
+        if not entry["hooks"]:
+            hooks["PreToolUse"].remove(entry)
+    if not hooks["PreToolUse"]:
+        del hooks["PreToolUse"]
+    if not hooks:
+        del settings["hooks"]
+    try:
+        save_json_file(lay.settings, settings)
+    except OSError as exc:
+        return Line("hook", "failed", safe_text(exc))
+    return Line("hook", "ok")
+
+
+def _claude_json_candidates(lay: Layout) -> List[Path]:
+    """Where ``claude mcp add --scope user`` keeps the servers: next to the config dir, else in the home."""
+    home_file = lay.home / ".claude.json"
+    return [lay.claude / ".claude.json", home_file] if lay.claude != lay.home / ".claude" else [home_file]
+
+
+def _mcp_entry(lay: Layout) -> Any:
+    """The user-scope entry ``tokentempo`` of ``mcpServers`` (anything else of the file is never looked at)."""
+    for candidate in _claude_json_candidates(lay):
+        data = read_json(candidate, default=None)
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        if isinstance(servers, dict) and "tokentempo" in servers:
+            return servers["tokentempo"]
+    return None
+
+
+def mcp_level(entry: Any, lay: Layout) -> Optional[int]:
+    """1: the wrapper of this data folder, 3: another wrapper that ends in ``/tokentempo/bin/tokentempo``."""
+    command = entry.get("command") if isinstance(entry, dict) else None
+    if not isinstance(command, str) or entry.get("args") != ["mcp"]:
+        return None
+    plain = _plain(command, lay)
+    if plain == str(lay.wrapper):
+        return 1
+    return 3 if plain.endswith("/tokentempo/bin/tokentempo") else None
+
+
+def _mcp_add(lay: Layout) -> List[str]:
+    return ["claude", "mcp", "add", "--scope", "user", "tokentempo", "--", str(lay.wrapper), "mcp"]
+
+
+MCP_REMOVE = ["claude", "mcp", "remove", "--scope", "user", "tokentempo"]
+
+
+def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bool]:
+    """Step 9. Returns the lines and whether setup wrote the entry (for ``wrote``)."""
+    entry = _mcp_entry(lay)
+    level = mcp_level(entry, lay) if entry is not None else None
+    if entry is not None and level is None:
+        return [Line("mcp", "kept", "not ours")], False
+    if level == 1:
+        return [Line("mcp", "unchanged"), _info(MCP_NOTE)], False
+    if runner(["claude", "--version"])[0] == 127:
+        hint = " ".join(_mcp_add(lay))
+        return [Line("mcp", "skipped", f"claude not found in PATH; run: {hint}")], False
+    if dry_run:
+        return [Line("mcp", "would replace" if level == 3 else "would write"), _info(MCP_NOTE)], False
+    if level == 3 and runner(MCP_REMOVE)[0] != 0:
+        return [Line("mcp", "failed", "claude mcp remove failed for the entry at the old place")], False
+    code = runner(_mcp_add(lay))[0]
+    if code != 0:
+        return [Line("mcp", "failed", f"claude mcp add exited with {code}")], False
+    return [Line("mcp", "ok"), _info(MCP_NOTE)], True
+
+
+def step_mcp_teardown(lay: Layout, dry_run: bool, runner: Runner, record: Optional[Dict[str, Any]]) -> Line:
+    entry = _mcp_entry(lay)
+    if entry is None:
+        return Line("mcp", "unchanged")
+    if _wrote(record).get("mcp") is not True or mcp_level(entry, lay) != 1:
+        return Line("mcp", "kept", "not ours")
+    if dry_run:
+        return Line("mcp", "would remove")
+    code = runner(MCP_REMOVE)[0]
+    if code == 127:
+        return Line("mcp", "warning", f"claude not found in PATH; run: {' '.join(MCP_REMOVE)}")
+    return Line("mcp", "ok") if code == 0 else Line("mcp", "failed", f"claude mcp remove exited with {code}")
+
+
+def skill_link_path(lay: Layout) -> Path:
+    return lay.claude / "skills" / "tokentempo"
+
+
+def _link_target(link: Path) -> Optional[str]:
+    try:
+        return os.readlink(link)
+    except OSError:
+        return None
+
+
+def step_skill_link(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
+    """Step 10: ``~/.claude/skills/tokentempo`` is a link to the skill in the copy. Returns the line and the target."""
+    link = skill_link_path(lay)
+    target = str(lay.app / "skills" / "tokentempo")
+    current = _link_target(link)
+    replace = False
+    if current is not None:
+        if current == target:
+            return Line("skill link", "unchanged"), None
+        if current != wrote.get("skill_link"):
+            return Line("skill link", "kept", "not ours"), None
+        replace = True  # ours, from an earlier data folder
+    elif os.path.lexists(link):
+        return Line("skill link", "kept", "not ours"), None
+    if dry_run:
+        return Line("skill link", "would replace" if replace else "would write"), None
+    try:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(link.parent))
+        os.close(fd)
+        os.unlink(tmp)
+        os.symlink(target, tmp)
+        os.replace(tmp, link)
+    except OSError as exc:
+        return Line("skill link", "failed", safe_text(exc)), None
+    return Line("skill link", "ok"), target
+
+
+def step_skill_link_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
+    link = skill_link_path(lay)
+    current = _link_target(link)
+    if current is None:
+        return Line("skill link", "kept", "not ours") if os.path.lexists(link) else Line("skill link", "unchanged")
+    wrote = _wrote(record).get("skill_link")
+    if not wrote or current != wrote:
+        return Line("skill link", "kept", "not ours")
+    if dry_run:
+        return Line("skill link", "would remove")
+    try:
+        link.unlink()
+    except OSError as exc:
+        return Line("skill link", "failed", safe_text(exc))
+    return Line("skill link", "ok")
 
 
 # ---------------------------------------------------------------- the collector (step 6)
@@ -565,36 +823,38 @@ def _step_one(lay: Layout, origin: Optional[Path], running_core: Optional[Path],
 
 def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[Path] = None,
           no_statusline: bool = False, core_only: bool = False, dry_run: bool = False,
-          runner: Runner = run_command, uid: Optional[int] = None, admin_gid: int = ADMIN_GID,
+          guard: bool = False, mcp: bool = False, skill_link: bool = False, runner: Runner = run_command, uid: Optional[int] = None, admin_gid: int = ADMIN_GID,
           candidates: Sequence[str] = PYTHON_CANDIDATES, probe: Callable[[str], bool] = python_ok,
           bootstrap: Callable[[], str], now: Optional[float] = None) -> Result:
-    """Everything ``tokentempo setup`` does, one output line per step (steps 1 to 7)."""
+    """Everything ``tokentempo setup`` does, one output line per step."""
     uid = os.getuid() if uid is None else uid
     now = time.time() if now is None else now
     record = read_record(lay)
     lines, resolved, stable, pythons = _step_one(lay, origin, running_core, uid, admin_gid, candidates, probe, record)
     if resolved is None:
         return Result(lines)
+    switches = (guard, mcp, skill_link)
     before = record.get("origin") if record else None
     after = origin_kind(stable)
     if before in ("clone", "homebrew") and before != after:
         lines.insert(0, _info(f"origin changed: {before} \u2192 {after}"))
     if dry_run:
         return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, True, runner,
-                                            uid, bootstrap, now))
+                                            uid, bootstrap, now, switches))
     try:
         lay.data.mkdir(parents=True, exist_ok=True)
         with locking.exclusive(lay.lock) as got:
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
             return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, False,
-                                                runner, uid, bootstrap, now))
+                                                runner, uid, bootstrap, now, switches))
     except OSError as exc:
         return Result([Line("setup", "failed", safe_text(exc))])
 
 
 def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], no_statusline: bool, core_only: bool,
-                  dry_run: bool, runner: Runner, uid: int, bootstrap: Callable[[], str], now: float) -> List[Line]:
+                  dry_run: bool, runner: Runner, uid: int, bootstrap: Callable[[], str], now: float,
+                  switches: Tuple[bool, bool, bool] = (False, False, False)) -> List[Line]:
     lines: List[Line] = []
     try:
         if not dry_run and clean_interrupted(lay.app) == "restored":
@@ -657,14 +917,34 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
     lines.append(step_collector(lay, dry_run, runner, uid))
 
     # 7. statusline
-    remembered: Optional[str] = None
+    updates: Dict[str, Any] = {}
     if no_statusline:
         lines.append(Line("statusline", "skipped", "--no-statusline"))
     else:
         line, remembered = step_statusline(lay, dry_run, takeover=previous is None, wrote=wrote)
         lines.append(line)
-    if remembered is not None and not dry_run:
-        record["wrote"] = {**wrote, "statusline": remembered}
+        if remembered is not None:
+            updates["statusline"] = remembered
+
+    # 8. hook, 9. MCP server, 10. skill link
+    guard, mcp, skill_link = switches
+    if guard:
+        line, remembered = step_guard(lay, dry_run, wrote)
+        lines.append(line)
+        if remembered is not None:
+            updates["hook"] = remembered
+    if mcp:
+        mcp_lines, written = step_mcp(lay, dry_run, runner)
+        lines += mcp_lines
+        if written:
+            updates["mcp"] = True
+    if skill_link:
+        line, remembered = step_skill_link(lay, dry_run, wrote)
+        lines.append(line)
+        if remembered is not None:
+            updates["skill_link"] = remembered
+    if updates and not dry_run:
+        record["wrote"] = {**wrote, **updates}
         try:
             if write_record(lay, record, on_disk, now, False) != "unchanged":
                 lines.append(Line("record", "ok", "wrote updated"))
@@ -859,6 +1139,9 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
     record = read_record(lay)
     lines = _login_item_lines(lay, dry_run, runner, sleep)
     lines.append(step_statusline_teardown(lay, dry_run, record))
+    lines.append(step_guard_teardown(lay, dry_run, record))
+    lines.append(step_mcp_teardown(lay, dry_run, runner, record))
+    lines.append(step_skill_link_teardown(lay, dry_run, record))
     lines.append(_collector_teardown(lay, dry_run, runner, uid))
     # Last the own code: the copy this process may be running from, then the wrapper and the record.
     lines.append(_remove("copy", lay.app, dry_run))

@@ -155,6 +155,8 @@ the statusline, only once a day in `collect`.
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
 | `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
+| `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version; used by the release and testable alone |
+| `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, sentence text `weektext.js`, tests), `src-tauri/` (shell in Rust), `build.sh` |
 | `docs/` | this documentation |
@@ -238,13 +240,35 @@ Description and schema: [cli.md](cli.md).
 | Storage | SQLite (`sqlite3` from the standard library), JSON files | everything local in the data folder, JSON written atomically |
 | Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
 | Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
-| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`), signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
+| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`) or universal by the release workflow, signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
 | Installation | `tokentempo setup` and `tokentempo teardown` in the core; thin Bash shells (`install.sh`, `uninstall.sh`) for the clone | macOS only |
 | Tests | `unittest` | without network, without real Claude data |
 
 The Mac app needs neither the Claude desktop app nor Python in the shell: It talks to the core only through the
 command line (contract: [cli.md](cli.md)). A later core in another language would need no change to the shell
 as long as it fulfills this contract.
+
+## Release
+
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image. In this order, and a failing step stops the release before anything is published:
+
+1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
+2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
+3. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin`, Tauri command line 2.13.0 installed with `--locked`). The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`.
+4. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`) and the version.
+5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the notes as well.
+6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive and the zip.
+7. `gh release create` publishes both files. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
+
+Whoever distrusts the zip checks where it comes from:
+
+```bash
+gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokentempo
+```
+
+The check passes only for a file built by this repository's workflow. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
+
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, does steps 3 to 6 for the zip only, publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. The attestation of the rehearsal can be verified the same way as that of a release.
 
 ## Tests
 

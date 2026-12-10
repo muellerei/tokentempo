@@ -1,51 +1,126 @@
 name: release
 
-# A pushed tag v* publishes the GitHub release. The release asset is our own source
-# archive from `git archive`: GitHub's automatic tag archives do not promise a fixed
-# hash, and the Homebrew formula needs one.
+# A pushed tag v* publishes the GitHub release with two assets: our own source archive from `git archive`
+# (GitHub's automatic tag archives do not promise a fixed hash, and the Homebrew formula needs one) and the
+# built Mac app TokenTempo-<version>-universal.zip. Both carry their SHA-256 in the notes and a provenance
+# attestation. Without Rust the app could not be installed, so the release builds it once, here.
+#
+# A manual run (workflow_dispatch) is the rehearsal: the same build and checks, but no tag, no release; the
+# zip goes to the run as an artifact instead. Run it before a real tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
+  # The attestation is signed with the run's OIDC token and stored with the repository.
+  id-token: write
+  attestations: write
 
 jobs:
   release:
-    timeout-minutes: 10
+    # Generous until measured on the first run; then set to the measured time with a margin.
+    timeout-minutes: 45
     # Pinned image, not the floating latest label, like the CI workflow.
     runs-on: macos-15
+    env:
+      # The tag run publishes; the rehearsal does not.
+      PUBLISH: ${{ github.event_name == 'push' }}
     steps:
       # The job holds contents: write, so the checkout must not leave the token in .git/config.
       # git archive reads local objects, and gh authenticates through GH_TOKEN.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Tag matches the version of the core
-        # A tag that disagrees with the program would ship a mislabeled release.
+      - name: Version of the core, and the tag agrees
+        # A tag that disagrees with the program would ship a mislabeled release. A rehearsal has no tag and
+        # takes the version from the program.
         run: |
-          version="${GITHUB_REF_NAME#v}"
           core="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/tokentempo/__init__.py)"
-          if [ -z "$core" ] || [ "$version" != "$core" ]; then
-            echo "tag $GITHUB_REF_NAME says $version, src/tokentempo/__init__.py says ${core:-nothing}" >&2
-            exit 1
+          if [ "$PUBLISH" = true ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ -z "$core" ] || [ "$version" != "$core" ]; then
+              echo "tag $GITHUB_REF_NAME says $version, src/tokentempo/__init__.py says ${core:-nothing}" >&2
+              exit 1
+            fi
           fi
+          [ -n "$core" ] || { echo "src/tokentempo/__init__.py has no version" >&2; exit 1; }
+          echo "VERSION=$core" >> "$GITHUB_ENV"
       - name: Release notes from the changelog
-        # Fails when the section is missing or empty, so no release goes out without notes.
-        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+        # Fails when the section is missing or empty, so no release goes out without notes. A rehearsal
+        # writes the notes as well, to prove the section exists, and only skips the release.
+        run: scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
       - name: Source archive and its hash
+        if: env.PUBLISH == 'true'
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          git archive --format=tar.gz --prefix="tokentempo-$version/" -o "tokentempo-$version.tar.gz" "$GITHUB_REF_NAME"
-          hash="$(shasum -a 256 "tokentempo-$version.tar.gz" | cut -d ' ' -f 1)"
-          printf '\nSHA-256 of tokentempo-%s.tar.gz: %s\n' "$version" "$hash" >> "$RUNNER_TEMP/notes.md"
+          git archive --format=tar.gz --prefix="tokentempo-$VERSION/" -o "tokentempo-$VERSION.tar.gz" "$GITHUB_REF_NAME"
+          hash="$(shasum -a 256 "tokentempo-$VERSION.tar.gz" | cut -d ' ' -f 1)"
+          printf '\nSHA-256 of tokentempo-%s.tar.gz: %s\n' "$VERSION" "$hash" >> "$RUNNER_TEMP/notes.md"
+      - name: Rust with both macOS targets
+        # The universal build links one binary per architecture and joins them. rustup is on the image.
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+          cargo --version
+      - name: Tauri command line
+        # Fixed version, the one the app was built with locally. --locked takes the crate versions from its own lock file.
+        run: cargo install tauri-cli --locked --version 2.13.0
+      - name: Cargo.lock of the app is up to date
+        # A build would resolve new crates for a stale lock file and still succeed; the release must not.
+        run: cargo metadata --locked --format-version 1 > /dev/null
+        working-directory: app/src-tauri
+      - name: Build the app, universal
+        # The signature comes from tauri.conf.json (ad hoc, fixed identifier, like app/build.sh).
+        working-directory: app/src-tauri
+        run: cargo tauri build --bundles app --target universal-apple-darwin
+      - name: Check the built app
+        run: scripts/check-app-bundle.sh app/src-tauri/target/universal-apple-darwin/release/bundle/macos/TokenTempo.app "$VERSION"
+      - name: Pack, unpack and check the zip itself
+        # ditto keeps the symlinks of the bundle. The unpacked copy is what is judged, not the build: the
+        # signature has to survive the zip. Unpacked twice: with unzip like Homebrew's zip strategy and
+        # with ditto like its macOS extension.
+        run: |
+          zip="TokenTempo-$VERSION-universal.zip"
+          ditto -c -k --keepParent app/src-tauri/target/universal-apple-darwin/release/bundle/macos/TokenTempo.app "$zip"
+          mkdir "$RUNNER_TEMP/unzip" "$RUNNER_TEMP/ditto"
+          unzip -qq -o "$zip" -d "$RUNNER_TEMP/unzip"
+          ditto -x -k "$zip" "$RUNNER_TEMP/ditto"
+          scripts/check-app-bundle.sh "$RUNNER_TEMP/unzip/TokenTempo.app" "$VERSION"
+          scripts/check-app-bundle.sh "$RUNNER_TEMP/ditto/TokenTempo.app" "$VERSION"
+          hash="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
+          printf '\nSHA-256 of %s: %s\n' "$zip" "$hash" >> "$RUNNER_TEMP/notes.md"
+          # Measured values for the first run: size and the hash that goes to the notes.
+          ls -l "$zip"
+          echo "SHA-256 of $zip: $hash" >> "$GITHUB_STEP_SUMMARY"
+      - name: Provenance of the source archive and the zip
+        if: env.PUBLISH == 'true'
+        # Binds both files to this tag and this workflow. The formula checks the SHA-256 only; whoever
+        # distrusts the zip checks it with gh attestation verify.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            tokentempo-${{ env.VERSION }}.tar.gz
+            TokenTempo-${{ env.VERSION }}-universal.zip
+      - name: Provenance of the zip (rehearsal)
+        if: env.PUBLISH != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: TokenTempo-${{ env.VERSION }}-universal.zip
+      - name: Keep the zip of the rehearsal
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TokenTempo-${{ env.VERSION }}-universal
+          path: TokenTempo-${{ env.VERSION }}-universal.zip
+          if-no-files-found: error
       - name: Create the release
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           args=()
           # A version with a hyphen (0.1.0-beta.1) is a pre-release.
-          case "$version" in *-*) args+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" "tokentempo-$version.tar.gz" \
-            --verify-tag --title "tokentempo $version" --notes-file "$RUNNER_TEMP/notes.md" ${args[@]+"${args[@]}"}
+          case "$VERSION" in *-*) args+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "tokentempo-$VERSION.tar.gz" "TokenTempo-$VERSION-universal.zip" \
+            --verify-tag --title "tokentempo $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ${args[@]+"${args[@]}"}

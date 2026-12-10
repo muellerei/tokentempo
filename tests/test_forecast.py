@@ -23,12 +23,20 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(pace_factor(50, 50), float("inf"))
 
     def test_thresholds(self) -> None:
-        self.assertEqual(status_for(5, 2, 300), STATUS_EARLY)
-        self.assertEqual(status_for(50, 40, 80), STATUS_ROOM)       # factor 1.5
-        self.assertEqual(status_for(50, 50, 95), STATUS_ON_PACE)    # factor 1.11
-        self.assertEqual(status_for(50, 50, 100), STATUS_ON_PACE)   # factor 1.0
-        self.assertEqual(status_for(50, 50, 101), STATUS_EASE)
-        self.assertEqual(status_for(80, 100, 120), STATUS_LIMITED)
+        self.assertEqual(status_for(40, 80), STATUS_ROOM)       # factor 1.5
+        self.assertEqual(status_for(50, 95), STATUS_ON_PACE)    # factor 1.11
+        self.assertEqual(status_for(50, 100), STATUS_ON_PACE)   # factor 1.0
+        self.assertEqual(status_for(50, 101), STATUS_EASE)
+        self.assertEqual(status_for(100, 120), STATUS_LIMITED)
+
+    def test_five_hour_window_waits_for_its_early_share(self) -> None:
+        reset = 1_000_000.0
+        early = forecast_linear(Window("five_hour", 2.0, reset), now=reset - 5 * 3600 + 600)  # 3 % elapsed
+        self.assertEqual(early.status, STATUS_EARLY)
+        limited = forecast_linear(Window("five_hour", 100.0, reset), now=reset - 5 * 3600 + 600)
+        self.assertEqual(limited.status, STATUS_LIMITED)
+        later = forecast_linear(Window("five_hour", 2.0, reset), now=reset - 4 * 3600)  # 20 % elapsed
+        self.assertNotEqual(later.status, STATUS_EARLY)
 
 
 class WeekForecastTests(unittest.TestCase):
@@ -460,7 +468,7 @@ class BlendTests(unittest.TestCase):
         fc = _mid_week([60, 60], 60.0)
         self.assertGreater(fc.point, 100)
         self.assertAlmostEqual(fc.factor, pace_factor(60.0, fc.point))
-        self.assertEqual(fc.status, status_for(fc.elapsed, 60.0, fc.point))
+        self.assertEqual(fc.status, status_for(60.0, fc.point))
         self.assertIsNotNone(fc.limit_at)
 
     def test_confidence_does_not_change(self) -> None:

@@ -52,12 +52,9 @@ def pace_factor(used: float, forecast_pct: float) -> float:
     return max(0.0, OVER_THRESHOLD - used) / expected_remaining
 
 
-def status_for(elapsed_pct: float, used: float, forecast_pct: float,
-               min_elapsed_pct: float = LINEAR_EARLY_ELAPSED_PCT) -> str:
+def status_for(used: float, forecast_pct: float) -> str:
     if used >= OVER_THRESHOLD:
         return STATUS_LIMITED
-    if elapsed_pct < min_elapsed_pct:
-        return STATUS_EARLY
     factor = pace_factor(used, forecast_pct)
     if factor < 1.0:
         return STATUS_EASE
@@ -654,8 +651,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
 
     result.factor = pace_factor(used, result.point)
     # Without a blend or share value only the straight line is left: no forecast, so still early.
-    result.status = status_for(elapsed, used, result.point, 0.0) if point is not None or used >= OVER_THRESHOLD \
-        else STATUS_EARLY
+    result.status = STATUS_EARLY if point is None and used < OVER_THRESHOLD else status_for(used, result.point)
     for h, value in result.curve:
         if value >= OVER_THRESHOLD and h > now_h:
             result.limit_at = int(start + h * 3600)
@@ -668,8 +664,10 @@ def forecast_linear(window: Window, now: Optional[float] = None) -> Forecast:
     current_time = now if now is not None else time.time()
     elapsed = window.elapsed_pct(current_time)
     point = window.used_pct / (elapsed / 100) if elapsed > 0 else window.used_pct
+    early = window.used_pct < OVER_THRESHOLD and elapsed < LINEAR_EARLY_ELAPSED_PCT
+    status = STATUS_EARLY if early else status_for(window.used_pct, point)
     result = Forecast(window=window.name, used=window.used_pct, elapsed=elapsed,
-                      status=status_for(elapsed, window.used_pct, point), stage=1, point=point,
+                      status=status, stage=1, point=point,
                       factor=pace_factor(window.used_pct, point), target_now=elapsed)
     if point > OVER_THRESHOLD and window.used_pct > 0 and elapsed > 0:
         seconds_to_limit = (OVER_THRESHOLD - window.used_pct) / (window.used_pct / (current_time - window.starts_at))

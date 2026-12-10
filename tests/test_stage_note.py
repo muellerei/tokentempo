@@ -54,12 +54,12 @@ class StageNoteTests(unittest.TestCase):
         self.assertIn("gerade erst begonnen", self.de(status="early"))
 
     def test_ui_uses_the_same_german_words(self) -> None:
-        js = (Path(__file__).resolve().parent.parent / "app" / "ui" / "weektext.js").read_text(encoding="utf-8")
+        js = (Path(__file__).resolve().parent.parent / "app" / "ui" / "texts.js").read_text(encoding="utf-8")
         for key, text in STRINGS["de"].items():
             if key.startswith("note."):
                 for piece in re.split(r"\{[a-z]+\}", text):
                     if piece.strip():
-                        self.assertIn(piece, js, f"{key}: {piece!r} missing in weektext.js")
+                        self.assertIn(piece, js, f"{key}: {piece!r} missing in texts.js")
 
 
 class WeeksChartNoteTests(unittest.TestCase):

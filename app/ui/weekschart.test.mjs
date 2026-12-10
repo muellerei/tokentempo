@@ -9,7 +9,11 @@ const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
 const start = html.indexOf("function weeksChart(");
 const end = html.indexOf("function rhythmChart(");
 assert.ok(start > 0 && end > start, "weeksChart not found in index.html");
-const { weeksChart } = vm.runInNewContext(`${html.slice(start, end)}\n({ weeksChart });`, {});
+const win = { window: null };
+win.window = win;
+vm.runInNewContext(readFileSync(new URL("texts.js", import.meta.url), "utf8"), win);
+const I18N = win.texts.create("de");
+const { weeksChart } = vm.runInNewContext(`const txt = (k, v) => I18N.t(k, v);\n${html.slice(start, end)}\n({ weeksChart });`, { I18N });
 
 const fc = (status, estimated = []) => ({
   status, point: 80,
@@ -36,6 +40,14 @@ test("the hatched sentence depends on estimated weeks and follows the first sent
   assert.ok(out.indexOf("Gestrichelter Balken") < out.indexOf("Schraffiert"));
   const early = weeksChart(fc("early", [[1699395200, 60]]));
   assert.ok(early.indexOf("Prognose folgt") < early.indexOf("Schraffiert"));
+});
+
+test("the notes are English with the language en", () => {
+  const en = win.texts.create("en");
+  const chart = vm.runInNewContext(`const txt = (k, v) => I18N.t(k, v);\n${html.slice(start, end)}\n({ weeksChart });`, { I18N: en }).weeksChart;
+  assert.match(chart(fc("room", [[1699395200, 60]])), /Dashed bar: forecast for this week\..*Hatched: estimated/);
+  assert.match(chart(fc("early")), /This week: forecast follows/);
+  assert.match(chart(fc("room")), />\d\d [A-Z][a-z]{2}</);
 });
 
 test("fewer than two weeks only show the placeholder", () => {

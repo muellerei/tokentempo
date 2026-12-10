@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
-const helpers = ["WORDS", "esc", "fmt", "int", "share", "spanText", "finite", "isObj"].map(name => {
+const helpers = ["txt", "TP", "word", "esc", "fmt", "int", "share", "spanText", "finite", "isObj"].map(name => {
   const m = html.match(new RegExp(`^ *const ${name} = .*;$`, "m"));
   assert.ok(m, `helper ${name} not found in index.html`);
   return m[0];
@@ -14,8 +14,12 @@ const helpers = ["WORDS", "esc", "fmt", "int", "share", "spanText", "finite", "i
 const start = html.indexOf("function table(");
 const end = html.indexOf("// ---------------------------------------------------------------- view");
 assert.ok(start > 0 && end > start, "sections not found in index.html");
-const ctx = vm.runInNewContext(`${helpers.join("\n")}\n${html.slice(start, end)}\n({ guardSection, costsSection });`, {});
-const { guardSection, costsSection } = ctx;
+const win = { window: null };
+win.window = win;
+vm.runInNewContext(readFileSync(new URL("texts.js", import.meta.url), "utf8"), win);
+const load = lang => vm.runInNewContext(`${helpers.join("\n")}\n${html.slice(start, end)}\n({ guardSection, costsSection });`, { I18N: win.texts.create(lang) });
+const { guardSection, costsSection } = load("de");
+const english = load("en");
 
 const guard = extra => ({
   window_days: 7, starts: 11,
@@ -27,7 +31,7 @@ const guard = extra => ({
 
 test("guard: levels from the new contract are shown per level at the start", () => {
   const out = guardSection(guard({ levels: { onpace: 9, ease: 2 } }));
-  assert.match(out, /Je Stufe beim Start/);
+  assert.match(out, /Je Lage beim Start/);
   assert.match(out, /im Plan 9/);
   assert.match(out, /bremsen 2/);
 });
@@ -106,4 +110,14 @@ test("sample-data: rhythm matrix is the synthetic formula, not real usage", () =
   const expected = WEEKDAY_FACTOR.map(f => HOUR_PROFILE.map(h => Math.round(h * f * 100) / 100));
   assert.deepEqual(rhythm.matrix, expected);
   assert.ok(rhythm.days >= 14, "the chart needs at least 14 days to draw");
+});
+
+test("guard and costs in English", () => {
+  const out = english.guardSection(guard({ levels: { onpace: 9, missing: 1, unknown: 3 } }));
+  assert.match(out, /Guard: 11 subagent starts in the last 7 days/);
+  assert.match(out, /By level at start: on pace 9, Budget unknown 3, missing 1/);
+  assert.match(out, /<th scope="col">Decision<\/th>/);
+  assert.match(english.costsSection(costs()), /app \/ no feature/);
+  assert.match(english.costsSection(costs()), /<td class="wrap">unknown<\/td>/);
+  assert.match(english.costsSection(costs()), /Last 7 days: <span class="num">312,000,000<\/span> weighted tokens/);
 });

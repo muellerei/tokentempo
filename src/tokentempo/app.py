@@ -15,7 +15,7 @@ from . import benchmark, budget, costs, doctor as doctor_module, guardstats, pat
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
-from .i18n import STATUS_SYMBOLS, Translator, detect_language
+from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .render import explain, factor_text, render_detail
@@ -532,6 +532,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
     result: Dict[str, object] = {"version": EXPORT_VERSION, "now": int(current), "api_fallback": config.api_fallback,
+                                 "language": detect_language(config.language),
+                                 "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
                                  "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
@@ -771,10 +773,15 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
 
 # ---------------------------------------------------------------- config
 
+LANGUAGE_VALUES = ("auto", *STRINGS)
+
+
 def set_config(key: str, value: str) -> str:
     config = load_config()
     if not hasattr(config, key):
         raise SystemExit(f"unknown setting: {key}")
+    if key == "language" and value not in LANGUAGE_VALUES:
+        raise SystemExit(f"invalid value for {key}: {value} (one of {', '.join(LANGUAGE_VALUES)} expected)")
     current = getattr(config, key)
     if isinstance(current, bool):
         setattr(config, key, value.lower() in ("1", "true", "on", "yes"))

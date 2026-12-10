@@ -9,6 +9,7 @@ Everything in this document is shown by the Mac app (`app/`). It reads only what
 - **Refresh:** every 3 minutes, also while the window is hidden (the shell sets the beat). In addition the
   "Refresh" button in the footer and "TokenTempo > Refresh now" in the app menu; both ask the core with `collect --force`.
 - **Without a core:** sample data and the terminal command for the installer, without a button to set anything up.
+- **Language:** The app shows all texts in German or English, the language the core names (setting `language`: automatic follows the system, English if that is neither). The switch is in the settings; the statusline and the command line follow it.
 - **Single instance:** A second start does not open a second window but brings the window of the running app to the front.
 - **Login:** The app starts by itself after login (setting "Launch at login", on at the first start).
   The state comes from the system, not from the app.

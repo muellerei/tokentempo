@@ -61,6 +61,21 @@ fn rejected_calls_start_no_process() {
 }
 
 #[test]
+fn only_the_three_language_values_start_the_core() {
+    let d = tmp("lang");
+    let out = d.join("args");
+    let p = script(&d, "prog", &format!("echo \"$@\" >> '{}'", out.display()));
+    for value in ["auto", "de", "en"] {
+        run_at(&p, &v(&["config", "language", value]), Duration::from_secs(5)).unwrap();
+    }
+    for value in ["xx", "DE", "de en", ""] {
+        assert!(run_at(&p, &v(&["config", "language", value]), Duration::from_secs(5)).is_err(), "{value:?}");
+    }
+    let seen = fs::read_to_string(&out).unwrap();
+    assert_eq!(seen, "config language auto\nconfig language de\nconfig language en\n");
+}
+
+#[test]
 fn environment_reaches_the_core() {
     let d = tmp("env");
     let p = script(&d, "prog", "printf %s \"$TOKENTEMPO_HOME\"");

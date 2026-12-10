@@ -98,7 +98,7 @@ would have hit, and delivers the width of the band (`benchmark.json`); it import
 
 - **Mac app** (`app/`): a Tauri shell around the interface `app/ui/index.html`. Through the adapter
   `app/ui/desktop.js` (object `desktop`) the interface calls only named capabilities of the shell. The shell calls the core from a fixed
-  list (`json`, `collect --force`, `config api_fallback on|off`), without a shell, with a timeout and abort of the
+  list (`json`, `collect --force`, `config api_fallback on|off`, `config language auto|de|en`), without a shell, with a timeout and abort of the
   whole process group. Every 3 minutes it triggers an event, on which the interface calls `tokentempo json`
   (also with the window hidden; a JS timer would be throttled there), and it draws the window, menu bar and
   Dock badge. `json` also delivers the cost report (`costs`); it rereads the histories (a few seconds) only

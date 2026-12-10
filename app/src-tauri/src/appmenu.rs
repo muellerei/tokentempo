@@ -30,15 +30,15 @@ pub fn build(app: &AppHandle, spec: &AppMenu) -> tauri::Result<Menu<Wry>> {
     app_sub.append(&PredefinedMenuItem::separator(app)?)?;
     app_sub.append(&PredefinedMenuItem::quit(app, None)?)?;
 
-    let close = MenuItem::with_id(app, CLOSE_ID, "Fenster schließen", true, Some("CmdOrCtrl+W"))?;
-    let window = Submenu::with_items(app, "Fenster", true, &[&close])?;
+    let close = MenuItem::with_id(app, CLOSE_ID, &spec.close_label, true, Some("CmdOrCtrl+W"))?;
+    let window = Submenu::with_items(app, &spec.window_title, true, &[&close])?;
 
     let menu = Menu::new(app)?;
     menu.append(&app_sub)?;
     if spec.edit {
         let edit = Submenu::with_items(
             app,
-            "Bearbeiten",
+            &spec.edit_title,
             true,
             &[
                 &PredefinedMenuItem::undo(app, None)?,
@@ -58,7 +58,7 @@ pub fn build(app: &AppHandle, spec: &AppMenu) -> tauri::Result<Menu<Wry>> {
 
 /// The menu before the UI sends its own.
 pub fn default_spec() -> AppMenu {
-    AppMenu { title: "TokenTempo".into(), items: Vec::new(), edit: true }
+    AppMenu { edit: true, ..AppMenu::new("TokenTempo") }
 }
 
 /// Replaces the menu bar. Everything is parsed before the old menu goes.

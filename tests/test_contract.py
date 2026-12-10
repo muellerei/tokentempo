@@ -72,6 +72,13 @@ def without_clock(value: object) -> str:
     return re.sub(r'"(generated_at|since)": \d+', "", json.dumps(value, sort_keys=True))
 
 
+def without_language(value: object) -> object:
+    """`json` names the language it was made in; that is the one value meant to follow the setting."""
+    if isinstance(value, dict) and "language" in value:
+        return {k: v for k, v in value.items() if k not in ("language", "language_setting")}
+    return value
+
+
 def walk(value: object, path: str = ""):
     """(path, key, value) of every entry of nested dicts and lists."""
     if isinstance(value, dict):
@@ -154,7 +161,8 @@ class NamesTests(ContractFixture):
         german, english = (self.outputs(language) for language in LANGUAGES)
         for name in german:
             with self.subTest(output=name):
-                self.assertEqual(without_clock(german[name]), without_clock(english[name]))
+                self.assertEqual(without_clock(without_language(german[name])),
+                                 without_clock(without_language(english[name])))
 
     def test_budget_has_a_level_per_window(self) -> None:
         data = self.outputs("de")["budget"]
@@ -183,6 +191,33 @@ class NamesTests(ContractFixture):
         roles = self.outputs("de")["costs"]["roles"]
         self.assertEqual(sorted(r["role"] for r in roles), ["bauer", "unknown"])
         self.assertEqual([r["levels"] for r in roles if r["role"] == "bauer"], [{"onpace": 1}])
+
+
+class LanguageFieldTests(ContractFixture):
+    def export(self, setting: str, detected: str) -> dict:
+        with mock.patch("tokentempo.app.detect_language", return_value=detected):
+            return json.loads(app.export_json(Config(language=setting), self.now))
+
+    def test_json_delivers_the_resolved_language_and_the_setting(self) -> None:
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                data = self.export(language, language)
+                self.assertEqual(data["language"], language)
+                self.assertEqual(data["language_setting"], language)
+
+    def test_auto_is_resolved_by_the_core_and_the_setting_stays_auto(self) -> None:
+        for detected in LANGUAGES:
+            with self.subTest(detected=detected):
+                data = self.export("auto", detected)
+                self.assertEqual((data["language"], data["language_setting"]), (detected, "auto"))
+
+    def test_an_unknown_value_from_an_old_file_counts_as_auto(self) -> None:
+        data = self.export("fr", "en")
+        self.assertEqual((data["language"], data["language_setting"]), ("en", "auto"))
+
+    def test_the_resolved_language_is_always_de_or_en(self) -> None:
+        for setting in ("auto", "de", "en", "fr"):
+            self.assertIn(self.export(setting, "en")["language"], LANGUAGES)
 
 
 class NumbersTests(ContractFixture):

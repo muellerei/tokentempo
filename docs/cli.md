@@ -11,7 +11,7 @@ command shows its options with `--help`.
 | `json` | Mac app | all data as JSON, fields and schema in the section `json` below; including `guard_stats` (guard) and `costs` (costs) |
 | `bootstrap [--force]` | installer, collector | initial history from the session logs |
 | `detail [--open]` | SwiftBar, by hand | HTML detail page |
-| `config KEY VALUE` | by hand, Mac app (`api_fallback`) | change a setting, see [settings.md](settings.md) |
+| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
 | `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
 | `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
@@ -27,7 +27,7 @@ command shows its options with `--help`.
 ## `json`: all data for the interface
 
 `tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
-object and otherwise calls only `collect --force` and `config`. A core that delivers these fields replaces the
+object and otherwise calls only `collect --force` and `config` (the fixed list below). A core that delivers these fields replaces the
 Python core without the interface changing. The interface ignores an unknown field (tolerant reading).
 
 Nested fields are written with a dot (`week.factor`). `snapshot`, `week`, `five` and `rhythm` are `null` as long as
@@ -40,6 +40,8 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `version` | number | schema, 2 (rule below) |
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
+| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
+| `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
 | `snapshot` | object or `null` | last stored state of the limits; `null` without a state |
 | `snapshot.observed_at` | number | time of the measurement |
 | `snapshot.source` | text | source: `statusline`, `shared-cache` or `api` |
@@ -107,6 +109,19 @@ The table names `week.…` and `five.…` in one line; the interface reads both 
 type or meaning raises `version`. A new field does not raise it; the interface ignores fields it
 does not know. A contract test (`tests/test_app.py`) compares the field names of these tables with the output
 and fails as soon as one of the two sides has one more field.
+
+## Calls of the Mac app
+
+The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, `collect --force` 100 s):
+
+| Call | Meaning |
+|---|---|
+| `json` | read all data |
+| `collect --force` | query the sources now |
+| `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
+| `config language auto`, `config language de`, `config language en` | set the language of the core, the statusline and the app |
+
+Any other argument list, also another value for `language`, is refused by the shell without starting a process.
 
 ## `budget --json`: contract for agents
 

@@ -33,7 +33,7 @@ ALLOWED = [
     # window title, menu bar, app menu, notification title, tray text and tooltip
     ("app/src-tauri/tauri.conf.json", '"productName": "TokenTempo"'),
     ("app/src-tauri/tauri.conf.json", '"title": "TokenTempo"'),
-    ("app/src-tauri/src/appmenu.rs", 'title: "TokenTempo"'),
+    ("app/src-tauri/src/appmenu.rs", 'AppMenu::new("TokenTempo")'),
     ("app/src-tauri/src/menu.rs", '"TokenTempo"'),
     ("app/src-tauri/src/system.rs", 'title("TokenTempo")'),
     ("app/ui/desktop.test.mjs", 'label: "TokenTempo"'),
@@ -42,9 +42,15 @@ ALLOWED = [
     ("app/ui/index.html", 'label: "TokenTempo"'),
     ("app/ui/index.html", 'toolTip: settings.trayClick'),
     # texts that explicitly mean the Mac app
-    ("app/ui/index.html", "damit TokenTempo oben rechts"),
-    ("app/ui/index.html", "<p class=\"note\">TokenTempo braucht einmal"),
-    ("app/ui/index.html", "die TokenTempo-App"),
+    ("app/ui/texts.js", "damit TokenTempo oben rechts"),
+    ("app/ui/texts.js", "so that TokenTempo appears"),
+    ("app/ui/texts.js", "TokenTempo braucht einmal"),
+    ("app/ui/texts.js", "TokenTempo needs the small data core"),
+    ("app/ui/texts.js", "die TokenTempo-App"),
+    ("app/ui/texts.js", "The TokenTempo app shows"),
+    ("app/ui/texts.js", "Klick: TokenTempo ein- und ausblenden"),
+    ("app/ui/texts.js", "Click: show or hide TokenTempo"),
+    ("app/ui/language.test.mjs", "TokenTempo app shows real values"),
     ("docs/settings.md", 'the "TokenTempo" menu'),
     ("docs/features.md", '"TokenTempo > '),
     # the glossary entry that defines the spelling rule

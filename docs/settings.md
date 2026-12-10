@@ -11,14 +11,15 @@
 | Hide the window on a click elsewhere or Esc | on/off | on |
 | Badge on the Dock icon | off / only when action is needed / arrow only / arrow and percent | arrow only |
 | Launch at login | on/off | on (at the first start) |
-| Unofficial usage endpoint | on/off | off |
+| Use the unofficial usage endpoint as fallback | on/off | off |
+| Language | automatic / German / English | automatic |
 
 > **Note on terms of service:** Anthropic does not allow subscription tokens to be used by third-party tools. The
-> usage endpoint behind the switch "Unofficial usage endpoint" (`api_fallback`) only reads usage numbers and does not
+> usage endpoint behind the switch "Use the unofficial usage endpoint as fallback" (`api_fallback`) only reads usage numbers and does not
 > run any model requests, but whoever switches it on bears the risk for their own account. The endpoint is
 > unofficial, off by default and can change without notice. Details: [data sources](data-sources.md#rank-3-usage-endpoint-off).
 
-The app stores display options in the interface's own storage (the app's WebKit `localStorage`, not in the core's data folder; an earlier Claude artifact had a different storage, its settings do not apply). "Launch at login" shows and changes the system's login item and is not in the app's storage. The data source switches go to the core (`config.json`).
+The app stores display options in the interface's own storage (the app's WebKit `localStorage`, not in the core's data folder; an earlier Claude artifact had a different storage, its settings do not apply). "Launch at login" shows and changes the system's login item and is not in the app's storage. The data source switch and the language go to the core (`config.json`, setting `language`); the language changes the app, the statusline and the command line together and reloads the app.
 
 The dialog also shows: state of the menu bar item, a preview of the title (it changes immediately with every checkbox), app version.
 

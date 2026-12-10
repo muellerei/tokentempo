@@ -18,19 +18,37 @@ pub fn shortcut_allowed(accelerator: &str) -> bool {
 }
 
 /// The application menu as the UI sends it: one submenu (the app menu) and optionally the
-/// standard Edit menu. Quit, Hide and "close window" are added by the shell, not the UI.
+/// standard Edit menu; the UI may name the Edit and Window menus and the close entry. Quit, Hide and
+/// "close window" are added by the shell, not the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppMenu {
     pub title: String,
     pub items: Vec<Entry>,
     pub edit: bool,
+    pub edit_title: String,
+    pub window_title: String,
+    pub close_label: String,
+}
+
+impl AppMenu {
+    /// English until the UI sends its own titles.
+    pub fn new(title: &str) -> Self {
+        AppMenu {
+            title: title.into(),
+            items: Vec::new(),
+            edit: false,
+            edit_title: "Edit".into(),
+            window_title: "Window".into(),
+            close_label: "Close Window".into(),
+        }
+    }
 }
 
 /// Reads the `items` of `Menu.setApplicationMenu`. A click comes back as the position in the
 /// submenu array.
 pub fn parse_app_menu(value: &Value) -> Result<AppMenu, String> {
     let list = value.as_array().ok_or("menu must be a list")?;
-    let mut menu = AppMenu { title: String::new(), items: Vec::new(), edit: false };
+    let mut menu = AppMenu::new("");
     let mut have_sub = false;
     for top in list {
         if let Some(sub) = top.get("submenu") {
@@ -45,8 +63,24 @@ pub fn parse_app_menu(value: &Value) -> Result<AppMenu, String> {
                 .to_string();
             menu.items = parse_menu(sub)?;
         } else {
+            let text = |key: &str, into: &mut String| -> Result<(), String> {
+                match top.get(key) {
+                    None => Ok(()),
+                    Some(v) => {
+                        *into = v.as_str().ok_or(format!("{key} must be text"))?.to_string();
+                        Ok(())
+                    }
+                }
+            };
             match top.get("role").and_then(Value::as_str) {
-                Some("editMenu") => menu.edit = true,
+                Some("editMenu") => {
+                    menu.edit = true;
+                    text("label", &mut menu.edit_title)?;
+                }
+                Some("windowMenu") => {
+                    text("label", &mut menu.window_title)?;
+                    text("closeLabel", &mut menu.close_label)?;
+                }
                 other => return Err(format!("unknown menu role: {other:?}")),
             }
         }
@@ -167,6 +201,23 @@ mod tests {
         assert!(m.edit);
         assert_eq!(m.items.len(), 3);
         assert_eq!(m.items[2], Entry::Item { label: "Jetzt aktualisieren".into(), enabled: true });
+    }
+
+    #[test]
+    fn titles_of_the_edit_and_window_menu_come_from_the_ui() {
+        let m = parse_app_menu(&json!([
+            { "label": "A", "submenu": [] },
+            { "role": "editMenu", "label": "Bearbeiten" },
+            { "role": "windowMenu", "label": "Fenster", "closeLabel": "Fenster schließen" },
+        ]))
+        .unwrap();
+        assert_eq!((m.edit_title.as_str(), m.window_title.as_str(), m.close_label.as_str()),
+                   ("Bearbeiten", "Fenster", "Fenster schließen"));
+        // Without them the English defaults stand, never a German word.
+        let d = parse_app_menu(&json!([{ "label": "A", "submenu": [] }, { "role": "editMenu" }])).unwrap();
+        assert_eq!((d.edit_title.as_str(), d.window_title.as_str(), d.close_label.as_str()),
+                   ("Edit", "Window", "Close Window"));
+        assert!(parse_app_menu(&json!([{ "label": "A", "submenu": [] }, { "role": "windowMenu", "label": 3 }])).is_err());
     }
 
     #[test]

@@ -47,6 +47,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `snapshot.source` | text | the source: `statusline`, `shared-cache` or `api` |
 | `snapshot.plan` | text or `null` | plan name, known only if the endpoint delivered it |
 | `snapshot.age_seconds` | number | age of the measurement in seconds |
+| `snapshot.age_shown_after` | number | age in seconds from which a value is shown with its age: twice `stale_after_minutes`. The statusline appends the age from the same moment, and the app marks stale values with it |
 | `week` | object or `null` | forecast of the 7-day window; `null` without an active week window |
 | `five` | object or `null` | forecast of the 5-hour window; `null` without an active window |
 | `collector` | object | state of the collector from `collector.json`; every subfield `null` as long as it was never set |

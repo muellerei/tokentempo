@@ -11,6 +11,7 @@ from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
 from tokentempo import app, paths
 from tokentempo.config import Config
+from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.sources import RateLimitedError
@@ -358,6 +359,19 @@ class OutputTests(TempHomeTestCase):
         self.assertAlmostEqual(data["week"]["point"], 80, delta=0.5)
         self.assertIsNone(data["five"])
         self.assertEqual(json.loads(app.export_json(Config(), now))["snapshot"]["source"], "statusline")
+
+    def test_json_names_the_age_from_which_the_age_is_shown(self) -> None:
+        """One source for the limit: the statusline and the app show an age from the same moment."""
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK / 2))}), None)
+        for minutes in (30, 45):
+            config = Config(stale_after_minutes=minutes)
+            limit = json.loads(app.export_json(config, now))["snapshot"]["age_shown_after"]
+            self.assertEqual(limit, minutes * 60 * 2)
+            snapshot = app.load_snapshot()
+            t = Translator("en")
+            self.assertNotIn("(", app.menu_title(t, snapshot, config, snapshot.observed_at + limit))
+            self.assertIn("(", app.menu_title(t, snapshot, config, snapshot.observed_at + limit + 1))
 
     def test_json_factor_is_null_while_the_week_is_early(self) -> None:
         now = time.time()

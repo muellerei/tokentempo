@@ -22,6 +22,8 @@ First version. It runs on macOS with Python 3.9 or newer and needs no package be
 - An optional usage endpoint as a fallback source, off by default. It reads only usage numbers and starts no model request. See [SECURITY.md](SECURITY.md) and the note on terms of service.
 - `GLOSSARY.md` defines each term once; the documentation links to it.
 - `scripts/check.sh` runs all test suites (core under `python3` and `/usr/bin/python3`, UI with Node, shell with Cargo), and a pre-commit hook runs the parts the staged files touch.
+- `tokentempo json` names `snapshot.age_shown_after`, the age in seconds from which a value is shown with its age. The statusline and the app use the same limit.
+- The menu bar text carries a `~` and the tooltip names the time once the values are older than that limit.
 
 ### Fixed
 
@@ -50,6 +52,7 @@ First version. It runs on macOS with Python 3.9 or newer and needs no package be
 - The MCP server exited on deeply nested JSON. It answers with a parse error now.
 - Table output of `costs` and `reserve` carried control and bidi characters from foreign values such as the working directory, the branch and the role. They are replaced now, and the tables follow the language setting and use one number format.
 - A test of `doctor` failed now and then because the output holds the path of a random temporary folder, and a name like `tmp_7nzm1es` contains "1e". It now looks for `e+300`, which only the number itself produces.
+- When the app could not read the core (exit code, time limit, broken output), the window showed the sample data, invented numbers and curves. It now keeps the last real values with a banner that names the time and the error, or shows only the error if nothing was ever read. The menu bar item and the Dock badge are set again from those values, and the source age in the footer keeps counting.
 
 ### Changed
 

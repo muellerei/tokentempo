@@ -214,7 +214,7 @@ test("a failed read keeps the language of the last good answer", async () => {
   await btn.onclick();
   await page.settle();
   assert.equal(page.documentElement.lang, "de");
-  assert.match(page.el("view").innerHTML, /Die echten Werte konnten nicht gelesen werden/);
+  assert.match(page.el("view").innerHTML, /Stand von \d\d:\d\d, aktuelle Werte nicht lesbar: boom/);
 });
 
 test("guard and costs words follow the language, singular and plural", async () => {

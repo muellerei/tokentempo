@@ -8,6 +8,7 @@ Everything in this document is shown by the Mac app (`app/`). It reads only what
   closing hide it and the app keeps running; a click on the Dock icon brings it back, `⌘Q` quits the app.
 - **Refresh:** every 3 minutes, also while the window is hidden (the shell sets the beat). In addition the
   "Refresh" button in the footer and "TokenTempo > Refresh now" in the app menu; both ask the core with `collect --force`.
+- **When a read fails:** the window keeps the last real values and shows a banner "As of 14:05, current values could not be read: …" with the error. If the very first read fails, the window shows only the error, no number. Sample data appear only without a core. The menu bar item and the Dock badge are set again from the last values after a failed read.
 - **Without a core:** sample data and the terminal command for the installer, without a button to set anything up.
 - **Language:** The app shows all texts in German or English, the language the core names (setting `language`: automatic follows the system, English if that is neither). The switch is in the settings; the statusline and the command line follow it.
 - **Single instance:** A second start does not open a second window but brings the window of the running app to the front.
@@ -18,6 +19,7 @@ Everything in this document is shown by the Mac app (`app/`). It reads only what
 
 - **Symbol:** a mini bar, filled up to the current usage, with a stroke at the fair-pace mark. It changes with the data (template image, macOS tints it to match the menu bar).
 - **Text next to it** (configurable): direction arrow, usage, forecast at the reset, 5-hour value. Example: `→ 44 % ▸ 96 %`.
+- **Age mark:** once the values are older than the core names (`snapshot.age_shown_after`, twice `stale_after_minutes`, 60 minutes by default; the statusline appends the age from the same moment), the text carries a `~` in front (`~→ 44 % ▸ 96 %`) and the tooltip says "As of 14:05". The age counts on the clock of the app, so it keeps growing while reads fail.
 - **Only when action is needed** (option): values appear only at "↘ ease off" or "■ limit reached", otherwise just the mini bar.
 - **Click (default, like a popover):** shows the window below the item (top right if a menu bar manager hides the item); a second click, a click elsewhere or Esc hides it again. Can be switched off in the settings.
 - **Alternatively a menu** (setting "Open menu"): state in words, usage and fair pace, forecast, "Open details", "Refresh now", "Settings …". macOS allows only one of the two: click action or menu.

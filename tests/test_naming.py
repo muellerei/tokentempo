@@ -43,7 +43,7 @@ ALLOWED = [
     ("app/ui/index.html", "<title>TokenTempo</title>"),
     ("app/ui/index.html", '"TokenTempo ?"'),
     ("app/ui/index.html", 'label: "TokenTempo"'),
-    ("app/ui/index.html", 'toolTip: settings.trayClick'),
+    ("app/ui/index.html", ': settings.trayClick === "menu" ? "TokenTempo"'),
     # texts that explicitly mean the Mac app
     ("app/ui/texts.js", "damit TokenTempo oben rechts"),
     ("app/ui/texts.js", "so that TokenTempo appears"),

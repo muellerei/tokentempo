@@ -357,6 +357,12 @@ def _sym(status: str) -> str:
     return STATUS_SYMBOLS[status] + TEXT_VARIANT
 
 
+def age_shown_after(config: Config) -> int:
+    """Seconds after which a displayed value carries its age. The one place for this limit: the statusline
+    reads it here and `json` hands it to the app."""
+    return config.stale_after_minutes * 60 * 2
+
+
 def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float, for_statusline: bool = False) -> str:
     week, five, _ = build_forecasts(snapshot, now)
     if week is None and five is None:
@@ -371,7 +377,7 @@ def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float, fo
     if five and week:
         parts.append(f"5h {round(five.used)} %")
     age = now - snapshot.observed_at
-    if age > config.stale_after_minutes * 60 * 2:
+    if age > age_shown_after(config):
         parts.append(f"({t.duration(age)})")
     calm = (STATUS_ROOM, STATUS_ON_PACE, STATUS_EARLY)
     if config.bar_mode == "quiet" and not for_statusline and status in calm:
@@ -540,7 +546,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
     result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at")}
     if snapshot is not None:
         result["snapshot"] = {"observed_at": snapshot.observed_at, "source": snapshot.source, "plan": snapshot.plan,
-                              "age_seconds": int(current - snapshot.observed_at)}
+                              "age_seconds": int(current - snapshot.observed_at),
+                              "age_shown_after": age_shown_after(config)}
         week, five, rhythm_data = build_forecasts(snapshot, current)
         _update_budget(snapshot, current, config, forecasts=(week, five))
         if week:

@@ -6,6 +6,8 @@ import contextlib
 import io
 import json
 import os
+import plistlib
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -17,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import app, doctor, paths  # noqa: E402
+from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config  # noqa: E402
+from tokentempo.i18n import Translator  # noqa: E402
 
 FOREIGN = "fremder-inhalt-geheim"
 
@@ -131,6 +135,113 @@ class InstallRecordTests(DoctorTestCase):
         before = sorted(p.name for p in paths.data_dir().iterdir())
         self.check("install")
         self.assertEqual(sorted(p.name for p in paths.data_dir().iterdir()), before)
+
+
+class InstallOriginTests(DoctorTestCase):
+    """Origin, the core the wrapper starts, a stale fallback copy and the version of the app."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin = Path(self._tmp.name) / "prefix/opt/tokentempo/libexec"
+        self.copy = paths.data_dir() / "app"
+        for base in (self.origin, self.copy):
+            (base / "src/tokentempo").mkdir(parents=True)
+            (base / "src/cli.py").write_text("print(1)\n")
+            (base / "src/tokentempo/mod.py").write_text("X = 1\n")
+
+    def record(self, origin: str = "homebrew") -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps(
+            {"version": 1, "origin": origin, "origin_path": str(self.origin)}))
+
+    def app_plist(self, version: "str | None", raw: "bytes | None" = None) -> Path:
+        plist = self.home / "Applications/TokenTempo.app/Contents/Info.plist"
+        plist.parent.mkdir(parents=True)
+        plist.write_bytes(raw if raw is not None else plistlib.dumps({"CFBundleShortVersionString": version}))
+        return plist
+
+    def test_homebrew_with_the_origin_present_starts_the_origin(self) -> None:
+        self.record()
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("ok", "ok"))
+        self.assertEqual((result["detail"]["origin"], result["detail"]["core"]), ("homebrew", "origin"))
+
+    def test_a_clone_starts_the_copy(self) -> None:
+        self.record("clone")
+        self.assertEqual(self.check("install")["detail"]["core"], "copy")
+
+    def test_a_removed_homebrew_origin_warns_and_names_the_copy_as_the_core(self) -> None:
+        self.record()
+        shutil.rmtree(self.origin)
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "origin_removed"))
+        fix = doctor.localized(doctor.run(self.home, self.now, Config()), Translator("en"))
+        text = next(c["fix"] for c in fix["checks"] if c["id"] == "install")
+        self.assertIn("Application\\ Support/tokentempo/bin/tokentempo teardown", text)
+        self.assertIn("setup --origin", text)
+
+    def test_a_copy_that_differs_from_the_homebrew_origin_is_noted(self) -> None:
+        self.record()
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "copy_stale"))
+
+    def test_a_missing_copy_counts_as_different(self) -> None:
+        self.record()
+        shutil.rmtree(self.copy)
+        self.assertEqual(self.check("install")["code"], "copy_stale")
+
+    def test_an_equal_copy_is_ok(self) -> None:
+        self.record()
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_clone_origin_is_never_compared(self) -> None:
+        self.record("clone")
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_an_app_with_another_version_than_the_core_is_a_note(self) -> None:
+        self.record()
+        self.app_plist("0.0.1")
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "app_outdated"))
+        self.assertEqual((result["detail"]["app_version"], result["detail"]["core_version"]),
+                         ("0.0.1", __version__))
+
+    def test_an_app_with_the_version_of_the_core_is_ok(self) -> None:
+        self.record()
+        self.app_plist(__version__)
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_missing_or_broken_info_plist_is_no_note(self) -> None:
+        self.record()
+        self.assertEqual(self.check("install")["code"], "ok")
+        self.app_plist(None, raw=b"<plist><dict><key>x")
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_plist_without_a_version_string_or_a_list_is_no_note(self) -> None:
+        self.record()
+        plist = self.app_plist(None, raw=plistlib.dumps({"CFBundleName": "x"}))
+        self.assertEqual(self.check("install")["code"], "ok")
+        plist.write_bytes(plistlib.dumps(["a"]))
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_a_removed_origin_comes_before_a_stale_copy_and_an_old_app(self) -> None:
+        self.record()
+        shutil.rmtree(self.origin)
+        self.app_plist("0.0.1")
+        self.assertEqual(self.check("install")["code"], "origin_removed")
+
+    def test_all_new_texts_exist_in_both_languages_and_the_check_writes_nothing(self) -> None:
+        for lang in ("de", "en"):
+            t = Translator(lang)
+            for code in ("origin_removed", "copy_stale", "app_outdated"):
+                for suffix in ("", ".fix"):
+                    key = f"doctor.install.{code}{suffix}"
+                    self.assertNotEqual(t(key, app_version="1", core_version="2"), key, (lang, key))
+        self.record()
+        before = sorted(str(p) for p in paths.data_dir().rglob("*"))
+        self.check("install")
+        self.assertEqual(sorted(str(p) for p in paths.data_dir().rglob("*")), before)
 
 
 class PermissionTests(DoctorTestCase):

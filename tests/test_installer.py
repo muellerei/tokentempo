@@ -200,7 +200,7 @@ class IdempotencyTest(InstallerTestCase):
         result = self.setup(now=5000.0)
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.record()["installed_at"], 1000)
-        steps = [x for x in result.lines if x.label and x.label not in ("python", "origin")]
+        steps = [x for x in result.lines if x.label and x.label not in ("python", "origin", "app")]
         self.assertEqual([x.status for x in steps], ["unchanged"] * len(steps), [x.text for x in result.lines])
         self.assertEqual([c for c in self.runner.calls[calls_before:] if c[1] != "print"], [])
         self.assertEqual(self.bootstrap_calls, 1)
@@ -317,7 +317,8 @@ class DryRunTest(InstallerTestCase):
         self.assertEqual(list(self.home.rglob("*")), [])
         self.assertEqual(self.runner.writes(), [])
         self.assertEqual(self.bootstrap_calls, 0)
-        self.assertTrue(all(x.status.startswith("would") or x.status in ("ok", "") for x in planned.lines if x.label),
+        self.assertTrue(all(x.status.startswith("would") or x.status in ("ok", "", "skipped")
+                            for x in planned.lines if x.label),
                         [x.text for x in planned.lines])
         real = self.setup()
         labels = lambda r: sorted({x.label for x in r.lines if x.label})  # noqa: E731
@@ -756,6 +757,302 @@ class TeardownFromTheCopyTest(unittest.TestCase):
             self.assertFalse((data / "bin").exists())
             self.assertIn("install.json ok", done.stdout)
             self.assertIn("data:", done.stdout)
+
+
+class StableOriginTest(unittest.TestCase):
+    def test_a_cellar_path_becomes_the_opt_path_for_both_prefixes(self) -> None:
+        for prefix in ("/opt/homebrew", "/usr/local"):
+            self.assertEqual(installer.stable_origin(Path(f"{prefix}/Cellar/tokentempo/0.2.0/libexec")),
+                             Path(f"{prefix}/opt/tokentempo/libexec"))
+
+    def test_a_revision_suffix_in_the_version_folder_does_not_matter(self) -> None:
+        self.assertEqual(installer.stable_origin(Path("/opt/homebrew/Cellar/tokentempo/0.2.0_1/libexec")),
+                         Path("/opt/homebrew/opt/tokentempo/libexec"))
+
+    def test_the_version_folder_alone_maps_to_the_formula_link(self) -> None:
+        self.assertEqual(installer.stable_origin(Path("/opt/homebrew/Cellar/tokentempo/0.2.0")),
+                         Path("/opt/homebrew/opt/tokentempo"))
+
+    def test_other_paths_stay_as_they_are(self) -> None:
+        for path in ("/opt/homebrew/opt/tokentempo/libexec", "/Users/x/work/tokentempo",
+                     "/opt/homebrew/Cellar/other/1.0/libexec", "/opt/homebrew/Cellar/tokentempo"):
+            self.assertEqual(installer.stable_origin(Path(path)), Path(path), path)
+
+    def test_the_kind_is_homebrew_only_below_opt_tokentempo(self) -> None:
+        self.assertEqual(installer.origin_kind(Path("/opt/homebrew/opt/tokentempo/libexec")), "homebrew")
+        self.assertEqual(installer.origin_kind(Path("/usr/local/opt/tokentempo/libexec")), "homebrew")
+        self.assertEqual(installer.origin_kind(Path("/opt/homebrew/Cellar/tokentempo/0.2.0/libexec")), "clone")
+        self.assertEqual(installer.origin_kind(Path("/Users/x/opt/other/tokentempo")), "clone")
+        self.assertEqual(installer.origin_kind(Path("/Users/x/work/tokentempo")), "clone")
+
+
+class HomebrewTestCase(InstallerTestCase):
+    """A fake Homebrew prefix: Cellar/tokentempo/<version>/libexec, and opt/tokentempo as the link to the version."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.prefix = (self.root / "prefix").resolve()
+        self.cellar = self.install_version("0.2.0")
+        self.opt_origin = self.prefix / "opt/tokentempo/libexec"
+
+    def install_version(self, version: str) -> Path:
+        keg = self.prefix / "Cellar/tokentempo" / version
+        self.make_origin(keg / "libexec")
+        opt = self.prefix / "opt/tokentempo"
+        opt.parent.mkdir(parents=True, exist_ok=True)
+        if opt.is_symlink():
+            opt.unlink()
+        opt.symlink_to(keg)
+        return keg / "libexec"
+
+    def setup_from_brew(self, **kw) -> installer.Result:
+        return self.setup(origin=None, running_core=self.cellar, **kw)
+
+    def make_bundle(self, folder: Path, marker: str = "one") -> Path:
+        bundle = folder / "TokenTempo.app"
+        (bundle / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
+        (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.2.0"}))
+        exe = bundle / "Contents/MacOS/tokentempo-app"
+        exe.write_text(f"#!/bin/sh\necho {marker}\n")
+        exe.chmod(0o755)
+        return bundle
+
+
+class HomebrewOriginTest(HomebrewTestCase):
+    def test_a_cellar_core_is_stored_as_the_opt_path_with_origin_homebrew(self) -> None:
+        result = self.setup_from_brew()
+        self.assertEqual(result.code, 0, [x.text for x in result.lines])
+        record = self.record()
+        self.assertEqual((record["origin"], record["origin_path"]), ("homebrew", str(self.opt_origin)))
+        self.assertEqual((self.lay.app / "src/cli.py").read_text(), "print('cli')\n")
+
+    def test_a_cellar_path_given_with_origin_is_stored_as_the_opt_path_too(self) -> None:
+        self.setup(origin=self.cellar)
+        self.assertEqual(self.record()["origin_path"], str(self.opt_origin))
+
+    def test_an_upgrade_keeps_the_record_and_prints_no_change(self) -> None:
+        self.setup_from_brew()
+        before = self.record()
+        self.cellar = self.install_version("0.2.0_1")
+        result = self.setup_from_brew(now=9000.0)
+        self.assertNotIn("origin changed", " ".join(x.text for x in result.lines))
+        self.assertEqual(self.record(), before)
+
+    def test_the_wrapper_reads_opt_first_and_the_copy_second(self) -> None:
+        self.setup_from_brew()
+        lines = self.lay.wrapper.read_text().splitlines()
+        core = [i for i, x in enumerate(lines) if x.startswith("CORE=")]
+        self.assertEqual(lines[core[0]], f'CORE="{self.opt_origin}/src/cli.py"')
+        self.assertEqual(lines[core[0] + 1], f'[ -f "$CORE" ] || CORE="{self.lay.app}/src/cli.py"')
+
+    def run_wrapper(self) -> subprocess.CompletedProcess:
+        return subprocess.run(["/bin/bash", str(self.lay.wrapper), "x"], capture_output=True, text=True)
+
+    def test_the_wrapper_starts_opt_and_after_removal_the_copy(self) -> None:
+        good = self.make_python(self.root / "echo")
+        Path(good).write_text('#!/bin/sh\necho "core:$1"\n')
+        self.setup_from_brew(candidates=[good])
+        self.assertEqual(self.run_wrapper().stdout.strip(), f"core:{self.opt_origin}/src/cli.py")
+        shutil.rmtree(self.prefix / "Cellar")
+        (self.prefix / "opt/tokentempo").unlink()  # brew uninstall
+        out = self.run_wrapper()
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, f"core:{self.lay.app}/src/cli.py"))
+
+    def test_a_clone_wrapper_never_names_opt(self) -> None:
+        self.setup()
+        self.assertNotIn("/opt/", self.lay.wrapper.read_text())
+        self.assertEqual(self.record()["origin"], "clone")
+
+    def test_switching_clone_to_homebrew_and_back_says_so_each_time(self) -> None:
+        def changes(result: installer.Result) -> "list[str]":
+            return [x.text for x in result.lines if x.text.startswith("origin changed")]
+
+        self.assertEqual(changes(self.setup()), [])
+        first = self.setup_from_brew()
+        self.assertEqual(changes(first), ["origin changed: clone \u2192 homebrew"])
+        self.assertEqual(first.lines[0].text, "origin changed: clone \u2192 homebrew")
+        self.assertEqual(self.record()["origin"], "homebrew")
+        self.assertEqual(changes(self.setup_from_brew()), [])
+        back = self.setup()
+        self.assertEqual(changes(back), ["origin changed: homebrew \u2192 clone"])
+        self.assertEqual(self.record()["origin"], "clone")
+        self.assertNotIn("/opt/", self.lay.wrapper.read_text())
+
+    def test_the_change_line_is_not_an_error_and_dry_run_shows_it(self) -> None:
+        self.setup()
+        result = self.setup_from_brew(dry_run=True)
+        self.assertEqual(result.lines[0].text, "origin changed: clone \u2192 homebrew")
+        self.assertFalse(result.lines[0].err)
+        self.assertEqual(self.record()["origin"], "clone")
+
+    def test_a_failing_origin_prints_no_change_line(self) -> None:
+        self.setup()
+        result = self.setup(origin=self.root / "empty")
+        self.assertNotIn("origin changed", " ".join(x.text for x in result.lines))
+
+
+class SyncFallbackCopyTest(HomebrewTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.setup_from_brew()
+
+    def sync(self, core: "Path | None" = None) -> str:
+        return installer.sync_fallback_copy(self.lay, core or self.cellar)
+
+    def test_a_changed_origin_file_reaches_the_copy(self) -> None:
+        (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.assertEqual(self.sync(), "ok")
+        self.assertEqual((self.lay.app / "src/tokentempo/mod.py").read_text(), "X = 2\n")
+        self.assertEqual([p.name for p in self.lay.data.glob("app.*")], [])
+
+    def test_a_new_and_a_removed_origin_file_reach_the_copy(self) -> None:
+        (self.cellar / "src/tokentempo/new.py").write_text("Y = 1\n")
+        (self.cellar / "src/tokentempo/mod.py").unlink()
+        self.assertEqual(self.sync(), "ok")
+        self.assertTrue((self.lay.app / "src/tokentempo/new.py").is_file())
+        self.assertFalse((self.lay.app / "src/tokentempo/mod.py").exists())
+
+    def test_an_equal_copy_is_not_touched(self) -> None:
+        before = snapshot(self.lay.data)
+        self.assertEqual(self.sync(), "unchanged")
+        self.assertEqual(snapshot(self.lay.data), before)
+
+    def test_a_missing_copy_is_made_again(self) -> None:
+        shutil.rmtree(self.lay.app)
+        self.assertEqual(self.sync(), "ok")
+        self.assertTrue((self.lay.app / "src/cli.py").is_file())
+
+    def test_pycache_in_the_origin_is_not_a_difference(self) -> None:
+        cache = self.cellar / "src/tokentempo/__pycache__"
+        cache.mkdir()
+        (cache / "mod.cpython-311.pyc").write_bytes(b"x")
+        self.assertEqual(self.sync(), "unchanged")
+
+    def test_a_clone_record_never_syncs(self) -> None:
+        self.setup()
+        (self.origin / "src/tokentempo/mod.py").write_text("X = 3\n")
+        before = snapshot(self.lay.data)
+        self.assertEqual(self.sync(core=self.origin), "skipped")
+        self.assertEqual(snapshot(self.lay.data), before)
+
+    def test_a_core_that_is_not_the_origin_never_syncs(self) -> None:
+        (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
+        self.assertEqual(self.sync(core=self.lay.app), "skipped")
+        self.assertEqual((self.lay.app / "src/tokentempo/mod.py").read_text(), "X = 1\n")
+
+    def test_without_a_record_it_skips(self) -> None:
+        self.lay.record.unlink()
+        self.assertEqual(self.sync(), "skipped")
+
+    def test_a_busy_lock_skips_and_changes_nothing(self) -> None:
+        (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
+        with mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            with locking.exclusive(self.lay.lock) as got:
+                self.assertTrue(got)
+                self.assertEqual(self.sync(), "busy")
+        self.assertEqual((self.lay.app / "src/tokentempo/mod.py").read_text(), "X = 1\n")
+
+    def test_leftovers_next_to_an_equal_copy_are_removed(self) -> None:
+        (self.lay.data / "app.new-123/src").mkdir(parents=True)
+        (self.lay.data / "app.old-456").mkdir()
+        self.assertEqual(self.sync(), "ok")
+        self.assertEqual([p.name for p in self.lay.data.glob("app.*")], [])
+        self.assertTrue((self.lay.app / "src/cli.py").is_file())
+
+    def test_a_copy_missing_after_an_interrupted_swap_is_restored(self) -> None:
+        os.rename(self.lay.app, self.lay.data / "app.old-123")
+        self.assertEqual(self.sync(), "ok")
+        self.assertTrue((self.lay.app / "src/cli.py").is_file())
+        self.assertEqual([p.name for p in self.lay.data.glob("app.*")], [])
+
+    def test_an_origin_that_is_gone_skips(self) -> None:
+        shutil.rmtree(self.cellar / "src")
+        self.assertEqual(self.sync(), "skipped")
+        self.assertTrue((self.lay.app / "src/cli.py").is_file())
+
+    def test_a_failure_while_swapping_propagates_for_the_caller_to_catch(self) -> None:
+        (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
+        with mock.patch.object(installer, "replace_tree", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.sync()
+
+
+class AppBundleStepTest(HomebrewTestCase):
+    def bundle_step(self, **kw) -> installer.Result:
+        return self.setup_from_brew(**kw)
+
+    def test_a_built_bundle_is_copied_and_the_second_run_is_unchanged(self) -> None:
+        self.make_bundle(self.cellar)
+        first = self.bundle_step()
+        self.assertEqual(self.statuses(first)["app"], "ok")
+        exe = self.home / "Applications/TokenTempo.app/Contents/MacOS/tokentempo-app"
+        self.assertTrue(os.access(exe, os.X_OK))
+        before = snapshot(self.home / "Applications")
+        second = self.bundle_step(now=9000.0)
+        self.assertEqual(self.statuses(second)["app"], "unchanged")
+        self.assertEqual(snapshot(self.home / "Applications"), before)
+
+    def test_a_changed_bundle_is_swapped_without_leftovers(self) -> None:
+        bundle = self.make_bundle(self.cellar)
+        self.bundle_step()
+        (bundle / "Contents/MacOS/tokentempo-app").write_text("#!/bin/sh\necho two\n")
+        result = self.bundle_step()
+        self.assertEqual(self.statuses(result)["app"], "ok")
+        copy = self.home / "Applications/TokenTempo.app/Contents/MacOS/tokentempo-app"
+        self.assertIn("echo two", copy.read_text())
+        self.assertEqual(sorted(p.name for p in (self.home / "Applications").iterdir()), ["TokenTempo.app"])
+
+    def test_the_bundle_of_a_running_app_can_be_replaced(self) -> None:
+        bundle = self.make_bundle(self.cellar)
+        self.bundle_step()
+        running = open(self.home / "Applications/TokenTempo.app/Contents/MacOS/tokentempo-app")
+        self.addCleanup(running.close)
+        (bundle / "Contents/MacOS/tokentempo-app").write_text("#!/bin/sh\necho two\n")
+        self.assertEqual(self.statuses(self.bundle_step())["app"], "ok")
+        self.assertIn("echo one", running.read())  # the process keeps what it has open
+
+    def test_without_a_bundle_the_step_is_skipped(self) -> None:
+        result = self.bundle_step()
+        line = [x for x in result.lines if x.label == "app"][0]
+        self.assertEqual((line.status, line.detail), ("skipped", "no app built"))
+        self.assertFalse((self.home / "Applications").exists())
+
+    def test_the_clone_origin_gets_the_same_step(self) -> None:
+        self.make_bundle(self.origin)
+        self.assertEqual(self.statuses(self.setup())["app"], "ok")
+        self.assertTrue((self.home / "Applications/TokenTempo.app/Contents/Info.plist").is_file())
+
+    def test_dry_run_and_core_only_leave_the_applications_folder_alone(self) -> None:
+        self.make_bundle(self.cellar)
+        dry = self.bundle_step(dry_run=True)
+        self.assertEqual(self.statuses(dry)["app"], "would write")
+        self.bundle_step(core_only=True)
+        self.assertFalse((self.home / "Applications").exists())
+
+    def test_leftovers_of_an_interrupted_bundle_swap_are_cleaned(self) -> None:
+        self.make_bundle(self.cellar)
+        self.bundle_step()
+        apps = self.home / "Applications"
+        (apps / "TokenTempo.app.new-9").mkdir()
+        os.rename(apps / "TokenTempo.app", apps / "TokenTempo.app.old-9")
+        self.bundle_step()
+        self.assertEqual(sorted(p.name for p in apps.iterdir()), ["TokenTempo.app"])
+
+    def test_a_failing_copy_is_failed_but_the_other_steps_ran(self) -> None:
+        self.make_bundle(self.cellar)
+        with mock.patch.object(installer.shutil, "copytree", side_effect=OSError("no space")):
+            result = self.bundle_step()
+        self.assertEqual(self.statuses(result)["app"], "failed")
+        self.assertEqual(self.statuses(result)["statusline"], "ok")
+        self.assertEqual(result.code, 1)
+
+    def test_teardown_keeps_the_bundle_without_purge_and_removes_it_with_purge(self) -> None:
+        self.make_bundle(self.cellar)
+        self.bundle_step()
+        self.teardown()
+        self.assertTrue((self.home / "Applications/TokenTempo.app").exists())
+        self.teardown(purge=True)
+        self.assertFalse((self.home / "Applications/TokenTempo.app").exists())
 
 
 class LayoutTest(unittest.TestCase):

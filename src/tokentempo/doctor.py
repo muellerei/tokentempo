@@ -8,13 +8,14 @@ other content ends up in a result.
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import budget, paths
+from . import __version__, budget, paths
 from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
@@ -32,7 +33,8 @@ CODES: Dict[str, Dict[str, str]] = {
     "statusline": {"ok": OK, "missing": WARNING},
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
-    "install": {"ok": OK, "missing": WARNING},
+    "install": {"ok": OK, "missing": WARNING, "origin_removed": WARNING, "copy_stale": WARNING,
+                "app_outdated": WARNING},
 }
 CHECKS = tuple(CODES)
 UNREADABLE = "unreadable"  # any check can end this way (see ``_run_check``); texts: doctor.unreadable[.fix]
@@ -172,12 +174,41 @@ def check_skill(ctx: Context) -> Dict[str, Any]:
     return _result("skill", "ok" if link.exists() else "missing")  # exists() follows the link: a dangling one is missing
 
 
+def _app_version(ctx: Context) -> Optional[str]:
+    """``CFBundleShortVersionString`` of the app copy in ``~/Applications``; None if absent or unreadable."""
+    from . import installer  # late: installer imports this module
+
+    try:
+        with open(installer.layout(ctx.home).bundle / "Contents" / "Info.plist", "rb") as handle:
+            data = plistlib.load(handle)
+    except Exception:  # noqa: BLE001 - a broken or missing plist is just "no version" (expat raises its own type)
+        return None
+    version = data.get("CFBundleShortVersionString") if isinstance(data, dict) else None
+    return version if isinstance(version, str) and version else None
+
+
 def check_install(ctx: Context) -> Dict[str, Any]:
+    """The install record: origin, the core the wrapper starts, a stale fallback copy, an app that lags the core."""
+    from . import installer  # late: installer imports this module
     record = read_json(paths.data_dir() / "install.json", default=None)
     if not isinstance(record, dict):
         return _result("install", "missing")
     origin = record.get("origin")
-    return _result("install", "ok", origin=origin if origin in ("clone", "homebrew") else "unknown")
+    kind = origin if origin in ("clone", "homebrew") else "unknown"
+    recorded = record.get("origin_path")
+    core = "copy"  # what the wrapper starts: the Homebrew origin while it is there, else the copy
+    if kind == "homebrew" and isinstance(recorded, str) and recorded:
+        base = Path(recorded)
+        if not (base / "src" / "cli.py").is_file():
+            return _result("install", "origin_removed", origin=kind, core=core)
+        core = "origin"
+        if not installer.copy_matches(base, paths.data_dir() / "app"):
+            return _result("install", "copy_stale", origin=kind, core=core)
+    app_version = _app_version(ctx)
+    if app_version is not None and app_version != __version__:
+        return _result("install", "app_outdated", origin=kind, core=core, app_version=app_version,
+                       core_version=__version__)
+    return _result("install", "ok", origin=kind, core=core)
 
 
 def _last_log_ts() -> Optional[float]:

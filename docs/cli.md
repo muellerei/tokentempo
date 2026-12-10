@@ -36,6 +36,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | number | schema, 2 (rule below) |
+| `core_version` | text | version of the core that made the output (`__version__`); the app compares it with its own version and asks for `tokentempo setup` when they differ |
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |

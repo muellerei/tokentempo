@@ -22,6 +22,8 @@ ALLOWED = [
     ("docs/architecture.md", "TokenTempo.app"),
     ("docs/installation.md", "TokenTempo.app"),
     ("tests/test_uninstall.py", "TokenTempo.app"),
+    ("tests/test_installer.py", "TokenTempo.app"),
+    ("tests/test_doctor.py", "TokenTempo.app"),
     # login item and notification entry carry the app name in System Settings
     ("app/README.md", 'login item "TokenTempo"'),
     ("app/README.md", '"Badge app icon" for TokenTempo'),

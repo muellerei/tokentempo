@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import benchmark, budget, costs, doctor as doctor_module, guardstats, installer, paths
+from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, installer, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
@@ -249,6 +249,11 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
         write_json_atomic(paths.collector_state_file(), state)
 
 
+def _core_root() -> Path:
+    """The folder this core runs from: ``src/`` and ``skills/`` sit below it (origin, clone or copy)."""
+    return Path(__file__).resolve().parents[2]
+
+
 def collect(force: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Run one collector cycle (started by launchd every 15 minutes).
 
@@ -275,6 +280,11 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
         bootstrap(now=current)
     except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
         state["bootstrap_error"] = str(exc)
+    # Before the "waiting" return, so it runs in every 15-minute cycle.
+    try:
+        installer.sync_fallback_copy(installer.layout(), _core_root())
+    except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
+        print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
     if not force and current < float(state.get("next_poll_at", 0) or 0):
         return "waiting"
 
@@ -459,7 +469,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     config = config or load_config()
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
-    result: Dict[str, object] = {"version": EXPORT_VERSION, "now": int(current), "api_fallback": config.api_fallback,
+    result: Dict[str, object] = {"version": EXPORT_VERSION, "core_version": __version__, "now": int(current),
+                                 "api_fallback": config.api_fallback,
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
@@ -535,7 +546,7 @@ def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: 
           dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:
     """`tokentempo setup`: the origin is where this core runs from, unless that is the copy itself."""
     return installer.setup(installer.layout(home), origin=Path(origin) if origin else None,
-                           running_core=Path(__file__).resolve().parents[2], no_statusline=no_statusline,
+                           running_core=_core_root(), no_statusline=no_statusline,
                            core_only=core_only, dry_run=dry_run, bootstrap=lambda: bootstrap())
 
 

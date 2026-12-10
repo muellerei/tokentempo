@@ -183,6 +183,25 @@ def untrusted(path: Any, uid: int, admin_gid: int, strict: Sequence[Any] = ()) -
     return None
 
 
+def stable_origin(path: Path) -> Path:
+    """A Homebrew Cellar path (``<prefix>/Cellar/tokentempo/<version>/...``) as the ``<prefix>/opt/tokentempo/...`` path.
+
+    ``opt/tokentempo`` is the link Homebrew moves on ``brew upgrade``; the Cellar folder disappears with the old
+    version. Pure path work: ``brew`` is not run at run time. Any other path comes back unchanged.
+    """
+    parts = path.parts
+    for i in range(1, len(parts) - 2):
+        if parts[i] == "Cellar" and parts[i + 1] == "tokentempo":
+            return Path(*parts[:i], "opt", "tokentempo", *parts[i + 3:])
+    return path
+
+
+def origin_kind(path: Path) -> str:
+    """"homebrew" below ``<prefix>/opt/tokentempo``, else "clone"."""
+    parts = path.parts
+    return "homebrew" if any(a == "opt" and b == "tokentempo" for a, b in zip(parts, parts[1:])) else "clone"
+
+
 def _origin_files(origin: Path) -> List[Path]:
     package = origin / "src" / "tokentempo"
     files = [origin / "src" / "cli.py"]
@@ -228,6 +247,22 @@ def replace_tree(target: Path, populate: Callable[[Path], None]) -> None:
     os.rename(fresh, target)
     if old.exists():
         shutil.rmtree(old)
+
+
+def has_leftovers(target: Path) -> bool:
+    """True if an interrupted swap left ``.new-*`` or ``.old-*`` beside ``target``."""
+    parent = target.parent
+    return parent.is_dir() and any(True for pattern in (f"{target.name}.new-*", f"{target.name}.old-*")
+                                   for _ in parent.glob(pattern))
+
+
+def copy_matches(origin: Path, copy: Path) -> bool:
+    """True if ``copy`` holds exactly the files of ``origin`` (SHA-256 per file, ``__pycache__`` ignored)."""
+    return _hashes_of(copy) == tree_hashes(origin, COPY_PARTS)
+
+
+def _hashes_of(root: Path) -> Optional[Dict[str, str]]:
+    return tree_hashes(root, sorted(p.name for p in root.iterdir())) if root.is_dir() else None
 
 
 def clean_interrupted(target: Path) -> Optional[str]:
@@ -284,13 +319,22 @@ def _quote(path: str) -> str:
     return '"' + re.sub(r'([\\"$`])', r"\\\1", path) + '"'
 
 
-def wrapper_text(lay: Layout, pythons: Sequence[str]) -> str:
-    """The script behind ``bin/tokentempo``: the copy, started by the first Python that is still there."""
+def wrapper_text(lay: Layout, pythons: Sequence[str], homebrew_origin: Optional[Path] = None) -> str:
+    """The script behind ``bin/tokentempo``: the core, started by the first Python that is still there.
+
+    With a Homebrew origin the ``opt`` path comes first (``brew upgrade`` takes effect at once) and the copy is the
+    fallback after ``brew uninstall``; a single ``[ -f ]``, no process before the interpreter.
+    """
     interpreters = " ".join(_quote(p) for p in pythons)
+    copy = _quote(str(lay.app / "src" / "cli.py"))
+    if homebrew_origin is None:
+        core = [f"CORE={copy}"]
+    else:
+        core = [f"CORE={_quote(str(homebrew_origin / 'src' / 'cli.py'))}", f'[ -f "$CORE" ] || CORE={copy}']
     return "\n".join([
         "#!/bin/bash",
         "# written by tokentempo setup",
-        f"CORE={_quote(str(lay.app / 'src' / 'cli.py'))}",
+        *core,
         f"for PY in {interpreters}; do",
         '  [ -x "$PY" ] && exec "$PY" "$CORE" "$@"',
         "done",
@@ -495,22 +539,28 @@ def _resolve_origin(lay: Layout, origin: Optional[Path], running_core: Optional[
 
 def _step_one(lay: Layout, origin: Optional[Path], running_core: Optional[Path], uid: int, admin_gid: int,
               candidates: Sequence[str], probe: Callable[[str], bool],
-              record: Optional[Dict[str, Any]]) -> Tuple[List[Line], Optional[Path], List[str]]:
-    """Python, origin and the trust check; writes nothing. Returns (lines, resolved origin, usable Pythons)."""
+              record: Optional[Dict[str, Any]]) -> Tuple[List[Line], Optional[Path], Path, List[str]]:
+    """Python, origin and the trust check; writes nothing.
+
+    Returns (lines, resolved origin, stable origin, usable Pythons). The stable origin is what the record keeps:
+    the ``opt`` path for Homebrew, the resolved path for a clone.
+    """
     chosen = _resolve_origin(lay, origin, running_core, record)
     if chosen is None:
-        return [Line("origin", "failed", "give --origin")], None, []
+        return [Line("origin", "failed", "give --origin")], None, Path(), []
+    chosen = stable_origin(chosen)
     if not (chosen / "src" / "cli.py").is_file():
-        return [Line("origin", "failed", f"not an origin: {chosen}")], None, []
+        return [Line("origin", "failed", f"not an origin: {chosen}")], None, chosen, []
     resolved = Path(os.path.realpath(chosen))
     if untrusted(resolved, uid, admin_gid, strict=[resolved, *_origin_files(resolved)]) is not None:
-        return [Line("origin", "failed", f"origin not trusted: {chosen}")], None, []
+        return [Line("origin", "failed", f"origin not trusted: {chosen}")], None, chosen, []
     usable = [c for c in candidates if os.access(c, os.X_OK) and untrusted(c, uid, admin_gid) is None and probe(c)]
     if not usable:
         return [Line("python", "failed", "Python 3.9+ not found. Install the Xcode Command Line Tools "
-                                         "(xcode-select --install) or Homebrew Python.")], None, []
+                                         "(xcode-select --install) or Homebrew Python.")], None, chosen, []
+    stable = chosen if origin_kind(chosen) == "homebrew" else resolved
     return [Line("python", "ok", usable[0], detail_first=True),
-            Line("origin", "ok", str(resolved), detail_first=True)], resolved, usable
+            Line("origin", "ok", str(resolved), detail_first=True)], resolved, stable, usable
 
 
 def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[Path] = None,
@@ -521,25 +571,29 @@ def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[
     """Everything ``tokentempo setup`` does, one output line per step (steps 1 to 7)."""
     uid = os.getuid() if uid is None else uid
     now = time.time() if now is None else now
-    lines, resolved, pythons = _step_one(lay, origin, running_core, uid, admin_gid, candidates, probe,
-                                         read_record(lay))
+    record = read_record(lay)
+    lines, resolved, stable, pythons = _step_one(lay, origin, running_core, uid, admin_gid, candidates, probe, record)
     if resolved is None:
         return Result(lines)
+    before = record.get("origin") if record else None
+    after = origin_kind(stable)
+    if before in ("clone", "homebrew") and before != after:
+        lines.insert(0, _info(f"origin changed: {before} \u2192 {after}"))
     if dry_run:
-        return Result(lines + _locked_steps(lay, resolved, pythons, no_statusline, core_only, True, runner, uid,
-                                            bootstrap, now))
+        return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, True, runner,
+                                            uid, bootstrap, now))
     try:
         lay.data.mkdir(parents=True, exist_ok=True)
         with locking.exclusive(lay.lock) as got:
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
-            return Result(lines + _locked_steps(lay, resolved, pythons, no_statusline, core_only, False, runner, uid,
-                                                bootstrap, now))
+            return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, False,
+                                                runner, uid, bootstrap, now))
     except OSError as exc:
         return Result([Line("setup", "failed", safe_text(exc))])
 
 
-def _locked_steps(lay: Layout, origin: Path, pythons: List[str], no_statusline: bool, core_only: bool,
+def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], no_statusline: bool, core_only: bool,
                   dry_run: bool, runner: Runner, uid: int, bootstrap: Callable[[], str], now: float) -> List[Line]:
     lines: List[Line] = []
     try:
@@ -552,8 +606,7 @@ def _locked_steps(lay: Layout, origin: Path, pythons: List[str], no_statusline: 
 
     # 2. the copy
     wanted = tree_hashes(origin, COPY_PARTS)
-    present = tree_hashes(lay.app, sorted(p.name for p in lay.app.iterdir())) if lay.app.is_dir() else None
-    if present == wanted:
+    if _hashes_of(lay.app) == wanted:
         lines.append(Line("copy", "unchanged", str(lay.app), detail_first=True))
     elif dry_run:
         lines.append(Line("copy", "would write", str(lay.app), detail_first=True))
@@ -566,13 +619,16 @@ def _locked_steps(lay: Layout, origin: Path, pythons: List[str], no_statusline: 
         lines.append(Line("copy", "ok", str(lay.app), detail_first=True))
 
     # 3. install record and wrapper
-    record = {"version": RECORD_VERSION, "origin": "clone", "origin_path": str(origin), "python": pythons[0],
+    kind = origin_kind(stable)
+    homebrew = stable if kind == "homebrew" else None
+    record = {"version": RECORD_VERSION, "origin": kind, "origin_path": str(stable), "python": pythons[0],
               "wrote": wrote}
     if previous is not None and previous.get("installed_at") is not None:
         record["installed_at"] = previous["installed_at"]
     try:
-        wrapper_new = write_executable_atomic(lay.wrapper, wrapper_text(lay, pythons)) if not dry_run else \
-            not (lay.wrapper.is_file() and lay.wrapper.read_text(encoding="utf-8") == wrapper_text(lay, pythons))
+        script = wrapper_text(lay, pythons, homebrew)
+        wrapper_new = write_executable_atomic(lay.wrapper, script) if not dry_run else \
+            not (lay.wrapper.is_file() and lay.wrapper.read_text(encoding="utf-8") == script)
         status = write_record(lay, record, previous, now, dry_run)
     except OSError as exc:
         lines.append(Line("wrapper", "failed", safe_text(exc)))
@@ -615,12 +671,72 @@ def _locked_steps(lay: Layout, origin: Path, pythons: List[str], no_statusline: 
         except OSError as exc:
             lines.append(Line("record", "failed", safe_text(exc)))
 
+    # 11. the app
+    lines += step_app(lay, origin, dry_run)
+
     if not dry_run and not any(line.status == "failed" for line in lines):
         lines.append(_info(""))
         lines.append(_info("Done. Use Claude Code once; the statusline shows your usage after the first answer."))
         lines.append(_info(f'Optional fallback via the undocumented usage endpoint: "{lay.wrapper}" '
                            "config api_fallback on"))
     return lines
+
+
+# ---------------------------------------------------------------- the app (step 11) and the fallback copy
+
+def step_app(lay: Layout, origin: Path, dry_run: bool) -> List[Line]:
+    """Copy a built app bundle from the origin to ``~/Applications``: same change check and swap as the copy.
+
+    A bundle cannot be a link into ``opt``: the login item and Gatekeeper see the real path, which is gone after
+    ``brew upgrade``. So the app stays a copy that ``setup`` renews.
+    """
+    lines: List[Line] = []
+    try:
+        if not dry_run and clean_interrupted(lay.bundle) == "restored":
+            lines.append(Line("app", "warning", "restored the app from an interrupted run"))
+    except OSError as exc:
+        return [Line("app", "failed", safe_text(exc))]
+    built = origin / lay.bundle.name
+    if not built.is_dir():
+        return lines + [Line("app", "skipped", "no app built")]
+    try:
+        if _hashes_of(built) == _hashes_of(lay.bundle):
+            return lines + [Line("app", "unchanged", str(lay.bundle), detail_first=True)]
+        if dry_run:
+            return lines + [Line("app", "would write", str(lay.bundle), detail_first=True)]
+        replace_tree(lay.bundle, lambda target: shutil.copytree(built, target, symlinks=True, dirs_exist_ok=True))
+    except OSError as exc:
+        return lines + [Line("app", "failed", safe_text(exc))]
+    return lines + [Line("app", "ok", str(lay.bundle), detail_first=True)]
+
+
+def sync_fallback_copy(lay: Layout, running_core: Path) -> str:
+    """Bring the copy in the data folder level with a Homebrew origin; called by ``collect`` from that origin.
+
+    After ``brew uninstall`` the copy takes over, and an old copy would read data that newer code wrote (there is
+    no migration code). Returns "skipped" (not a Homebrew install, not run from the origin, origin gone), "busy"
+    (``setup.lock`` is held), "unchanged" or "ok". Errors propagate; the collector logs them and goes on.
+    """
+    record = read_record(lay)
+    recorded = record.get("origin_path") if record else None
+    if not record or record.get("origin") != "homebrew" or not isinstance(recorded, str):
+        return "skipped"
+    origin = Path(os.path.realpath(recorded))
+    core = Path(running_core).resolve()
+    if core != origin and origin not in core.parents:
+        return "skipped"
+    if not (origin / "src" / "cli.py").is_file():
+        return "skipped"
+    wanted = tree_hashes(origin, COPY_PARTS)
+    if _hashes_of(lay.app) == wanted and not has_leftovers(lay.app):
+        return "unchanged"
+    with locking.exclusive(lay.lock) as got:
+        if not got:
+            return "busy"
+        clean_interrupted(lay.app)
+        if _hashes_of(lay.app) != wanted:
+            replace_tree(lay.app, lambda target: _copy_tree(origin, target, sorted(wanted)))
+    return "ok"
 
 
 # ---------------------------------------------------------------- teardown

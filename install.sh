@@ -16,10 +16,23 @@ done
 
 [[ "$(uname -s)" == "Darwin" ]] || { echo "This installer is for macOS." >&2; exit 1; }
 
+# A program of another account must not run with our rights: only root and the current user count.
+# `stat -L` follows links, so a link to a foreign file fails and a link to an own file passes.
+owned_by_us() {
+  local owner
+  owner="$(stat -L -f %u "$1" 2>/dev/null)"
+  [[ "$owner" =~ ^[0-9]+$ ]] || owner="$(stat -L -c %u "$1" 2>/dev/null)" || return 1
+  [[ "$owner" == 0 || "$owner" == "$(id -u)" ]]
+}
+
+# TOKENTEMPO_PYTHON_CANDIDATES (space separated) replaces the list; the tests use it, nothing else sets it.
+# shellcheck disable=SC2206
+CANDIDATES=(${TOKENTEMPO_PYTHON_CANDIDATES:-/opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3})
+
 find_python() {
   local candidate
-  for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
-    if [[ -x "$candidate" ]] && "$candidate" -c 'import sys, sqlite3; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+  for candidate in "${CANDIDATES[@]}"; do
+    if [[ -x "$candidate" ]] && owned_by_us "$candidate" && "$candidate" -c 'import sys, sqlite3; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
       echo "$candidate"
       return 0
     fi

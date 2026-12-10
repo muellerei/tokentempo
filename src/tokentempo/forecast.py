@@ -87,7 +87,7 @@ class Forecast:
     status: str
     stage: int
     point: float
-    factor: float = math.inf
+    factor: Optional[float] = math.inf  # None while the status is early: no forecast to pace against
     target_now: float = 0.0  # fair pace marker: expected usage by now when landing on 100 %
     low: Optional[float] = None
     high: Optional[float] = None
@@ -649,9 +649,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if result.accuracy is not None:
         result.stage = 3
 
-    result.factor = pace_factor(used, result.point)
     # Without a blend or share value only the straight line is left: no forecast, so still early.
     result.status = STATUS_EARLY if point is None and used < OVER_THRESHOLD else status_for(used, result.point)
+    result.factor = None if result.status == STATUS_EARLY else pace_factor(used, result.point)
     for h, value in result.curve:
         if value >= OVER_THRESHOLD and h > now_h:
             result.limit_at = int(start + h * 3600)
@@ -668,7 +668,7 @@ def forecast_linear(window: Window, now: Optional[float] = None) -> Forecast:
     status = STATUS_EARLY if early else status_for(window.used_pct, point)
     result = Forecast(window=window.name, used=window.used_pct, elapsed=elapsed,
                       status=status, stage=1, point=point,
-                      factor=pace_factor(window.used_pct, point), target_now=elapsed)
+                      factor=None if early else pace_factor(window.used_pct, point), target_now=elapsed)
     if point > OVER_THRESHOLD and window.used_pct > 0 and elapsed > 0:
         seconds_to_limit = (OVER_THRESHOLD - window.used_pct) / (window.used_pct / (current_time - window.starts_at))
         result.limit_at = int(current_time + max(0.0, seconds_to_limit))

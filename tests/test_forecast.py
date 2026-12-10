@@ -629,6 +629,8 @@ class EarlyWeekTests(unittest.TestCase):
         self.assertEqual(fc.status, STATUS_EARLY)
         self.assertIsNone(fc.low)
         self.assertIsNone(fc.high)
+        self.assertIsNone(fc.factor)
+        self.assertGreater(fc.point, 0)
 
     def test_the_limit_goes_before_early(self) -> None:
         fc = self._at(2.0, 100.0, [60, 100])
@@ -642,6 +644,8 @@ class FiveHourTests(unittest.TestCase):
         early = forecast_linear(Window("five_hour", 22.0, reset), now=reset - 4 * 3600 - 50 * 60)
         self.assertEqual(late.status, STATUS_ROOM)
         self.assertEqual(early.status, STATUS_EARLY)
+        self.assertIsNone(early.factor)
+        self.assertIsNotNone(late.factor)
         busy = forecast_linear(Window("five_hour", 40.0, reset), now=reset - 4 * 3600)
         self.assertEqual(busy.status, STATUS_EASE)
 

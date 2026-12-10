@@ -359,6 +359,14 @@ class OutputTests(TempHomeTestCase):
         self.assertIsNone(data["five"])
         self.assertEqual(json.loads(app.export_json(Config(), now))["snapshot"]["source"], "statusline")
 
+    def test_json_factor_is_null_while_the_week_is_early(self) -> None:
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK * 0.99))}), None)
+        week = json.loads(app.export_json(Config(), now))["week"]
+        self.assertEqual(week["status"], "early")
+        self.assertIsNone(week["factor"])
+        self.assertIsNotNone(week["point"])
+
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
 

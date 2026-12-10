@@ -74,7 +74,7 @@ Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die e
 | `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent; `week`: Mischung aus Menge und Anteil, ohne Vergleichswochen der Anteil-Wert, sonst linear (siehe [prognose.md](prognose.md)) |
 | `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`: `point` minus halbe Bandbreite (mindestens 2 Punkte), nicht unter dem Verbrauch; `null` ohne Prognose aus dem Rhythmus |
 | `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`: `point` plus halbe Bandbreite, mindestens der Anteil-Wert; `null` ohne Prognose aus dem Rhythmus |
-| `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird |
+| `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird und solange der Status `early` ist |
 | `week.target_now`, `five.target_now` | Zahl | fairer Stand jetzt (Prozent): was verbraucht sein dürfte, wenn das Fenster genau auf 100 % endet |
 | `week.limit_at`, `five.limit_at` | Zahl oder `null` | Zeit, zu der die Prognose 100 % erreicht; `null`, wenn das Limit nicht erwartet wird |
 | `week.daily_budget`, `five.daily_budget` | Zahl oder `null` | Prozentpunkte je verbleibendem Tag, bis das Limit erreicht ist; nur `week` |
@@ -153,7 +153,7 @@ Mit Daten:
 | `windows.week`, `windows.five` | je Fenster die Werte unten oder `null` |
 | `used_pct` | Verbrauch in Prozent (eine Nachkommastelle) |
 | `forecast_pct` | Prognose zum Reset in Prozent |
-| `factor` | was noch ins Limit passt ÷ erwarteter Restverbrauch; `null`, wenn nichts mehr erwartet wird |
+| `factor` | was noch ins Limit passt ÷ erwarteter Restverbrauch; `null`, wenn nichts mehr erwartet wird oder solange `level` `early` ist |
 | `level` | `early`, `room`, `onpace`, `ease`, `limited`, mit Hysterese (siehe [prognose.md](prognose.md)) |
 | `hint` | Prognose ≥ 90 %, mit 2 Punkten Hysterese |
 | `reset_at` | Reset des Fensters (Unix-Sekunden) |

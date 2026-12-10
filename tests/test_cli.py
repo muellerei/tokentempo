@@ -53,6 +53,13 @@ class BudgetCommandTests(TempHomeTestCase):
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["tightest"], "week")
 
+    def test_factor_is_null_while_the_week_is_early(self) -> None:
+        now = int(time.time())
+        app.save_snapshot(Snapshot(now, "statusline", {"seven_day": Window("seven_day", 1, now + int(WEEK * 0.99))}), None)
+        week = json.loads(run("budget", "--json"))["windows"]["week"]
+        self.assertEqual(week["level"], "early")
+        self.assertIsNone(week["factor"])
+
 
 if __name__ == "__main__":
     unittest.main()

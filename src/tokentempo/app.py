@@ -9,9 +9,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
-from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, installer, paths
+from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
@@ -21,6 +21,9 @@ from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
 from .sessionlogs import build_history
+
+if TYPE_CHECKING:
+    from . import installer
 
 TEXT_VARIANT = "︎"  # forces text (non-emoji) rendering of symbols like ⚠
 # Written by the removed `/usage` fallback; dropped from collector.json on the next run.
@@ -282,6 +285,8 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
         state["bootstrap_error"] = str(exc)
     # Before the "waiting" return, so it runs in every 15-minute cycle.
     try:
+        from . import installer  # late: the statusline path does not need it
+
         installer.sync_fallback_copy(installer.layout(), _core_root())
     except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
         print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
@@ -544,16 +549,19 @@ def doctor(as_json: bool = False, home: Optional[Path] = None, now: Optional[flo
 
 def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: bool = False,
           dry_run: bool = False, home: Optional[Path] = None, guard: bool = False, mcp: bool = False,
-          skill_link: bool = False, replace_collector: bool = False) -> installer.Result:
+          skill_link: bool = False, replace_collector: bool = False) -> "installer.Result":
     """`tokentempo setup`: the origin is where this core runs from, unless that is the copy itself."""
-    return installer.setup(installer.layout(home), origin=Path(origin) if origin else None,
-                           running_core=_core_root(), no_statusline=no_statusline,
-                           core_only=core_only, dry_run=dry_run, guard=guard, mcp=mcp, skill_link=skill_link,
-                           replace_collector=replace_collector,
-                           bootstrap=lambda: bootstrap())
+    from . import installer  # late: the statusline path does not need it
+
+    options = installer.Options(no_statusline=no_statusline, core_only=core_only, dry_run=dry_run, guard=guard,
+                                mcp=mcp, skill_link=skill_link, replace_collector=replace_collector)
+    return installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
+                           running_core=_core_root(), bootstrap=lambda: bootstrap())
 
 
-def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> installer.Result:
+def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> "installer.Result":
+    from . import installer  # late: the statusline path does not need it
+
     return installer.teardown(installer.layout(home), purge=purge, dry_run=dry_run)
 
 

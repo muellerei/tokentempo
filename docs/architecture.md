@@ -224,6 +224,7 @@ Outside the data folder the Mac app creates only:
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the install record |
+| `ownership.py` | what `setup` owns and how to recognize it: the places (`Layout`), hashes of the copy, the install record, quoting of paths in commands and the levels at which an entry of a foreign file counts as ours; a leaf module shared by `installer.py` and `doctor.py` |
 | `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
 | `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
 | `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |

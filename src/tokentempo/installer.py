@@ -8,7 +8,8 @@ code uses ``paths.data_path()`` and a ``--dry-run`` leaves no trace.
 
 from __future__ import annotations
 
-import hashlib
+import contextlib
+import copy
 import json
 import os
 import plistlib
@@ -20,18 +21,16 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import doctor, locking, paths
-from .jsonio import read_json, safe_text, write_json_atomic
+from . import locking
+from .jsonio import read_json, safe_text, write_atomic, write_json_atomic
+from .ownership import (APP_ID, COPY_PARTS, LABEL, Layout, hashes_of, hook_level, is_guard_command, layout,  # noqa: F401
+                        mcp_level, own_level, quote, read_record, skipped, squote, tree_hashes)
 
-LABEL = "io.github.muellerei.tokentempo.collector"
-APP_ID = "io.github.muellerei.tokentempo"
 ADMIN_GID = 80  # macOS group "admin": Homebrew's own folders are group writable for it
 RECORD_VERSION = 1
 PYTHON_CANDIDATES = ("/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3")
-# What a copy and an origin consist of (relative to the origin or to ``app/``).
-COPY_PARTS = ("src/cli.py", "src/tokentempo", "skills")
 UNREGISTER_HINT = ("could not unregister the login item; remove TokenTempo under System Settings > General > "
                    "Login Items")
 UNREGISTER_SECONDS = 5.0
@@ -39,68 +38,7 @@ UNREGISTER_SECONDS = 5.0
 Runner = Callable[..., Tuple[int, str]]
 
 
-# ---------------------------------------------------------------- places and output
-
-@dataclass(frozen=True)
-class Layout:
-    home: Path
-    data: Path
-    claude: Path
-
-    @property
-    def app(self) -> Path:
-        return self.data / "app"
-
-    @property
-    def wrapper(self) -> Path:
-        return self.data / "bin" / "tokentempo"
-
-    @property
-    def record(self) -> Path:
-        return self.data / "install.json"
-
-    @property
-    def lock(self) -> Path:
-        return self.data / "setup.lock"
-
-    @property
-    def config(self) -> Path:
-        return self.data / "config.json"
-
-    @property
-    def database(self) -> Path:
-        return self.data / "history.sqlite3"
-
-    @property
-    def history(self) -> Path:
-        return self.data / "session_history.json"
-
-    @property
-    def plist(self) -> Path:
-        return self.home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-
-    @property
-    def settings(self) -> Path:
-        return self.claude / "settings.json"
-
-    bundle_name = "TokenTempo.app"
-
-    @property
-    def bundle(self) -> Path:
-        return self.home / "Applications" / self.bundle_name
-
-    @property
-    def app_folders(self) -> List[Path]:
-        """What the Mac app keeps itself, by bundle identifier (marker, WebKit storage, caches, preferences)."""
-        library = self.home / "Library"
-        return [library / "Application Support" / APP_ID, library / "WebKit" / APP_ID, library / "Caches" / APP_ID,
-                library / "Preferences" / f"{APP_ID}.plist"]
-
-
-def layout(home: Optional[Path] = None) -> Layout:
-    home = Path(home) if home is not None else Path.home()
-    return Layout(home, paths.data_path(home), paths.claude_dir(home))
-
+# ---------------------------------------------------------------- output
 
 @dataclass
 class Line:
@@ -220,7 +158,7 @@ def _entries(base: Path) -> List[Path]:
         return []
     found = [base]
     if base.is_dir():
-        found += sorted(p for p in base.rglob("*") if not _skipped(p.relative_to(base)))
+        found += sorted(p for p in base.rglob("*") if not skipped(p.relative_to(base)))
     return found
 
 
@@ -231,23 +169,6 @@ def _origin_files(origin: Path) -> List[Path]:
 
 
 # ---------------------------------------------------------------- the copy
-
-def _skipped(path: Path) -> bool:
-    return "__pycache__" in path.parts or path.suffix == ".pyc"
-
-
-def tree_hashes(root: Path, tops: Sequence[str]) -> Dict[str, str]:
-    """SHA-256 of every file below the given top entries of ``root``, keyed by the relative path."""
-    result: Dict[str, str] = {}
-    for top in tops:
-        base = root / top
-        found = [base] if base.is_file() else sorted(base.rglob("*")) if base.is_dir() else []
-        for path in found:
-            rel = path.relative_to(root)
-            if path.is_file() and not _skipped(rel):
-                result[rel.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return result
-
 
 def _copy_tree(origin: Path, target: Path, rels: Sequence[str]) -> None:
     for rel in rels:
@@ -276,15 +197,6 @@ def has_leftovers(target: Path) -> bool:
                                    for _ in parent.glob(pattern))
 
 
-def copy_matches(origin: Path, copy: Path) -> bool:
-    """True if ``copy`` holds exactly the files of ``origin`` (SHA-256 per file, ``__pycache__`` ignored)."""
-    return _hashes_of(copy) == tree_hashes(origin, COPY_PARTS)
-
-
-def _hashes_of(root: Path) -> Optional[Dict[str, str]]:
-    return tree_hashes(root, sorted(p.name for p in root.iterdir())) if root.is_dir() else None
-
-
 def clean_interrupted(target: Path) -> Optional[str]:
     """Remove ``.new-*``/``.old-*`` leftovers of an interrupted swap; with no ``target`` and one ``.old-*``, restore it.
 
@@ -306,14 +218,6 @@ def clean_interrupted(target: Path) -> Optional[str]:
 
 # ---------------------------------------------------------------- install record and wrapper
 
-def read_record(lay: Layout) -> Optional[Dict[str, Any]]:
-    try:
-        data = json.loads(lay.record.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _wrote(record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     wrote = record.get("wrote") if record else None
     return dict(wrote) if isinstance(wrote, dict) else {}
@@ -334,23 +238,18 @@ def write_record(lay: Layout, record: Dict[str, Any], on_disk: Optional[Dict[str
     return _done(dry_run, "write")
 
 
-def _quote(path: str) -> str:
-    """A path inside double quotes in bash."""
-    return '"' + re.sub(r'([\\"$`])', r"\\\1", path) + '"'
-
-
 def wrapper_text(lay: Layout, pythons: Sequence[str], homebrew_origin: Optional[Path] = None) -> str:
     """The script behind ``bin/tokentempo``: the core, started by the first Python that is still there.
 
     With a Homebrew origin the ``opt`` path comes first (``brew upgrade`` takes effect at once) and the copy is the
     fallback after ``brew uninstall``; a single ``[ -f ]``, no process before the interpreter.
     """
-    interpreters = " ".join(_quote(p) for p in pythons)
-    copy = _quote(str(lay.app / "src" / "cli.py"))
+    interpreters = " ".join(quote(p) for p in pythons)
+    fallback = quote(str(lay.app / "src" / "cli.py"))
     if homebrew_origin is None:
-        core = [f"CORE={copy}"]
+        core = [f"CORE={fallback}"]
     else:
-        core = [f"CORE={_quote(str(homebrew_origin / 'src' / 'cli.py'))}", f'[ -f "$CORE" ] || CORE={copy}']
+        core = [f"CORE={quote(str(homebrew_origin / 'src' / 'cli.py'))}", f'[ -f "$CORE" ] || CORE={fallback}']
     return "\n".join([
         "#!/bin/bash",
         "# written by tokentempo setup",
@@ -369,19 +268,7 @@ def write_executable_atomic(path: Path, text: str) -> bool:
             return False
     except OSError:
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.chmod(tmp, 0o755)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_atomic(path, text, mode=0o755)
     return True
 
 
@@ -408,55 +295,20 @@ def save_json_file(path: Path, data: Dict[str, Any]) -> bool:
             return False
     except (OSError, ValueError):
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
     except OSError:
         mode = 0o644
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", mode=mode)
     return True
 
 
-# ---------------------------------------------------------------- own entries ("equivalent" to this install)
-
-def _unquoted(text: str) -> str:
-    """``text`` without quote characters: the shell quoting of a command and the path it quotes compare equal."""
-    return text.replace('"', "").replace("'", "")
-
-
-def _plain(command: str, lay: Layout) -> str:
-    return _unquoted(doctor._expand_home(command, lay.home).replace("'\\''", "'"))
-
-
-_MOVED_WRAPPER = re.compile(r"/tokentempo/bin/tokentempo(?=[\s;]|$)")
-
-
-def own_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
-    """How a statusline command relates to this install, or None if it is foreign.
-
-    1: it calls the wrapper of this data folder; 2: it is exactly what setup wrote; 3: it calls a wrapper of
-    another place that ends in ``/tokentempo/bin/tokentempo`` (home moved, earlier ``TOKENTEMPO_HOME``).
-    """
-    plain = _plain(command, lay)
-    wrapper = _unquoted(str(lay.wrapper))
-    if wrapper in plain and "statusline" in plain.replace(wrapper, ""):
-        return 1
-    if wrote and command == wrote:
-        return 2
-    if _MOVED_WRAPPER.search(plain) and "statusline" in _MOVED_WRAPPER.sub("", plain):
-        return 3
-    return None
+def _load_settings(lay: Layout, label: str) -> Tuple[Optional[Dict[str, Any]], Optional[Line]]:
+    """(settings, None), or (None, the failed line) when the file is no JSON object; the caller leaves it alone."""
+    try:
+        return load_json_file(lay.settings), None
+    except (OSError, ValueError):
+        return None, Line(label, "failed", f"{lay.settings} is not a valid JSON object, left unchanged")
 
 
 def _statusline_command(settings: Dict[str, Any]) -> str:
@@ -467,11 +319,10 @@ def _statusline_command(settings: Dict[str, Any]) -> str:
 
 def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
     """Returns the output line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
-    try:
-        settings = load_json_file(lay.settings)
-    except (OSError, ValueError):
-        return Line("statusline", "failed", f"{lay.settings} is not a valid JSON object, left unchanged"), None
-    command = f"{_squote(str(lay.wrapper))} statusline"
+    settings, failed = _load_settings(lay, "statusline")
+    if settings is None:
+        return failed, None
+    command = f"{squote(str(lay.wrapper))} statusline"
     existing = _statusline_command(settings)
     level = own_level(existing, lay, wrote.get("statusline")) if existing else None
     if level in (1, 2):
@@ -490,7 +341,7 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
             config = load_json_file(lay.config)
             config["chain_statusline_command"] = chained
             save_json_file(lay.config, config)
-        original = json.loads(json.dumps(settings))
+        original = copy.deepcopy(settings)
         settings["statusLine"] = {"type": "command", "command": command, "padding": 0}
         if settings != original:
             if lay.settings.exists():
@@ -504,44 +355,14 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
 # ---------------------------------------------------------------- hook, MCP server, skill link
 
 HOOK_TIMEOUT = 3
-# The protection in front of the call: ``[ -x "$B" ] || exit 0``; the guard call must come after it.
-_GUARD_CHECK = re.compile(r"\[ -x [^\]]*\] \|\| exit 0")
 MCP_NOTE = ("note: the MCP server gives every connected agent the project paths and branch names of your projects "
             "with token sums (no message content); register with --scope project or local if you do not want that "
             "for every session")
 
 
-
-
-def _squote(path: str) -> str:
-    """A path inside single quotes in bash."""
-    return "'" + path.replace("'", "'\\''") + "'"
-
-
 def guard_command(lay: Layout) -> str:
     """The hook command of ``docs/installation.md``."""
-    return f'B={_squote(str(lay.wrapper))}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'
-
-
-def hook_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
-    """How a hook command relates to this install, or None if it is foreign (levels as in ``own_level``).
-
-    The wrapper path may stand in an assignment (``B="$HOME/..."``), as in the hook of hq; ``guard`` must follow
-    ``[ -x ... ] || exit 0``.
-    """
-    plain = _plain(command, lay)
-    check = _GUARD_CHECK.search(plain)
-    if check is None:
-        return None
-    wrapper = _unquoted(str(lay.wrapper))
-    tail = _MOVED_WRAPPER.sub("", plain[check.end():].replace(wrapper, ""))
-    if "guard" not in tail:
-        return None
-    if wrapper in plain:
-        return 1
-    if wrote and command == wrote:
-        return 2
-    return 3 if _MOVED_WRAPPER.search(plain) else None
+    return f'B={squote(str(lay.wrapper))}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'
 
 
 def _agent_hooks(settings: Dict[str, Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
@@ -572,10 +393,9 @@ def _backup_settings(lay: Layout) -> None:
 
 def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
     """Returns the line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
-    try:
-        settings = load_json_file(lay.settings)
-    except (OSError, ValueError):
-        return Line("hook", "failed", f"{lay.settings} is not a valid JSON object, left unchanged"), None
+    settings, failed = _load_settings(lay, "hook")
+    if settings is None:
+        return failed, None
     if not _hooks_shape_ok(settings):
         return Line("hook", "failed", f"hooks in {lay.settings} has an unexpected shape, left unchanged"), None
     found = [(hook, hook_level(hook["command"], lay, wrote.get("hook"))) for _, hook in _agent_hooks(settings)]
@@ -601,16 +421,15 @@ def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line,
 
 
 def step_guard_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
-    try:
-        settings = load_json_file(lay.settings)
-    except (OSError, ValueError):
-        return Line("hook", "failed", f"{lay.settings} is not a valid JSON object, left unchanged")
+    settings, failed = _load_settings(lay, "hook")
+    if settings is None:
+        return failed
     wrote = _wrote(record).get("hook")
     found = [(entry, hook, hook_level(hook["command"], lay, wrote)) for entry, hook in _agent_hooks(settings)]
     ours = [(entry, hook) for entry, hook, level in found if level in (1, 2)]
     if not ours:
         # Nothing equivalent is left; a foreign guard hook that replaced ours is still not ours to touch.
-        changed = bool(wrote) and any(doctor._is_guard_command(hook["command"]) for _, hook, _ in found)
+        changed = bool(wrote) and any(is_guard_command(hook["command"]) for _, hook, _ in found)
         return Line("hook", "kept", "not ours") if changed else Line("hook", "unchanged")
     if not wrote:
         return Line("hook", "kept", "not ours")
@@ -646,17 +465,6 @@ def _mcp_entry(lay: Layout) -> Any:
         if isinstance(servers, dict) and "tokentempo" in servers:
             return servers["tokentempo"]
     return None
-
-
-def mcp_level(entry: Any, lay: Layout) -> Optional[int]:
-    """1: the wrapper of this data folder, 3: another wrapper that ends in ``/tokentempo/bin/tokentempo``."""
-    command = entry.get("command") if isinstance(entry, dict) else None
-    if not isinstance(command, str) or entry.get("args") != ["mcp"]:
-        return None
-    plain = _plain(command, lay)
-    if plain == str(lay.wrapper):
-        return 1
-    return 3 if plain.endswith("/tokentempo/bin/tokentempo") else None
 
 
 def _mcp_add(lay: Layout) -> List[str]:
@@ -850,10 +658,7 @@ def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace
         if changed:
             (lay.data / "logs").mkdir(parents=True, exist_ok=True)
             lay.plist.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(lay.plist.parent))
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(desired)
-            os.replace(tmp, lay.plist)
+            write_atomic(lay.plist, desired)
     except OSError as exc:
         return [Line("collector", "failed", safe_text(exc))]
     if keep:
@@ -880,68 +685,124 @@ def _resolve_origin(lay: Layout, origin: Optional[Path], running_core: Optional[
     return Path(recorded) if isinstance(recorded, str) and recorded else None
 
 
+class _Resolved(NamedTuple):
+    """What ``_step_one`` found: the lines, and (only when it got through) the origin and the Pythons."""
+
+    lines: List[Line]
+    origin: Optional[Path] = None
+    stable: Optional[Path] = None
+    pythons: Sequence[str] = ()
+
+
 def _step_one(lay: Layout, origin: Optional[Path], running_core: Optional[Path], uid: int, admin_gid: int,
-              candidates: Sequence[str], probe: Callable[[str], bool],
-              record: Optional[Dict[str, Any]]) -> Tuple[List[Line], Optional[Path], Path, List[str]]:
+              candidates: Sequence[str], probe: Callable[[str], bool], record: Optional[Dict[str, Any]]) -> _Resolved:
     """Python, origin and the trust check; writes nothing.
 
-    Returns (lines, resolved origin, stable origin, usable Pythons). The stable origin is what the record keeps:
-    the ``opt`` path for Homebrew, the resolved path for a clone.
+    ``origin`` stays None when a check failed. ``stable`` is what the record keeps: the ``opt`` path for Homebrew,
+    the resolved path for a clone.
     """
     chosen = _resolve_origin(lay, origin, running_core, record)
     if chosen is None:
-        return [Line("origin", "failed", "give --origin")], None, Path(), []
+        return _Resolved([Line("origin", "failed", "give --origin")])
     chosen = stable_origin(chosen)
     if not (chosen / "src" / "cli.py").is_file():
-        return [Line("origin", "failed", f"not an origin: {chosen}")], None, chosen, []
+        return _Resolved([Line("origin", "failed", f"not an origin: {chosen}")])
     resolved = Path(os.path.realpath(chosen))
     if untrusted(resolved, uid, admin_gid, strict=[resolved, *_origin_files(resolved)]) is not None:
-        return [Line("origin", "failed", f"origin not trusted: {chosen}")], None, chosen, []
+        return _Resolved([Line("origin", "failed", f"origin not trusted: {chosen}")])
     usable = [c for c in candidates if os.access(c, os.X_OK) and untrusted(c, uid, admin_gid) is None and probe(c)]
     if not usable:
-        return [Line("python", "failed", "Python 3.9+ not found. Install the Xcode Command Line Tools "
-                                         "(xcode-select --install) or Homebrew Python.")], None, chosen, []
+        return _Resolved([Line("python", "failed", "Python 3.9+ not found. Install the Xcode Command Line Tools "
+                                                   "(xcode-select --install) or Homebrew Python.")])
     stable = chosen if origin_kind(chosen) == "homebrew" else resolved
-    return [Line("python", "ok", usable[0], detail_first=True),
-            Line("origin", "ok", str(resolved), detail_first=True)], resolved, stable, usable
+    return _Resolved([Line("python", "ok", usable[0], detail_first=True),
+                      Line("origin", "ok", str(resolved), detail_first=True)], resolved, stable, usable)
 
 
-def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[Path] = None,
-          no_statusline: bool = False, core_only: bool = False, dry_run: bool = False,
-          guard: bool = False, mcp: bool = False, skill_link: bool = False, replace_collector: bool = False,
-          runner: Runner = run_command, uid: Optional[int] = None, admin_gid: int = ADMIN_GID,
-          candidates: Sequence[str] = PYTHON_CANDIDATES, probe: Callable[[str], bool] = python_ok,
-          bootstrap: Callable[[], str], now: Optional[float] = None) -> Result:
+@dataclass(frozen=True)
+class Options:
+    """The switches of ``setup`` that pass through to the steps."""
+
+    no_statusline: bool = False
+    core_only: bool = False
+    dry_run: bool = False
+    guard: bool = False
+    mcp: bool = False
+    skill_link: bool = False
+    replace_collector: bool = False
+
+
+def setup(lay: Layout, *, options: Options = Options(), origin: Optional[Path] = None,
+          running_core: Optional[Path] = None, runner: Runner = run_command, uid: Optional[int] = None,
+          admin_gid: int = ADMIN_GID, candidates: Sequence[str] = PYTHON_CANDIDATES,
+          probe: Callable[[str], bool] = python_ok, bootstrap: Callable[[], str],
+          now: Optional[float] = None) -> Result:
     """Everything ``tokentempo setup`` does, one output line per step."""
     uid = os.getuid() if uid is None else uid
     now = time.time() if now is None else now
     record = read_record(lay)
-    lines, resolved, stable, pythons = _step_one(lay, origin, running_core, uid, admin_gid, candidates, probe, record)
-    if resolved is None:
-        return Result(lines)
-    switches = (guard, mcp, skill_link)
+    found = _step_one(lay, origin, running_core, uid, admin_gid, candidates, probe, record)
+    if found.origin is None or found.stable is None:
+        return Result(found.lines)
+    lines = found.lines
     before = record.get("origin") if record else None
-    after = origin_kind(stable)
+    after = origin_kind(found.stable)
     if before in ("clone", "homebrew") and before != after:
         lines.insert(0, _info(f"origin changed: {before} \u2192 {after}"))
-    if dry_run:
-        return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, True, runner,
-                                            uid, bootstrap, now, switches, replace_collector))
     try:
-        lay.data.mkdir(parents=True, exist_ok=True)
-        with locking.exclusive(lay.lock) as got:
+        if not options.dry_run:
+            lay.data.mkdir(parents=True, exist_ok=True)
+        # A dry run takes no lock: it writes nothing.
+        with contextlib.nullcontext(True) if options.dry_run else locking.exclusive(lay.lock) as got:
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
-            return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, False,
-                                                runner, uid, bootstrap, now, switches, replace_collector))
+            return Result(lines + _locked_steps(lay, found.origin, found.stable, found.pythons, options, runner, uid,
+                                                bootstrap, now))
     except OSError as exc:
+        if options.dry_run:
+            raise
         return Result([Line("setup", "failed", safe_text(exc))])
 
 
-def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], no_statusline: bool, core_only: bool,
-                  dry_run: bool, runner: Runner, uid: int, bootstrap: Callable[[], str], now: float,
-                  switches: Tuple[bool, bool, bool] = (False, False, False),
-                  replace_collector: bool = False) -> List[Line]:
+class _RecordWriter:
+    """Keeps ``wrote`` in the install record up to date, one step at a time.
+
+    Written after each step that added to it: an abort later on must not lose what stands in the settings, or
+    neither ``teardown`` nor a later ``setup`` can tell it is ours.
+    """
+
+    def __init__(self, lay: Layout, record: Dict[str, Any], wrote: Dict[str, Any], on_disk: Optional[Dict[str, Any]],
+                 now: float, dry_run: bool, lines: List[Line]) -> None:
+        self.lay, self.record, self.wrote, self.on_disk = lay, record, wrote, on_disk
+        self.now, self.dry_run, self.lines = now, dry_run, lines
+        self.updates: Dict[str, Any] = {}
+        self.updated = False
+        self.failed = False
+
+    def step(self, key: str, lines: Sequence[Line], remembered: Any) -> None:
+        """Add the lines of a step; ``remembered`` (None: nothing) goes under ``key`` into ``wrote``."""
+        self.lines.extend(lines)
+        if remembered is not None:
+            self.updates[key] = remembered
+            self._persist()
+
+    def _persist(self) -> None:
+        if self.dry_run or self.failed:
+            return
+        self.record["wrote"] = {**self.wrote, **self.updates}
+        try:
+            if write_record(self.lay, self.record, self.on_disk, self.now, False) != "unchanged":
+                self.updated = True
+        except OSError as exc:
+            self.failed = True
+            self.lines.append(Line("record", "failed", safe_text(exc)))
+            return
+        self.on_disk = copy.deepcopy(self.record)
+
+
+def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str], options: Options, runner: Runner,
+                  uid: int, bootstrap: Callable[[], str], now: float) -> List[Line]:
+    dry_run = options.dry_run
     lines: List[Line] = []
     try:
         if not dry_run and clean_interrupted(lay.app) == "restored":
@@ -953,7 +814,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
 
     # the copy
     wanted = tree_hashes(origin, COPY_PARTS)
-    if _hashes_of(lay.app) == wanted:
+    if hashes_of(lay.app) == wanted:
         lines.append(Line("copy", "unchanged", str(lay.app), detail_first=True))
     elif dry_run:
         lines.append(Line("copy", "would write", str(lay.app), detail_first=True))
@@ -983,9 +844,9 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
     lines.append(Line("wrapper", _done(dry_run, "write") if wrapper_new else "unchanged", str(lay.wrapper),
                       detail_first=True))
     lines.append(Line("record", status, str(lay.record), detail_first=True))
-    if core_only:
+    if options.core_only:
         return lines
-    on_disk = previous if status == "unchanged" else json.loads(json.dumps(record))
+    on_disk = previous if status == "unchanged" else copy.deepcopy(record)
 
     # history, only while there is none
     if lay.history.exists():
@@ -1001,57 +862,25 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
             lines.append(Line("history", "ok" if lay.history.exists() else "skipped", safe_text(outcome)))
 
     # collector
-    lines += step_collector(lay, dry_run, runner, uid, replace_collector)
+    lines += step_collector(lay, dry_run, runner, uid, options.replace_collector)
 
-    # statusline
-    updates: Dict[str, Any] = {}
-    persisted = {"updated": False, "failed": False, "on_disk": on_disk}
-
-    def persist() -> None:
-        """Write ``wrote`` after each step that added to it: an abort later on must not lose what stands in the
-        settings, or neither ``teardown`` nor a later ``setup`` can tell it is ours."""
-        if not updates or dry_run or persisted["failed"]:
-            return
-        record["wrote"] = {**wrote, **updates}
-        try:
-            if write_record(lay, record, persisted["on_disk"], now, False) != "unchanged":
-                persisted["updated"] = True
-        except OSError as exc:
-            persisted["failed"] = True
-            lines.append(Line("record", "failed", safe_text(exc)))
-            return
-        persisted["on_disk"] = json.loads(json.dumps(record))
-
-    if no_statusline:
+    # statusline, hook, MCP server, skill link
+    writer = _RecordWriter(lay, record, wrote, on_disk, now, dry_run, lines)
+    if options.no_statusline:
         lines.append(Line("statusline", "skipped", "--no-statusline"))
     else:
         line, remembered = step_statusline(lay, dry_run, takeover=previous is None, wrote=wrote)
-        lines.append(line)
-        if remembered is not None:
-            updates["statusline"] = remembered
-            persist()
-
-    # hook, MCP server, skill link
-    guard, mcp, skill_link = switches
-    if guard:
+        writer.step("statusline", [line], remembered)
+    if options.guard:
         line, remembered = step_guard(lay, dry_run, wrote)
-        lines.append(line)
-        if remembered is not None:
-            updates["hook"] = remembered
-            persist()
-    if mcp:
+        writer.step("hook", [line], remembered)
+    if options.mcp:
         mcp_lines, written = step_mcp(lay, dry_run, runner)
-        lines += mcp_lines
-        if written:
-            updates["mcp"] = True
-            persist()
-    if skill_link:
+        writer.step("mcp", mcp_lines, True if written else None)
+    if options.skill_link:
         line, remembered = step_skill_link(lay, dry_run, wrote)
-        lines.append(line)
-        if remembered is not None:
-            updates["skill_link"] = remembered
-            persist()
-    if persisted["updated"]:
+        writer.step("skill_link", [line], remembered)
+    if writer.updated:
         lines.append(Line("record", "ok", "wrote updated"))
 
     # the app
@@ -1083,7 +912,7 @@ def step_app(lay: Layout, origin: Path, dry_run: bool) -> List[Line]:
     if not built.is_dir():
         return lines + [Line("app", "skipped", "no app built")]
     try:
-        if _hashes_of(built) == _hashes_of(lay.bundle):
+        if hashes_of(built) == hashes_of(lay.bundle):
             return lines + [Line("app", "unchanged", str(lay.bundle), detail_first=True)]
         if dry_run:
             return lines + [Line("app", "would write", str(lay.bundle), detail_first=True)]
@@ -1111,13 +940,13 @@ def sync_fallback_copy(lay: Layout, running_core: Path) -> str:
     if not (origin / "src" / "cli.py").is_file():
         return "skipped"
     wanted = tree_hashes(origin, COPY_PARTS)
-    if _hashes_of(lay.app) == wanted and not has_leftovers(lay.app):
+    if hashes_of(lay.app) == wanted and not has_leftovers(lay.app):
         return "unchanged"
     with locking.exclusive(lay.lock) as got:
         if not got:
             return "busy"
         clean_interrupted(lay.app)
-        if _hashes_of(lay.app) != wanted:
+        if hashes_of(lay.app) != wanted:
             replace_tree(lay.app, lambda target: _copy_tree(origin, target, sorted(wanted)))
     return "ok"
 
@@ -1152,10 +981,9 @@ def _login_item_lines(lay: Layout, dry_run: bool, runner: Runner, sleep: Callabl
 
 
 def step_statusline_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
-    try:
-        settings = load_json_file(lay.settings)
-    except (OSError, ValueError):
-        return Line("statusline", "failed", f"{lay.settings} is not a valid JSON object, left unchanged")
+    settings, failed = _load_settings(lay, "statusline")
+    if settings is None:
+        return failed
     existing = _statusline_command(settings)
     if not existing:
         return Line("statusline", "unchanged")

@@ -41,7 +41,7 @@ ALLOWED = [
     ("docs/installation.md", "> TokenTempo"),
     ("docs/installation.md", 'as "TokenTempo"'),
     ("docs/features.md", "> TokenTempo"),
-    ("src/tokentempo/installer.py", '"TokenTempo.app"'),
+    ("src/tokentempo/ownership.py", '"TokenTempo.app"'),
     ("src/tokentempo/installer.py", "remove TokenTempo under System Settings"),
     # window title, menu bar, app menu, notification title, tray text and tooltip
     ("app/src-tauri/tauri.conf.json", '"productName": "TokenTempo"'),

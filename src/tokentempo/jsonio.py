@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 
 # Control characters (C0, DEL, C1) and bidi/invisible formatting characters: they forge terminal output and rows.
@@ -50,13 +50,18 @@ def nonempty_str(value: object) -> Optional[str]:
     return value if isinstance(value, str) and value else None
 
 
-def write_json_atomic(path: Path, data: Any) -> None:
-    """Write JSON atomically so readers never see a half-written file."""
+def write_atomic(path: Path, content: Union[str, bytes], mode: Optional[int] = None) -> None:
+    """Write through a temporary file in the same folder and swap it in, so readers never see a half-written file.
+
+    The file is ``0600`` (``mkstemp``) unless ``mode`` says otherwise; a failed write leaves no temporary file behind.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content.encode("utf-8") if isinstance(content, str) else content)
+        if mode is not None:
+            os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
     except BaseException:
         try:
@@ -64,3 +69,8 @@ def write_json_atomic(path: Path, data: Any) -> None:
         except OSError:
             pass
         raise
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    """Write JSON atomically so readers never see a half-written file."""
+    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))

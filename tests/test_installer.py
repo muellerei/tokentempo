@@ -151,6 +151,8 @@ class InstallerTestCase(unittest.TestCase):
         args = dict(origin=self.origin, running_core=None, runner=self.runner, uid=os.getuid(), admin_gid=80,
                     candidates=self.pythons, probe=lambda path: True, bootstrap=self.fake_bootstrap, now=1000.0)
         args.update(kw)
+        names = ("no_statusline", "core_only", "dry_run", "guard", "mcp", "skill_link", "replace_collector")
+        args["options"] = installer.Options(**{name: args.pop(name) for name in names if name in args})
         return installer.setup(self.lay, **args)
 
     def teardown(self, **kw) -> installer.Result:

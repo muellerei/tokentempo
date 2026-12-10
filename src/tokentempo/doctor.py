@@ -8,7 +8,6 @@ other content ends up in a result.
 from __future__ import annotations
 
 import os
-import plistlib
 import re
 import time
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from . import __version__, budget, paths
 from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
+from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
@@ -82,31 +82,20 @@ def _agent_hook_commands(settings: Dict[str, Any]) -> List[str]:
     return commands
 
 
-def _is_guard_command(command: str) -> bool:
-    return "tokentempo" in command and "guard" in command.replace("tokentempo", "")
-
-
 def _hook_registered(ctx: Context) -> bool:
-    return ctx.settings is not None and any(_is_guard_command(c) for c in _agent_hook_commands(ctx.settings))
-
-
-def _expand_home(command: str, home: Path) -> str:
-    """The command with ``$HOME``, ``${HOME}`` and a leading ``~/`` (also after a quote or ``=``) replaced by the home."""
-    for variable in ("${HOME}", "$HOME"):
-        command = command.replace(variable, str(home))
-    return re.sub(r"(^|[\s'\"=])~/", lambda m: m.group(1) + str(home) + "/", command)
+    return ctx.settings is not None and any(is_guard_command(c) for c in _agent_hook_commands(ctx.settings))
 
 
 def check_hook(ctx: Context) -> Dict[str, Any]:
     if ctx.settings is None:
         return _result("hook", "no_settings", path=str(ctx.settings_path))
-    commands = [c for c in _agent_hook_commands(ctx.settings) if _is_guard_command(c)]
+    commands = [c for c in _agent_hook_commands(ctx.settings) if is_guard_command(c)]
     if not commands:
         return _result("hook", "missing")
     binary = ctx.binary()
     # setup quotes the path for bash ('it'\''s'): compare without the quoting
-    plain = [_expand_home(c, ctx.home).replace("'\\''", "'").replace("'", "").replace('"', "") for c in commands]
-    if not any(str(binary).replace("'", "").replace('"', "") in c for c in plain):
+    plain = [plain_command(c, ctx.home) for c in commands]
+    if not any(unquoted(str(binary)) in c for c in plain):
         return _result("hook", "other_path", binary=str(binary))
     if not (binary.is_file() and os.access(binary, os.X_OK)):
         return _result("hook", "no_binary", binary=str(binary))
@@ -167,12 +156,10 @@ def check_statusline(ctx: Context) -> Dict[str, Any]:
     command = line.get("command") if isinstance(line, dict) else None
     # Ours as ``setup`` sees it (all three levels of ``own_level``); a chained previous statusline sits in
     # config.json, ours stays the entry in settings.json. A foreign command that merely names tokentempo is foreign.
-    from . import installer  # late: installer imports this module
-
-    lay = installer.layout(ctx.home)
-    wrote = (installer.read_record(lay) or {}).get("wrote")
+    lay = layout(ctx.home)
+    wrote = (read_record(lay) or {}).get("wrote")
     wrote_command = wrote.get("statusline") if isinstance(wrote, dict) else None
-    if isinstance(command, str) and installer.own_level(
+    if isinstance(command, str) and own_level(
             command, lay, wrote_command if isinstance(wrote_command, str) else None) is not None:
         return _result("statusline", "ok")
     return _result("statusline", "missing")
@@ -185,10 +172,10 @@ def check_skill(ctx: Context) -> Dict[str, Any]:
 
 def _app_version(ctx: Context) -> Optional[str]:
     """``CFBundleShortVersionString`` of the app copy in ``~/Applications``; None if absent or unreadable."""
-    from . import installer  # late: installer imports this module
+    import plistlib  # late: only this check needs it, and doctor is loaded by every command
 
     try:
-        with open(installer.layout(ctx.home).bundle / "Contents" / "Info.plist", "rb") as handle:
+        with open(layout(ctx.home).bundle / "Contents" / "Info.plist", "rb") as handle:
             data = plistlib.load(handle)
     except Exception:  # noqa: BLE001 - a broken or missing plist is just "no version" (expat raises its own type)
         return None
@@ -219,11 +206,10 @@ def _runnable(path: str) -> bool:
 
 def check_install(ctx: Context) -> Dict[str, Any]:
     """The install record: origin, the core the wrapper starts, a stale fallback copy, an app that lags the core."""
-    from . import installer  # late: installer imports this module
     record = read_json(paths.data_dir() / "install.json", default=None)
     if not isinstance(record, dict):
         return _result("install", "missing")
-    candidates = _wrapper_pythons(installer.layout(ctx.home).wrapper)
+    candidates = _wrapper_pythons(layout(ctx.home).wrapper)
     chosen = next((p for p in candidates if _runnable(p)), "") if candidates else ""
     remembered = record.get("python")
     origin = record.get("origin")
@@ -237,7 +223,7 @@ def check_install(ctx: Context) -> Dict[str, Any]:
         if not (base / "src" / "cli.py").is_file():
             return _result("install", "origin_removed", origin=kind, core=core)
         core = "origin"
-        if not installer.copy_matches(base, paths.data_dir() / "app"):
+        if not copy_matches(base, paths.data_dir() / "app"):
             return _result("install", "copy_stale", origin=kind, core=core)
     if chosen and isinstance(remembered, str) and remembered and not _runnable(remembered):
         return _result("install", "python_missing", origin=kind, core=core, python=chosen, remembered=remembered)

@@ -544,7 +544,7 @@ class CollectFallbackCopyTests(TempHomeTestCase):
         origin = self.prepare()
         now = time.time()
         expected = self.run_collect(origin, now)
-        with mock.patch("tokentempo.app.installer.sync_fallback_copy", side_effect=OSError("disk full")), \
+        with mock.patch("tokentempo.installer.sync_fallback_copy", side_effect=OSError("disk full")), \
                 mock.patch("sys.stderr") as err:
             self.assertEqual(self.run_collect(origin, now + 5000, force=True), self.run_collect(origin, now + 9000,
                                                                                                  force=True))

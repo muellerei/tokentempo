@@ -16,7 +16,7 @@ Subcommands:
   guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
   benchmark [--json]  how well each rule of the weekly forecast would have hit, from measured weeks and logs
   doctor [--json]   check the setup (hook, permission, MCP, statusline, skill, budget file); exit 1 on an error
-  setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--core-only] [--dry-run]
+  setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]
         copy, wrapper, collector, statusline; the switches add the guard hook, the MCP server, the skill link
   teardown [--purge] [--dry-run]  undo setup (the usage history stays unless --purge)
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
@@ -147,6 +147,8 @@ def main(argv: "list[str] | None" = None) -> int:
                        help="register the MCP server with `claude mcp add --scope user` (it gives every connected "
                             "agent the project paths of your projects)")
     setup.add_argument("--skill-link", action="store_true", help="link ~/.claude/skills/tokentempo to the skill")
+    setup.add_argument("--replace-collector", action="store_true",
+                       help="take over the collector job another installation loaded under the same label")
     setup.add_argument("--core-only", action="store_true", help="only replace the program files and the record")
     setup.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
     teardown = command("teardown", "Remove what setup installed (login item, statusline, hook, MCP entry, skill link, collector, copy, "
@@ -191,7 +193,7 @@ def main(argv: "list[str] | None" = None) -> int:
         return code
     elif args.command in ("setup", "teardown"):
         result = (app.setup(args.origin, args.no_statusline, args.core_only, args.dry_run, guard=args.guard,
-                            mcp=args.mcp, skill_link=args.skill_link) if args.command == "setup"
+                            mcp=args.mcp, skill_link=args.skill_link, replace_collector=args.replace_collector) if args.command == "setup"
                   else app.teardown(args.purge, args.dry_run))
         for line in result.lines:
             print(line.text, file=sys.stderr if line.err else sys.stdout)

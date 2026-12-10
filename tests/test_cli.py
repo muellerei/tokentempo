@@ -43,6 +43,24 @@ class HelpTests(unittest.TestCase):
             self.assertTrue(description and not description.startswith("options"), command)
 
 
+class SetupSwitchTests(unittest.TestCase):
+    def passed(self, *argv: str) -> bool:
+        from unittest import mock
+        from tokentempo import installer
+        with mock.patch.object(app, "setup", return_value=installer.Result()) as fake:
+            run("setup", *argv)
+        return fake.call_args.kwargs["replace_collector"]
+
+    def test_replace_collector_reaches_setup(self) -> None:
+        self.assertTrue(self.passed("--replace-collector"))
+
+    def test_without_the_switch_the_collector_is_not_replaced(self) -> None:
+        self.assertFalse(self.passed())
+
+    def test_the_help_names_the_switch(self) -> None:
+        self.assertIn("--replace-collector", run("setup", "--help"))
+
+
 class RemovedCommandTests(unittest.TestCase):
     def test_the_menu_and_detail_commands_are_unknown(self) -> None:
         for command in ("menu", "detail"):

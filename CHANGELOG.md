@@ -18,6 +18,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - `doctor` has a check `install` (the install record): no record, a Homebrew origin that is gone, a fallback copy that differs from the origin, an app older than the core. The check `skill` counts a link to the copy in the data folder.
 - Every release now carries the Mac app as `TokenTempo-<version>-universal.zip` next to the source archive: built once by `release.yml` for Apple silicon and Intel, signed ad hoc with the fixed identifier, checked by `scripts/check-app-bundle.sh` before and after packing, with its SHA-256 in the release notes and a provenance attestation (`gh attestation verify`) for it and the source archive. A manual run of the workflow rehearses the build without publishing. The decision: [ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md); the steps: [docs/architecture.md](docs/architecture.md#release).
 - The skill's link to the glossary is absolute, because the skill is read from a copy that holds only `src/` and `skills/`. A test keeps relative links out of the skill.
+- `setup` and `teardown` leave the collector of another installation alone. The LaunchAgent has one label per user; a job loaded under it from another plist (a second data folder, another `HOME`) stays loaded and the line reads `collector: kept (not ours)` with the path of its plist. `setup --replace-collector` (also on `install.sh`) replaces it; if `launchctl print` names no path, the job counts as yours.
 
 ### Changed
 

@@ -747,22 +747,43 @@ def plist_bytes(lay: Layout) -> bytes:
     })
 
 
-def _loaded(runner: Runner, uid: int) -> bool:
-    return runner(["launchctl", "print", f"gui/{uid}/{LABEL}"])[0] == 0
+_JOB_PATH = re.compile(r"^\tpath = (.+?)\s*$", re.MULTILINE)
 
 
-def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> Line:
+def _job(runner: Runner, uid: int) -> Tuple[bool, Optional[str]]:
+    """Whether a job runs under the collector's label and, if ``launchctl print`` names it, the plist it came from."""
+    code, out = runner(["launchctl", "print", f"gui/{uid}/{LABEL}"])
+    if code != 0:
+        return False, None
+    found = _JOB_PATH.search(out or "")
+    return True, found.group(1) if found else None
+
+
+def _foreign(lay: Layout, path: Optional[str]) -> bool:
+    """True if the loaded job comes from another plist than ours. No path in the output: treated as ours."""
+    return path is not None and os.path.realpath(path) != os.path.realpath(lay.plist)
+
+
+def _not_ours_lines(path: str, hint: str) -> List[Line]:
+    return [Line("collector", "kept", "not ours"), _info(f"the collector loaded under this label comes from {path}; {hint}")]
+
+
+def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace: bool = False) -> List[Line]:
     desired = plist_bytes(lay)
     try:
         current: Optional[bytes] = lay.plist.read_bytes()
     except OSError:
         current = None
     changed = current != desired
-    loaded = _loaded(runner, uid)
-    if not changed and loaded:
-        return Line("collector", "unchanged")
+    loaded, path = _job(runner, uid)
+    foreign = loaded and _foreign(lay, path)
+    keep = foreign and not replace
+    if not changed and loaded and not foreign:
+        return [Line("collector", "unchanged")]
     if dry_run:
-        return Line("collector", "would write")
+        if keep:
+            return _not_ours_lines(str(path), "use --replace-collector to take it over")
+        return [Line("collector", "would replace" if foreign else "would write")]
     try:
         if changed:
             (lay.data / "logs").mkdir(parents=True, exist_ok=True)
@@ -772,12 +793,14 @@ def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> Line
                 handle.write(desired)
             os.replace(tmp, lay.plist)
     except OSError as exc:
-        return Line("collector", "failed", safe_text(exc))
+        return [Line("collector", "failed", safe_text(exc))]
+    if keep:
+        return _not_ours_lines(str(path), "left loaded, run setup with --replace-collector to take it over")
     if loaded:
         runner(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])
     if runner(["launchctl", "bootstrap", f"gui/{uid}", str(lay.plist)])[0] != 0:
-        return Line("collector", "warning", "could not schedule the collector, run setup once from Terminal")
-    return Line("collector", "ok")
+        return [Line("collector", "warning", "could not schedule the collector, run setup once from Terminal")]
+    return [Line("collector", "ok")]
 
 
 # ---------------------------------------------------------------- setup
@@ -823,7 +846,8 @@ def _step_one(lay: Layout, origin: Optional[Path], running_core: Optional[Path],
 
 def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[Path] = None,
           no_statusline: bool = False, core_only: bool = False, dry_run: bool = False,
-          guard: bool = False, mcp: bool = False, skill_link: bool = False, runner: Runner = run_command, uid: Optional[int] = None, admin_gid: int = ADMIN_GID,
+          guard: bool = False, mcp: bool = False, skill_link: bool = False, replace_collector: bool = False,
+          runner: Runner = run_command, uid: Optional[int] = None, admin_gid: int = ADMIN_GID,
           candidates: Sequence[str] = PYTHON_CANDIDATES, probe: Callable[[str], bool] = python_ok,
           bootstrap: Callable[[], str], now: Optional[float] = None) -> Result:
     """Everything ``tokentempo setup`` does, one output line per step."""
@@ -840,21 +864,22 @@ def setup(lay: Layout, *, origin: Optional[Path] = None, running_core: Optional[
         lines.insert(0, _info(f"origin changed: {before} \u2192 {after}"))
     if dry_run:
         return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, True, runner,
-                                            uid, bootstrap, now, switches))
+                                            uid, bootstrap, now, switches, replace_collector))
     try:
         lay.data.mkdir(parents=True, exist_ok=True)
         with locking.exclusive(lay.lock) as got:
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
             return Result(lines + _locked_steps(lay, resolved, stable, pythons, no_statusline, core_only, False,
-                                                runner, uid, bootstrap, now, switches))
+                                                runner, uid, bootstrap, now, switches, replace_collector))
     except OSError as exc:
         return Result([Line("setup", "failed", safe_text(exc))])
 
 
 def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], no_statusline: bool, core_only: bool,
                   dry_run: bool, runner: Runner, uid: int, bootstrap: Callable[[], str], now: float,
-                  switches: Tuple[bool, bool, bool] = (False, False, False)) -> List[Line]:
+                  switches: Tuple[bool, bool, bool] = (False, False, False),
+                  replace_collector: bool = False) -> List[Line]:
     lines: List[Line] = []
     try:
         if not dry_run and clean_interrupted(lay.app) == "restored":
@@ -914,7 +939,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
             lines.append(Line("history", "ok" if lay.history.exists() else "skipped", safe_text(outcome)))
 
     # 6. collector
-    lines.append(step_collector(lay, dry_run, runner, uid))
+    lines += step_collector(lay, dry_run, runner, uid, replace_collector)
 
     # 7. statusline
     updates: Dict[str, Any] = {}
@@ -1081,12 +1106,27 @@ def step_statusline_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[s
     return Line("statusline", "ok", note)
 
 
-def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> Line:
-    loaded = _loaded(runner, uid)
+def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> List[Line]:
+    loaded, path = _job(runner, uid)
+    if loaded and _foreign(lay, path):
+        # Another installation's job: leave it loaded, take back only our own plist.
+        lines = _not_ours_lines(str(path), "left loaded")
+        if lay.plist.exists():
+            if dry_run:
+                lines.append(Line("collector plist", "would remove", str(lay.plist), detail_first=True))
+            else:
+                try:
+                    lay.plist.unlink()
+                    lines.append(Line("collector plist", "ok", str(lay.plist), detail_first=True))
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    lines.append(Line("collector plist", "failed", safe_text(exc)))
+        return lines
     if not loaded and not lay.plist.exists():
-        return Line("collector", "unchanged")
+        return [Line("collector", "unchanged")]
     if dry_run:
-        return Line("collector", "would remove")
+        return [Line("collector", "would remove")]
     warning = None
     if loaded and runner(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])[0] != 0:
         warning = "could not unload the collector"
@@ -1095,8 +1135,8 @@ def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) ->
     except FileNotFoundError:
         pass
     except OSError as exc:
-        return Line("collector", "failed", safe_text(exc))
-    return Line("collector", "warning", warning) if warning else Line("collector", "ok")
+        return [Line("collector", "failed", safe_text(exc))]
+    return [Line("collector", "warning", warning) if warning else Line("collector", "ok")]
 
 
 def _remove(label: str, path: Path, dry_run: bool) -> Line:
@@ -1142,7 +1182,7 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
     lines.append(step_guard_teardown(lay, dry_run, record))
     lines.append(step_mcp_teardown(lay, dry_run, runner, record))
     lines.append(step_skill_link_teardown(lay, dry_run, record))
-    lines.append(_collector_teardown(lay, dry_run, runner, uid))
+    lines += _collector_teardown(lay, dry_run, runner, uid)
     # Last the own code: the copy this process may be running from, then the wrapper and the record.
     lines.append(_remove("copy", lay.app, dry_run))
     lines.append(_remove("wrapper", lay.wrapper.parent, dry_run))

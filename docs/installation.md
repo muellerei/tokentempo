@@ -20,9 +20,11 @@ In the terminal, in the cloned folder (not from the app, macOS protects the Docu
 
 The [origin](../GLOSSARY.md#origin) is the folder `setup` copies from; here it is the clone. `install.json` in the data folder remembers it. The wrapper always starts the copy, never the clone: the clone usually lies in Documents, which macOS closes to background processes.
 
+The collector's LaunchAgent has one label per user. If a job with that label is already loaded from another plist (a second data folder, a test run with another `HOME` or `TOKENTEMPO_HOME`), `setup` leaves it alone: it writes its own plist, loads nothing and prints `collector: kept (not ours)` with the path of the other plist. `teardown` likewise does not unload such a job and removes only its own plist. `tokentempo setup --replace-collector` (`./install.sh --replace-collector` passes it on) replaces the other job. If `launchctl print` names no plist path, the job counts as yours.
+
 The collector appears in System Settings under "General > Login Items > Allow in the Background" as "tokentempo" (without a signature as an item of an unknown developer). Older installations show "python3" until `tokentempo setup` (or `install.sh`) runs again. The collector starts through the wrapper `bin/tokentempo` instead of directly through Python, because System Settings would otherwise show "python3". A bundle ID in the plist does not help without a team ID (measured on the app's login item), and collecting inside the app would not work without a running app.
 
-Switches: `--no-statusline` leaves `settings.json` alone; `--guard`, `--mcp` and `--skill-link` add the guard hook, the MCP server and the skill link (next sections); `--core-only` replaces only the program files; `--dry-run` writes nothing.
+Switches: `--no-statusline` leaves `settings.json` alone; `--guard`, `--mcp` and `--skill-link` add the guard hook, the MCP server and the skill link (next sections); `--replace-collector` takes over a collector that another installation loaded (next paragraph); `--core-only` replaces only the program files; `--dry-run` writes nothing.
 
 ## MCP server and skill for agents
 
@@ -116,7 +118,7 @@ In the cloned folder, or from anywhere with the installed program (`"$TT"` as in
 (it is registered with the system; the app unregisters itself with `--unregister-login-item`). `--dry-run` shows what it would remove. With `--purge` it also deletes `~/Applications/TokenTempo.app` and the
 app's own data (`io.github.muellerei.tokentempo` under `Application Support`, `WebKit` and `Caches`, and
 `~/Library/Preferences/io.github.muellerei.tokentempo.plist`: marker for the first start, display settings and the position
-of the menu bar item). The closing lines name both. The MCP entry, the skill link and the guard hook that `setup` wrote (`--mcp`, `--skill-link`, `--guard`) go with it; an entry you made by hand, or one a rollout tool wrote, stays (`kept (not ours)`) and you take it back yourself:
+of the menu bar item). The closing lines name both. The MCP entry, the skill link and the guard hook that `setup` wrote (`--mcp`, `--skill-link`, `--guard`) go with it; an entry you made by hand, or one a rollout tool wrote, stays (`kept (not ours)`) and you take it back yourself (the same holds for a collector that another installation loaded):
 
 ```bash
 claude mcp remove --scope user tokentempo

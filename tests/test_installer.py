@@ -28,6 +28,7 @@ class FakeRunner:
     def __init__(self) -> None:
         self.calls: "list[list[str]]" = []
         self.loaded = False
+        self.loaded_path: "str | None" = None  # the plist the loaded job came from, as `launchctl print` shows it
         self.bootstrap_rc = 0
         self.bootout_rc = 0
         self.app_running = False
@@ -64,12 +65,18 @@ class FakeRunner:
         self.calls.append(cmd)
         if cmd[0] == "launchctl":
             if cmd[1] == "print":
-                return (0 if self.loaded else 113), ""
+                if not self.loaded:
+                    return 113, ""
+                head = "io.github.muellerei.tokentempo.collector = {\n\tactive count = 0\n"
+                return 0, head + (f"\tpath = {self.loaded_path}\n" if self.loaded_path else "") + "\tstate = waiting\n}\n"
             if cmd[1] == "bootstrap":
+                if self.loaded is False and self.bootstrap_rc == 0:
+                    self.loaded_path = cmd[3]
                 self.loaded = self.loaded or self.bootstrap_rc == 0
                 return self.bootstrap_rc, ""
             if cmd[1] == "bootout":
                 self.loaded = False
+                self.loaded_path = None
                 return self.bootout_rc, ""
         if cmd[0] == "claude":
             return self._claude(cmd)
@@ -1546,3 +1553,136 @@ class AllSwitchesTest(InstallerTestCase):
         self.setup(core_only=True, guard=True, mcp=True, skill_link=True)
         self.assertFalse(self.mcp_calls("add"))
         self.assertFalse(os.path.lexists(self.link()))
+
+
+class ForeignCollectorTest(InstallerTestCase):
+    """A job under the collector's label that another installation loaded is left alone."""
+
+    FOREIGN = "/home/other/Library/LaunchAgents/io.github.muellerei.tokentempo.collector.plist"
+
+    def foreign(self, path: str = FOREIGN) -> None:
+        self.runner.loaded = True
+        self.runner.loaded_path = path
+
+    def collector(self, result: installer.Result) -> installer.Line:
+        return [x for x in result.lines if x.label == "collector"][0]
+
+    def test_setup_keeps_a_foreign_job_with_the_path_and_a_hint(self) -> None:
+        self.foreign()
+        result = self.setup()
+        line = self.collector(result)
+        self.assertEqual((line.status, line.detail, result.code), ("kept", "not ours", 0))
+        text = "\n".join(x.text for x in result.lines)
+        self.assertIn(self.FOREIGN, text)
+        self.assertIn("--replace-collector", text)
+        self.assertEqual(self.runner.writes(), [])
+
+    def test_setup_writes_its_own_plist_next_to_a_foreign_job(self) -> None:
+        self.foreign()
+        self.setup()
+        self.assertTrue(self.lay.plist.is_file())
+        self.assertEqual(self.lay.plist.read_bytes(), installer.plist_bytes(self.lay))
+
+    def test_a_foreign_path_with_spaces_is_kept_whole(self) -> None:
+        path = "/home/other user/Library/LaunchAgents/x y.plist"
+        self.foreign(path)
+        result = self.setup()
+        self.assertEqual(self.collector(result).status, "kept")
+        self.assertIn(path, "\n".join(x.text for x in result.lines))
+        self.assertEqual(self.runner.writes(), [])
+
+    def test_replace_collector_replaces_a_foreign_job(self) -> None:
+        self.foreign()
+        result = self.setup(replace_collector=True)
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()], ["bootout", "bootstrap"])
+        self.assertEqual(self.runner.loaded_path, str(self.lay.plist))
+
+    def test_replace_collector_with_an_own_job_is_unchanged(self) -> None:
+        self.setup()
+        calls = len(self.runner.calls)
+        result = self.setup(replace_collector=True)
+        self.assertEqual(self.collector(result).status, "unchanged")
+        self.assertEqual([c for c in self.runner.calls[calls:] if c[1:2] in (["bootout"], ["bootstrap"])], [])
+
+    def test_an_own_job_is_unchanged_on_the_second_run(self) -> None:
+        self.setup()
+        self.assertEqual(self.runner.loaded_path, str(self.lay.plist))
+        self.assertEqual(self.collector(self.setup()).status, "unchanged")
+
+    def test_an_own_job_with_a_changed_plist_is_reloaded(self) -> None:
+        self.setup()
+        self.lay.plist.write_bytes(b"old")
+        result = self.setup()
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()][-2:], ["bootout", "bootstrap"])
+
+    def test_the_own_path_is_compared_after_resolving_links(self) -> None:
+        self.setup()
+        link = self.root / "link"
+        link.symlink_to(self.lay.plist.parent)
+        self.runner.loaded_path = str(link / self.lay.plist.name)
+        self.assertEqual(self.collector(self.setup()).status, "unchanged")
+
+    def test_no_job_loaded_is_bootstrapped(self) -> None:
+        result = self.setup()
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()], ["bootstrap"])
+
+    def test_a_job_without_a_path_line_counts_as_our_own(self) -> None:
+        self.runner.loaded = True
+        result = self.setup()
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()], ["bootout", "bootstrap"])
+
+    def test_dry_run_with_a_foreign_job_says_kept_and_writes_nothing(self) -> None:
+        self.foreign()
+        self.lay.data.mkdir(parents=True)
+        before = snapshot(self.home)
+        result = self.setup(dry_run=True)
+        self.assertEqual(self.collector(result).status, "kept")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.runner.writes(), [])
+
+    def test_dry_run_with_replace_collector_plans_the_replacement(self) -> None:
+        self.foreign()
+        result = self.setup(dry_run=True, replace_collector=True)
+        self.assertEqual(self.collector(result).status, "would replace")
+        self.assertEqual(self.runner.writes(), [])
+
+    def test_teardown_leaves_a_foreign_job_loaded_and_removes_the_own_plist(self) -> None:
+        self.setup()
+        self.foreign()
+        result = self.teardown()
+        line = self.collector(result)
+        self.assertEqual((line.status, line.detail, result.code), ("kept", "not ours", 0))
+        self.assertIn(self.FOREIGN, "\n".join(x.text for x in result.lines))
+        self.assertFalse(self.lay.plist.exists())
+        self.assertEqual([c for c in self.runner.writes() if c[1] == "bootout"], [])
+        self.assertTrue(self.runner.loaded)
+
+    def test_teardown_with_a_foreign_job_and_no_own_plist_touches_nothing(self) -> None:
+        self.foreign()
+        result = self.teardown()
+        self.assertEqual(self.collector(result).status, "kept")
+        self.assertEqual(self.runner.writes(), [])
+
+    def test_teardown_dry_run_with_a_foreign_job_removes_nothing(self) -> None:
+        self.setup()
+        self.foreign()
+        before = snapshot(self.home)
+        result = self.teardown(dry_run=True)
+        self.assertEqual(self.collector(result).status, "kept")
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_teardown_still_unloads_an_own_job(self) -> None:
+        self.setup()
+        result = self.teardown()
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertFalse(self.runner.loaded)
+        self.assertFalse(self.lay.plist.exists())
+
+    def test_teardown_with_a_failing_bootout_of_an_own_job_is_a_warning(self) -> None:
+        self.setup()
+        self.runner.bootout_rc = 5
+        self.assertEqual(self.collector(self.teardown()).status, "warning")

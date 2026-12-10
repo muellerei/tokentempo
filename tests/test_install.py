@@ -60,10 +60,36 @@ class InstallTest(unittest.TestCase):
         self.assertIn(" guard ", (self.home / ".claude/settings.json").read_text())
         self.assertTrue((self.home / ".claude/skills/tokentempo").is_symlink())
 
+    def foreign_launchctl(self) -> None:
+        shim = Path(self.env["PATH"].split(":")[0]) / "launchctl"
+        shim.write_text(f'#!/bin/sh\necho "$@" >> "{self.launchctl_log}"\n'
+                        '[ "$1" = print ] && printf "x = {\\n\\tpath = /elsewhere/other.plist\\n}\\n"\nexit 0\n')
+
+    def run_install(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        return subprocess.run(["/bin/bash", str(SCRIPT), "--no-statusline", *args],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_a_foreign_collector_is_left_alone_by_default(self) -> None:
+        self.foreign_launchctl()
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept (not ours)", result.stdout)
+        log = self.launchctl_log.read_text()
+        self.assertNotIn("bootstrap", log)
+        self.assertNotIn("bootout", log)
+
+    def test_replace_collector_reaches_setup(self) -> None:
+        self.foreign_launchctl()
+        result = self.run_install("--replace-collector")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.launchctl_log.read_text()
+        self.assertIn("bootout", log)
+        self.assertIn("bootstrap", log)
+
     def test_the_help_names_the_three_switches(self) -> None:
         result = subprocess.run(["/bin/bash", str(SCRIPT), "--help"], env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
-        for switch in ("--guard", "--mcp", "--skill-link"):
+        for switch in ("--guard", "--mcp", "--skill-link", "--replace-collector"):
             self.assertIn(switch, result.stdout)
 
     def test_a_failing_launchctl_bootstrap_warns_and_still_ends_with_0(self) -> None:

@@ -227,3 +227,28 @@ test("guard and costs words follow the language, singular and plural", async () 
   assert.match(de.el("view").innerHTML, /Bremse: 11 Subagent-Starts in den letzten 7 Tagen/);
   assert.match(de.el("view").innerHTML, /Letzte 7 Tage: <span class="num">312\.000\.000<\/span> gewichtete Tokens/);
 });
+
+// Every key the page asks for with txt(...) is read from the source: a literal must exist in both languages, a
+// template string (`status.${x}`) must match at least one key in both.
+test("every key the page uses exists in German and English", () => {
+  const source = readFileSync(new URL("index.html", here), "utf8");
+  const used = [];
+  for (let at = source.indexOf("txt("); at >= 0; at = source.indexOf("txt(", at + 4)) {
+    let depth = 0, first = "", i = at + 3;
+    for (; i < source.length; i++) {
+      const c = source[i];
+      if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) break;
+      else if (c === "," && depth === 1) break;
+    }
+    first = source.slice(at + 4, i).replace(/[!=]==?\s*(["'`])[^"'`]*\1/g, "");
+    for (const m of first.matchAll(/(["'`])((?:(?!\1).)*)\1/g)) if (/^[\w.${}]+$/.test(m[2])) used.push(m[2]);
+  }
+  assert.ok(used.length > 20, `found only ${used.length} keys`);
+  for (const lang of ["de", "en"]) {
+    for (const key of used) {
+      const pattern = new RegExp("^" + key.replace(/\$\{[^}]*\}/g, "[\\w.]+").replace(/\./g, "\\.").replace(/\[\\w\\\.\]\+/g, "[\\w.]+") + "$");
+      assert.ok(Object.keys(STRINGS[lang]).some(k => pattern.test(k)), `${lang} lacks ${key}`);
+    }
+  }
+});

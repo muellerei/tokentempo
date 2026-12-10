@@ -89,7 +89,7 @@ Die Mischung verbindet beide:
 in Prozent aus den Höhen je Stunde (höchstens die letzten 10 Wochen, gemessene und geschätzte). `β = 0` ist die
 Menge, `β = 1` fast der Anteil. β ist fest 0,5: Auf zehn Log-Wochen lag die Mischung mit 0,5 bei 15,9 % mittlerem
 Fehler, der Anteil bei 27,2 % und die Menge bei 52,0 %; rollierend gewählt lag β in den ersten Wochen zwischen 0,10
-und 0,25 (siehe [entscheidungen.md](entscheidungen.md)). Der Prüfstand meldet nur, wenn ein anderes β klar besser
+und 0,25 (siehe [ADR 0004](adr/0004-the-week-end-is-forecast-from-a-blend.md)). Der Prüfstand meldet nur, wenn ein anderes β klar besser
 trifft; die Rechnung ändert er nie.
 
 Die Mischung teilt durch `S̄`, hat dafür aber einen Boden: Der Divisor ist `max(S̄, 3 % des mittleren Endstands)`.
@@ -184,6 +184,24 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
    Änderung gesehen“. Nur Wochen ganz ohne Messung bleiben geschätzt. Nach etwa 8 Wochen ist nichts mehr geschätzt.
 
 Die Kachel „Üblich um diese Zeit“ zeigt `S̄`, also denselben Wert, an dem die Mischung rechnet, ohne den Boden: Die Kachel zeigt den echten Wert, auch wenn die Mischung mit dem Boden teilt. Steckt in dem Mittel eine geschätzte Woche (nur aus dem Verlauf oder vor ihrem Messbeginn rekonstruiert), steht „~“ vor der Zahl, wie bei den früheren Wochen im Verlauf.
+
+## Verworfen bei der Wochenkurve
+
+Die Begründungen zu Mischung, festem β und Modellsuche stehen in [ADR 0004](adr/0004-the-week-end-is-forecast-from-a-blend.md), die zur Breite des Bands in [ADR 0005](adr/0005-the-band-narrows-by-days-until-the-reset.md). Dazu kommt:
+
+- **Tabelle der Beobachtungszeiträume:** hätte fast jede Pause als „Verbrauch nach Lücke“ gezählt (jede Pause endet
+  mit +1 aus dem Bruchteil davor), und `parse_statusline` setzt `observed_at` auf die Aufrufzeit, auch wenn eine
+  untätige Sitzung einen alten Wert schickt. Stattdessen `jump_share` als obere Schätzung
+  ([datenquellen.md](datenquellen.md)).
+- **Sicheres Lesen vor dem Reset** (erzwungenes Lesen 30 Minuten vorher, Marke „Ende unsicher“): hätte eine Woche,
+  deren letzte Nutzung Mittwoch früh lag (etwa 07:53), fälschlich als unsicher markiert. Der letzte Wert ist das
+  Wochenende, wie `measured_weeks` es annimmt.
+- **Bandbreiten aus früheren Wochen zur selben Stunde** (49 / 24 / 15 / 6 / 9 / 7 % je Tag): beruhten auf nur 2 bis 7
+  früheren Wochen je Zeitpunkt, zu dünn. Tabelle B (0,41 / 0,17 / 0,09 / 0,09 / 0,09 / 0,08) beruht auf 10 Log-Wochen,
+  8 davon bewertet.
+- **Kalender als Eingabe:** nicht jetzt; erst messen, ob die Rechnung ohne Kalender gut genug wird.
+- **Trefferanzeige in der App** („Bisher im Schnitt ±X“): beantwortet nicht, ob die Tokens bis zum Reset reichen, und
+  nur das zählt beim Blick in die App.
 
 ## 5-Stunden-Fenster
 

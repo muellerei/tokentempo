@@ -106,6 +106,46 @@ getroffen hätte, und liefert die Breite des Bands (`benchmark.json`); er import
   als statisches HTML.
 - **Statusline**: siehe oben.
 
+### Gemessene Entscheidungen der App und der Statusline
+
+**Takt aus der Hülle.** Die Aktualisierung (3 Minuten) kommt aus der Hülle, nicht aus einem JS-Timer. Gemessen im
+verborgenen Fenster (02.12.2026): 32 von 32 Ereignissen der Hülle kamen im Takt, der JS-Timer nur 27, viermal erst nach
+117 s (WebKit drosselt).
+
+**Klick auf den Menüleisten-Eintrag.** Die Hülle setzt das Fenster aus der Position des Klicks. Nach dem Verbergen gilt
+eine Sperre von 500 ms gegen sofortiges Wiederzeigen: Der Fokusverlust verbirgt das Fenster vor dem Klick auf den
+Eintrag, sonst öffnete der zweite Klick es sofort wieder.
+
+**Cache der Detailansicht.** Die Kosten der Detailansicht (7 Tage, 5 Posten je Liste) liegen 15 Minuten in
+`costs-cache.json`. Gemessen kalt 3 bis 6 s bei rund 8 GB Session-Logs, mit Cache unter 0,1 s. Gewählt wurde ein Cache
+statt eines kürzeren Fensters, weil die Detailansicht nur per Klick läuft und die Zahl für 7 Tage gelten soll; eine
+Verzögerung von bis zu 15 Minuten ist dort unkritisch. Ohne Cache würde jede Detailansicht alle Verläufe neu lesen.
+
+**Statusline: Zusatzarbeit je Aufruf** (Python 3.11.8, 01.12.2026, Kopie des echten Datenordners, Grenze 50 ms):
+
+| Messung | Median |
+|---|---|
+| `budget.json` aktualisieren plus Segment, Datei frisch (Drossel greift) | 0,04 ms |
+| dasselbe, Datei veraltet (wird neu geschrieben) | 1,2 ms |
+| Sprache ermitteln (`language: auto` startet `defaults`), nur wenn das Segment erscheint und die Statusline verkettet ist | 4,4 ms |
+| ganzer Aufruf mit und ohne Segment (25 Läufe je Variante, verkettete Statusline) | 180 ms und 174 ms, Unterschied im Rauschen |
+
+Der schlimmste Fall liegt bei etwa 6 ms. Die Laufzeit des ganzen Aufrufs geht fast vollständig auf das verkettete
+Statusline-Kommando. `statusline_warning: false` blendet nur das Segment aus, `budget.json` schreibt die Statusline weiter.
+
+**Statusline: Wochenprognose nach dem Umbau auf die Mischung** (06.12.2026, je Median über 50 Aufrufe). Ohne verkettetes
+Statusline-Kommando rechnet die Statusline die Prognose selbst (`menu_title` → `build_forecasts`); der Rückblick
+(`accuracy`) baut dabei die Höhen je gemessener Woche neu auf und wächst mit der Zahl der Wochen.
+
+| Messung | Python 3.11.8 | Python 3.9.6 |
+|---|---|---|
+| `forecast_week`, Kopie des echten Datenordners (eine fertige gemessene Woche, 69 Samples) | 1,06 ms (vorher 0,82 ms) | |
+| `forecast_week`, schlimmster Fall synthetisch (10 fertige gemessene Wochen, 18 Wochen Log, `benchmark.json` vorhanden) | 1,98 ms | 3,45 ms |
+| `build_forecasts` samt Lesen von `benchmark.json` und der Samples, schlimmster Fall | 3,33 ms | 5,32 ms |
+
+Mehr als 10 Wochen kommen nicht vor: Die Prognose liest Samples der letzten 70 Tage. Der Prüfstand selbst läuft nie in
+der Statusline, nur einmal am Tag in `collect`.
+
 ## Dateien
 
 ### Im Repository

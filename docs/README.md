@@ -13,12 +13,12 @@ Mac-App mit Tauri 2.13.0 (die App-Version steht in den Einstellungen der App, im
 | [prognose.md](prognose.md) | Fairer Pace, Lernen aus dem Verlauf, Mischung aus Menge und Anteil, Band, Prüfstand, Kaltstart, Schätzungen |
 | [design.md](design.md) | Gestaltungsentscheidungen: Symbol und Text statt Farbe, Balken mit drei Werten, Pfeile |
 | [einstellungen.md](einstellungen.md) | Alle Einstellungen in der App und im Kern |
-| [datenschutz.md](datenschutz.md) | Was gelesen, gespeichert und nie gesendet wird |
+| [datenschutz.md](datenschutz.md) | Was gelesen, gespeichert und nie gesendet wird, dazu bekannte Grenzen |
 | [installation.md](installation.md) | Installation von Kern und Mac-App, Update, Deinstallation, Fehlerbehebung |
 | [architektur.md](architektur.md) | Aufbau des Codes (Kern und Mac-App) und der Dateien, Technologiestack |
 | [cli.md](cli.md) | Kommandozeile, Felder von `json` (Vertrag zwischen Kern und Mac-App), Schema von `budget.json` für Agenten und von `benchmark.json` |
 | [mcp.md](mcp.md) | MCP-Server für Agenten (englisch): wozu er dient, Registrierung, Werkzeuge, Beispiele |
-| [entscheidungen.md](entscheidungen.md) | Entscheidungshistorie und offene Punkte |
+| [adr/](adr/) | Architekturentscheidungen (englisch): warum etwas so gebaut ist, mit den verworfenen Alternativen |
 
 ## In einem Satz pro Teil
 

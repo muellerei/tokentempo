@@ -27,7 +27,6 @@ ALLOWED = [
     ("docs/installation.md", "> TokenTempo"),
     ("docs/installation.md", "als „TokenTempo“"),
     ("docs/funktionen.md", "> TokenTempo „App-Symbol"),
-    ("docs/entscheidungen.md", "Der Eintrag heißt jetzt „TokenTempo“"),
     ("uninstall.sh", 'APP_BUNDLE="$HOME/Applications/TokenTempo.app"'),
     ("uninstall.sh", "remove TokenTempo under System Settings"),
     # window title, menu bar, app menu, notification title, tray text and tooltip

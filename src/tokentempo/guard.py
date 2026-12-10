@@ -310,7 +310,7 @@ def _run(raw: str, now: float, config: Config, user_agents: Path) -> str:
             return result, "hint"
         if _unattended():
             # Measured: without a dialog (`claude -p`) ask refuses the start, so it falls back to a hint
-            # (docs/entscheidungen.md, section "Gemessen für die Bremse").
+            # (docs/adr/0007-the-guard-asks-never-denies-and-fails-open.md).
             return _hint(f'{result["hookSpecificOutput"]["permissionDecisionReason"]} {t("guard.unattended")}'), \
                 "ask_unattended"
         return result, "ask"

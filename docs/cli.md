@@ -255,7 +255,11 @@ Ohne Angabe zeigt `costs` die größten `--limit` (Standard 10, `0` = alle) Post
 `roles[]`, nach `weighted`). Die Summen (`total_weighted`, `raw`, `families`, `main`, `subagent`) bleiben die über
 alle Posten; `features_omitted` und `roles_omitted` sagen, wie viele fehlen. Die Tabelle schreibt dann
 „+N weitere“ unter die Liste. Anlass: Mit 263 Features und 29 Rollen waren es 217.594 Zeichen, mehr als Claude
-Code von einem MCP-Werkzeug anhängt. Mit Standardwerten gegen echte Logs sind es jetzt rund 16.000 Zeichen.
+Code von einem MCP-Werkzeug anhängt. Gewählt wurde eine kompakte Standardausgabe statt einer zweiten Ausgabeform, damit
+Kommando und Werkzeug dasselbe JSON behalten. Gemessen gegen eine Kopie der echten Daten (nur lesend): vorher 218.519
+Zeichen, mit 20 Posten je Liste 28.184 (zu viel für das Ziel unter 20.000), mit 10 Posten 15.937 Zeichen (die
+MCP-Antwort samt Hülle 17.465). Deshalb ist der Standard 10. Der Bericht selbst bleibt vollständig, `reserve-like` liest
+ihn ungekürzt; gekürzt wird erst bei der Ausgabe.
 
 - `--project PFAD`: nur Posten dieses Projekts. Der Abgleich trifft in beide Richtungen: Posten in Unterordnern und
   Worktrees des Pfads, aber auch in Elternordnern (derselbe Abgleich wie bei `--reserve-like`). `~` wird
@@ -477,3 +481,16 @@ letzten 10 Minuten geschrieben wurde, plus Starts aus `guard-log.jsonl` der letz
 `meta.json`. Zählen, Entscheiden und Anhängen laufen in einem Abschnitt unter einer Dateisperre, damit parallele Starts
 einer Nachricht einander sehen; die Zeile eines Starts entsteht erst mit der Entscheidung und trägt sie als `decision`.
 `guard-log.jsonl` hält 35 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, `level`, Faktor, Entscheidung).
+
+### Gemessen für die Bremse
+
+Claude Code 2.1.333, 30.11.2026, je Zeile ein Lauf mit einem Test-Hook in einem Wegwerf-Verzeichnis.
+
+| Frage | Ergebnis |
+|---|---|
+| `ask` bei `bypassPermissions`, interaktiv | Dialog erscheint mit der Begründung („Hook PreToolUse:Agent requires confirmation …“), Optionen Ja / Ja und nicht mehr fragen / Nein |
+| `ask` in `claude -p` (auch mit `bypassPermissions`) | kein Dialog, der Start wird abgelehnt; das Modell sieht die Begründung |
+| Erkennbar ohne Dialog? | Hook-Umgebung: `CLAUDE_CODE_SESSION_ATTENDED=0` und `CLAUDE_CODE_ENTRYPOINT=sdk-cli` in `claude -p`, interaktiv `1` und `cli`. Die Bremse prüft `CLAUDE_CODE_SESSION_ATTENDED` |
+| `additionalContext` aus PreToolUse | kommt beim Modell an, der Agent startet normal |
+| Projekt- vor Nutzer-Rollendatei | Projektdatei gewinnt: `.claude/agents/locate.md` im Projekt überdeckte `~/.claude/agents/locate.md` (Antwort und Modell aus der Projektdatei) |
+| OMP über die Bridge | die Bridge reicht nur Bash, eval, Write und Edit an feste Hooks weiter, kein Agent-Ereignis: unter OMP läuft die Bremse nicht. Bekommt die Bridge eine Zuordnung, zählt das Modell als unbekannt: Dann wirken nur das Limit und die Zahl paralleler Läufe |

@@ -16,7 +16,7 @@ Im Terminal, im geklonten Ordner (nicht aus der App heraus, macOS schützt den D
 
 Das Skript kopiert den Kern nach `~/Library/Application Support/tokentempo/app`, legt `bin/tokentempo` an, baut den Kaltstart aus den Session-Logs, plant den Sammler (launchd) ein und trägt die Statusline in `~/.claude/settings.json` ein (mit Sicherung `.bak-tokentempo`, bestehende Statusline wird verkettet). Nach jeder Änderung am Kern erneut ausführen.
 
-Der Sammler steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte > Im Hintergrund erlauben“ als „tokentempo“ (ohne Signatur als Objekt eines unbekannten Entwicklers). Ältere Installationen zeigen „python3“, bis `install.sh` erneut läuft.
+Der Sammler steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte > Im Hintergrund erlauben“ als „tokentempo“ (ohne Signatur als Objekt eines unbekannten Entwicklers). Ältere Installationen zeigen „python3“, bis `install.sh` erneut läuft. Der Sammler startet über den Wrapper `bin/tokentempo` statt direkt über Python, weil die Systemeinstellungen sonst „python3“ zeigten. Eine Bundle-ID in der Plist hilft ohne Team-ID nicht (am Login-Item der App gemessen), und das Sammeln in der App ginge ohne laufende App nicht.
 
 Optionen: `--no-statusline`, `--no-swiftbar` (ohne diese Option wird das SwiftBar-Plugin eingerichtet, falls SwiftBar vorhanden ist).
 
@@ -76,7 +76,7 @@ Doppelklick oder `open ~/Applications/TokenTempo.app` starten; die Version steht
 Änderung an `app/ui/index.html` genügt erneutes `app/build.sh`.
 
 - **Nur aus `~/Applications` starten.** Aus einem anderen Ordner (etwa `/private/tmp`) lehnt macOS Mitteilungen ohne
-  Nachfrage ab.
+  Nachfrage ab (gemessen mit Tauri und mit einer Swift-Gegenprobe, beide gleich). Mitteilungen deshalb nur aus der App in `~/Applications` testen.
 - **Dock-Abzeichen:** Fehlt es, in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“
   einschalten.
 - **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen. Der Eintrag steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte“ als „TokenTempo“.

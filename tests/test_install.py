@@ -40,6 +40,40 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(plist["Label"], "io.github.muellerei.tokentempo.collector")
         self.assertEqual(plist["StartInterval"], 900)
 
+    def core_only(self) -> subprocess.CompletedProcess:
+        return subprocess.run(["/bin/bash", str(SCRIPT), "--core-only"],
+                              env=self.env, capture_output=True, text=True, check=True)
+
+    def test_core_only_copies_the_core_and_touches_nothing_else(self) -> None:
+        data = self.home / "Library/Application Support/tokentempo"
+        data.mkdir(parents=True)
+        (data / "config.json").write_text('{"language": "de"}')
+        (data / "state.db").write_text("history")
+        (data / "app").mkdir()
+        (data / "app" / "stale.py").write_text("old")
+        self.core_only()
+        self.assertEqual((data / "config.json").read_text(), '{"language": "de"}')
+        self.assertEqual((data / "state.db").read_text(), "history")
+        self.assertTrue((data / "app/cli.py").is_file())
+        self.assertTrue(os.access(data / "bin/tokentempo", os.X_OK))
+        self.assertFalse((self.home / "Library/LaunchAgents").exists(), "no collector in core-only mode")
+        self.assertFalse(self.launchctl_log.exists())
+        self.assertFalse((self.home / ".claude").exists(), "no settings change in core-only mode")
+
+    def test_the_copied_core_names_its_language(self) -> None:
+        self.core_only()
+        wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
+        out = subprocess.run([str(wrapper), "json"], env={**self.env, "LC_ALL": "de_DE.UTF-8"},
+                             capture_output=True, text=True, check=True).stdout
+        import json
+        data = json.loads(out)
+        self.assertEqual((data["language"], data["language_setting"]), ("de", "auto"))
+
+    def test_the_app_build_refreshes_an_installed_core(self) -> None:
+        build = (SCRIPT.parent / "app" / "build.sh").read_text()
+        self.assertIn("install.sh\" --core-only", build)
+        self.assertIn('-x "$core"', build, "a Mac without the core must not get a half install")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,4 +12,4 @@ The shell lists each value as an entry in its fixed list ([ADR 0011](0011-no-fre
 
 ## Consequences
 
-A new text needs entries in both languages. The core decides what `auto` means. Without a core the app has no source and uses English, the fallback of the core. The switch reloads the app so that every text, the menu bar item and the app menu are built again.
+A new text needs entries in both languages. The core decides what `auto` means. Without a core the app has no source and uses English, the fallback of the core. After a change the app reads the answer again and builds every text, the menu bar item and the app menu anew; the settings dialog stays open. A core that does not name a language is older than the app: the switch is off and the dialog says to reinstall the core. Building the app refreshes an installed core so the two do not drift apart.

@@ -29,7 +29,7 @@ const canvas = () => ({
   getContext: () => new Proxy(noop, { get: () => noop, set: () => true }),
 });
 
-// `data` is what `tokentempo json` prints (a function of the call count is allowed); `options.installed`
+// `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
 // false plays a Mac without the core; `options.stored` is the localStorage content.
 export async function runPage(data, options = {}) {
   const log = { calls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
@@ -43,6 +43,7 @@ export async function runPage(data, options = {}) {
     core: async args => {
       log.calls.push(args);
       if (options.coreFails) throw new Error("call not allowed");
+      if (args[0] === "config" && options.onConfig) options.onConfig(args);
       return args[0] === "json"
         ? { code: 0, stdout: JSON.stringify(typeof data === "function" ? data() : data), stderr: "" }
         : { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };

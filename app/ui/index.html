@@ -536,8 +536,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     if ($("settingsDlg").open) fillSettings();
   }
 
-  function radio(name, value, label, checked) {
-    return `<label><input type="radio" name="${name}" value="${value}"${checked ? " checked" : ""}>${label}</label>`;
+  function radio(name, value, label, checked, disabled = false) {
+    return `<label><input type="radio" name="${name}" value="${value}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>${label}</label>`;
   }
 
   function check(name, label, checked) {
@@ -546,17 +546,22 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   // Login item as the system reports it; null while unknown. Never taken from localStorage.
   let autostartOn = null;
+  // Error of the last language change, shown in the dialog until it is opened again.
+  let settingsError = "";
 
   function fillSettings() {
     const dlg = $("settingsDlg");
     const fallback = !!(lastData && lastData.api_fallback);
     // The stored choice, as the core reports it; the labels follow the language of the page.
+    // A core that names no language is older than the app: the switch stays off and says why.
+    const coreKnows = !!lastData && (lastData.language === "de" || lastData.language === "en");
     const chosen = lastData && LANGUAGE_CHOICES.includes(lastData.language_setting) ? lastData.language_setting : "auto";
     dlg.innerHTML = `<form method="dialog" class="opts">
       <div class="dhead"><h1 id="settingsTitle">${txt("app.settings.title")}</h1><button type="submit" aria-label="${txt("app.settings.close")}">${txt("app.settings.done")}</button></div>
+      ${settingsError ? `<p class="banner" role="alert">${settingsError}</p>` : ""}
       <fieldset><legend>${txt("app.settings.language")}</legend>
-        ${LANGUAGE_CHOICES.map(k => radio("language", k, txt(`app.language.${k}`), chosen === k)).join("")}
-        <span class="note">${txt("app.settings.language_note")}</span>
+        ${LANGUAGE_CHOICES.map(k => radio("language", k, txt(`app.language.${k}`), chosen === k, !coreKnows)).join("")}
+        <span class="note">${coreKnows ? txt("app.settings.language_note") : txt("app.settings.core_old")}</span>
       </fieldset>
       <fieldset><legend>${txt("app.settings.menubar")}</legend>
         ${check("trayIcon", txt("app.settings.symbol"), settings.trayIcon)}
@@ -611,17 +616,26 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     wireTrayButtons(dlg);
   }
 
-  // The language is a setting of the core: set it there, then reload so that every text, the menu
-  // bar item and the app menu are built again in the new language.
+  // The language is a setting of the core: set it there, read the answer again and build every text,
+  // the menu bar item and the app menu anew. The dialog stays open and shows the new language.
   async function changeLanguage(value) {
     if (!LANGUAGE_CHOICES.includes(value)) return;
-    try { await core(["config", "language", value]); } catch (e) { console.warn(e); fillSettings(); return; }
-    location.reload();
+    settingsError = "";
+    try { await core(["config", "language", value]); } catch (e) {
+      console.warn(e);
+      settingsError = txt("app.settings.language_failed", { error: esc(e.message).slice(0, 200) });
+      fillSettings();
+      return;
+    }
+    await refresh(false);
+    setAppMenu();
+    fillSettings();
   }
 
   async function openSettings() {
     if (!desktop || !desktop.core) return;
     autostartOn = await desktop.autostart.get().catch(() => null);
+    settingsError = "";
     fillSettings();
     const dlg = $("settingsDlg");
     if (!dlg.open) dlg.showModal();
@@ -785,6 +799,18 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     if (d && d.type === "tick") refresh(false);
   }
 
+  // macOS menu bar of the app window: settings and refresh, plus the standard Edit and Window menus.
+  function setAppMenu() {
+    desktop.Menu?.setApplicationMenu([
+      { label: "TokenTempo", submenu: [
+        { label: txt("app.settings.menu"), click: () => openSettings() },
+        { label: txt("refresh"), click: () => refresh(true) },
+      ] },
+      { role: "editMenu", label: txt("app.menu.edit") },
+      { role: "windowMenu", label: txt("app.menu.window"), closeLabel: txt("app.menu.close") },
+    ]).catch((e) => console.warn("menu", e));
+  }
+
   async function start() {
     if (!(await desktop.coreInstalled())) {
       // No core, so no language source: the sample data names the fallback of the core.
@@ -803,15 +829,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     window.addEventListener("desktop", onShellEvent);
     await refresh(false);
     // After the first answer, so the entries are in the language the core names.
-    // macOS menu bar of the app window: settings and refresh, plus the standard Edit menu.
-    desktop.Menu?.setApplicationMenu([
-      { label: "TokenTempo", submenu: [
-        { label: txt("app.settings.menu"), click: () => openSettings() },
-        { label: txt("refresh"), click: () => refresh(true) },
-      ] },
-      { role: "editMenu", label: txt("app.menu.edit") },
-      { role: "windowMenu", label: txt("app.menu.window"), closeLabel: txt("app.menu.close") },
-    ]).catch((e) => console.warn("menu", e));
+    setAppMenu();
     try { await desktop.globalShortcut.register(SHORTCUT, () => desktop.window.show().catch(() => {})); } catch (e) { console.warn("shortcut", e); }
   }
 

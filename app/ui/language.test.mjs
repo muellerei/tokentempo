@@ -135,23 +135,57 @@ test("an unknown stored choice shows as automatic", async () => {
   assert.match(await openSettings(page), /name="language" value="auto" checked/);
 });
 
-test("the switch sets the language through the named call, then reloads", async () => {
-  for (const value of ["auto", "de", "en"]) {
-    const page = await runPage(liveData("en"));
+test("the switch sets the language through the named call and swaps every text in place", async () => {
+  for (const value of ["de", "en"]) {
+    let stored = value === "de" ? "en" : "de";
+    const data = () => liveData(stored, { language_setting: stored });
+    const page = await runPage(data, { onConfig: args => { stored = args[2]; } });
     await openSettings(page);
     const before = page.log.calls.length;
     await page.form.onchange({ target: { name: "language", value } });
-    assert.equal(JSON.stringify(page.log.calls.slice(before)), JSON.stringify([["config", "language", value]]));
-    assert.equal(page.log.reloads, 1);
+    assert.equal(JSON.stringify(page.log.calls[before]), JSON.stringify(["config", "language", value]));
+    assert.equal(page.log.reloads, 0);
+    assert.equal(page.documentElement.lang, value);
+    assert.equal(page.el("settingsDlg").open, true, "the dialog stays open");
+    assert.match(page.el("settingsDlg").innerHTML, new RegExp(`name="language" value="${value}" checked`));
+    assert.match(page.el("settingsDlg").innerHTML, value === "de" ? /Sprache/ : /Language/);
+    assert.match(page.el("view").innerHTML, value === "de" ? /Wochenlimit/ : /Weekly limit/);
+    const [, edit] = page.log.menus.at(-1);
+    assert.equal(edit.label, value === "de" ? "Bearbeiten" : "Edit");
+    assert.match(JSON.stringify(page.log.trays.at(-1)), value === "de" ? /Klick: .* ein- und ausblenden/ : /Click: show or hide/);
   }
 });
 
-test("a refused value does not reload and shows the stored choice again", async () => {
+test("a refused value keeps the dialog open, shows the error and the stored choice", async () => {
   const page = await runPage(liveData("en"), { configCode: 1 });
   await openSettings(page);
   await page.form.onchange({ target: { name: "language", value: "de" } });
   assert.equal(page.log.reloads, 0);
-  assert.match(page.el("settingsDlg").innerHTML, /name="language" value="en" checked/);
+  assert.equal(page.el("settingsDlg").open, true);
+  const dlg = page.el("settingsDlg").innerHTML;
+  assert.match(dlg, /role="alert"[^>]*>[^<]*invalid value/);
+  assert.match(dlg, /name="language" value="en" checked/);
+});
+
+test("a core that names no language gets a visible notice and a disabled switch", async () => {
+  // Such a core names no language, so the page speaks the fallback of the core, English.
+  for (const lang of ["de", "en"]) {
+    const old = liveData(lang);
+    delete old.language;
+    delete old.language_setting;
+    const page = await runPage(old);
+    const dlg = await openSettings(page);
+    assert.match(dlg, /core is too old/);
+    assert.equal([...dlg.matchAll(/<input type="radio" name="language"[^>]*disabled/g)].length, 3);
+    // The notice names what to run.
+    assert.match(dlg, /install\.sh/);
+  }
+});
+
+test("a core that names a language shows no notice and an enabled switch", async () => {
+  const dlg = await openSettings(await runPage(liveData("en")));
+  assert.doesNotMatch(dlg, /too old/);
+  assert.doesNotMatch(dlg, /name="language"[^>]*disabled/);
 });
 
 test("a value outside the three choices starts no call", async () => {
@@ -160,7 +194,6 @@ test("a value outside the three choices starts no call", async () => {
   const before = page.log.calls.length;
   await page.form.onchange({ target: { name: "language", value: "fr; rm" } });
   assert.equal(page.log.calls.length, before);
-  assert.equal(page.log.reloads, 0);
 });
 
 test("a failed read keeps the language of the last good answer", async () => {

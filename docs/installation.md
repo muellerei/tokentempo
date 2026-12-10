@@ -75,6 +75,8 @@ app/build.sh     # run in the repo folder
 double-click or `open ~/Applications/TokenTempo.app`; the version is in the settings. After a
 change to `app/ui/index.html` running `app/build.sh` again is enough.
 
+If the core is already installed, `app/build.sh` also replaces its program files (`./install.sh --core-only`), so the app never calls an older core. Data, settings, the collector and the statusline stay as they are. Without an installed core nothing is installed; use the installer above. `./install.sh --core-only` can also be run by hand.
+
 - **Start only from `~/Applications`.** From another folder (such as `/private/tmp`) macOS rejects notifications without
   asking (measured with Tauri and with a Swift counter-check, both the same). So test notifications only from the app in `~/Applications`.
 - **Dock badge:** If it is missing, switch on "Badge app icon" under System Settings > Notifications > TokenTempo.

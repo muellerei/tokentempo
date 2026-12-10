@@ -490,8 +490,18 @@ class BlendTests(unittest.TestCase):
     def test_a_quiet_start_of_the_past_weeks_does_not_inflate_the_factor(self) -> None:
         flat_start = [[0.5 if h < 84 else 100.0 * h / 168 for h in range(169)]] * 2
         flat_start = [w[:84] + [100.0] * 85 for w in flat_start]
-        self.assertIsNone(blend(10.0, flat_start, 20))      # typical 0.5 is under 3 % of 100
-        self.assertIsNone(blend(10.0, [[0.0] * 169], 84))
+        # typical 0.5 is under 3 % of 100: the floor of 3 points divides instead, 10 used is 3.3 times that
+        self.assertAlmostEqual(blend(10.0, flat_start, 20), 10.0 + 99.5 * (10.0 / 3.0) ** 0.5, places=6)
+        self.assertIsNone(blend(10.0, [[0.0] * 169], 84))   # mean end 0: nothing to compare
+
+    def test_a_small_typical_level_is_floored_at_three_percent_of_the_mean_end(self) -> None:
+        quiet = [[0.0] * 168 + [60.0]] * 2    # typical 0 at hour 20, floor 3 % of 60 = 1.8
+        self.assertAlmostEqual(blend(3.0, quiet, 20), 3.0 + 60.0 * (3.0 / 1.8) ** 0.5, places=6)
+        self.assertIsNone(blend(0.0, quiet, 20))   # nothing used yet: no own value to scale by
+
+    def test_above_the_floor_the_blend_is_unchanged(self) -> None:
+        even = [[60.0 * h / 168 for h in range(169)], [100.0 * h / 168 for h in range(169)]]
+        self.assertAlmostEqual(blend(0.0, even, 84), 0.0, places=9)   # over the floor, used 0 is a value, as before
 
     def test_curve_runs_from_used_to_point_along_the_rhythm(self) -> None:
         fc = _mid_week([60, 100], 20.0)
@@ -661,29 +671,43 @@ class EarlyWeekTests(unittest.TestCase):
         self.assertIsNotNone(fc.high)
         self.assertIsNotNone(fc.factor)
 
-    def test_early_stays_while_earlier_weeks_show_too_little_at_this_hour(self) -> None:
+    def test_a_forecast_with_floor_runs_when_earlier_weeks_held_almost_nothing(self) -> None:
         fc = self._at(17.8, 3.0, [60] * 6, power=20.0)  # 10.6 %; past weeks held almost nothing by now
         self.assertGreater(fc.elapsed, 10.0)
-        self.assertEqual(fc.status, STATUS_EARLY)
-        self.assertIsNone(fc.low)
-        self.assertIsNone(fc.high)
-        self.assertIsNone(fc.factor)
-        self.assertGreater(fc.point, 0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertIsNotNone(fc.low)
+        self.assertIsNotNone(fc.high)
+        self.assertIsNotNone(fc.factor)
+        share_value = fc.used / (fc.target_now / 100)
+        self.assertNotAlmostEqual(fc.point, share_value, places=3)   # with earlier weeks the share value is no point
+        other = self._at(17.0, 5.0, [60], power=20.0)
+        self.assertGreaterEqual(other.target_now, 3.0)
+        self.assertNotAlmostEqual(other.point, 5.0 / (other.target_now / 100), places=3)
 
-    def test_before_ten_percent_a_big_profile_share_alone_gives_no_value(self) -> None:
-        # The profile reaches 3 % early through its even prior; dividing by it jumps, so only the blend counts.
-        fc = self._at(12.0, 5.0, [60], power=20.0)  # 7 % of the week, blend has no value
+    def test_before_ten_percent_the_floor_gives_a_point_and_the_profile_share_stays_out_of_the_band(self) -> None:
+        fc = self._at(12.0, 8.0, [60], power=20.0)  # 7 % of the week; the profile share is already past 3 %
         self.assertLess(fc.elapsed, 10.0)
         self.assertGreaterEqual(fc.target_now, 3.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertGreater(fc.point, fc.used)
+        expected = fc.point + max(forecast_module.MIN_HALF_WIDTH, forecast_module.error_for_day(None, 12.0, fc.point))
+        self.assertAlmostEqual(fc.high, expected, places=6)
+        self.assertGreater(fc.used / (fc.target_now / 100), expected)   # the share value would have lifted the edge
+
+    def test_without_own_usage_the_week_stays_early_even_with_earlier_weeks(self) -> None:
+        fc = self._at(17.0, 0.0, [60], power=20.0)  # 10.1 %; the profile share is over 3 %, but weeks to compare exist
+        self.assertGreaterEqual(fc.target_now, 3.0)
         self.assertEqual(fc.status, STATUS_EARLY)
+        self.assertIsNone(fc.low)
         self.assertIsNone(fc.factor)
 
-    def test_from_ten_percent_the_share_value_steps_in(self) -> None:
-        fc = self._at(17.0, 5.0, [60], power=20.0)  # 10.1 %, same situation
-        self.assertGreaterEqual(fc.elapsed, 10.0)
-        self.assertGreaterEqual(fc.target_now, 3.0)
-        self.assertNotEqual(fc.status, STATUS_EARLY)
-        self.assertAlmostEqual(fc.point, 5.0 / (fc.target_now / 100), places=3)
+    def test_without_earlier_weeks_the_share_value_waits_for_ten_percent(self) -> None:
+        before = self._at(12.0, 5.0, [])  # 7 %
+        self.assertEqual(before.status, STATUS_EARLY)
+        self.assertIsNone(before.factor)
+        after = self._at(17.0, 5.0, [])   # 10.1 %
+        self.assertNotEqual(after.status, STATUS_EARLY)
+        self.assertAlmostEqual(after.point, 5.0 / (after.target_now / 100), places=3)
 
     def test_the_limit_goes_before_early(self) -> None:
         fc = self._at(2.0, 100.0, [60, 100])

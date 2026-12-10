@@ -327,9 +327,10 @@ class FirstDayTests(unittest.TestCase):
         self.assertEqual([r["h"] for r in rows], list(range(1, 25)))
         self.assertEqual(json.loads(json.dumps(rows)), rows)
 
-    def test_an_hour_without_comparison_use_has_no_error_and_no_count(self) -> None:
+    def test_hour_one_has_a_rough_value_from_the_floor(self) -> None:
         row = self.run_it()[0]
-        self.assertEqual(row, {"h": 1, "e": None, "n": 0, "of": 3})
+        self.assertEqual((row["h"], row["n"], row["of"]), (1, 3, 3))
+        self.assertGreater(row["e"], 20.0)   # rough, but there
 
     def test_a_known_week_gives_the_expected_error(self) -> None:
         row = self.run_it()[9]
@@ -343,19 +344,18 @@ class FirstDayTests(unittest.TestCase):
         self.assertEqual(len(rows), 24)
         self.assertTrue(all(r["e"] is None and r["n"] == 0 and r["of"] == 0 for r in rows))
 
-    def test_the_share_value_stands_in_when_the_blend_has_no_value(self) -> None:
-        # ends 10 and 1000, level 1 at hour 20: typical 1 is below 3 % of the mean end, the mean share 5 % is not
+    def test_a_tiny_typical_level_gives_the_blend_with_its_floor(self) -> None:
+        # ends 10 and 1000, level 1 at hour 20: typical 1 is under 3 % of the mean end 505, the floor divides
         past = [[0.0] * 20 + [1.0] + [0.0] * 147 + [10.0], [0.0] * 20 + [1.0] + [0.0] * 147 + [1000.0]]
-        self.assertIsNone(blend(2.0, past, 20))
-        self.assertAlmostEqual(_first_day_value(2.0, past, 20), 2.0 / 0.0505, places=3)
+        self.assertIsNotNone(blend(2.0, past, 20))
+        self.assertEqual(_first_day_value(2.0, past, 20), blend(2.0, past, 20))
 
-    def test_before_ten_percent_of_the_week_the_share_value_stays_out(self) -> None:
-        past = [[0.0] * 16 + [1.0] + [0.0] * 151 + [10.0], [0.0] * 16 + [1.0] + [0.0] * 151 + [1000.0]]
-        self.assertIsNone(blend(2.0, past, 16))
-        self.assertIsNone(_first_day_value(2.0, past, 16))  # 9.5 % of the week
+    def test_the_share_value_never_stands_in_where_weeks_are_comparable(self) -> None:
+        past = [[0.0] * 20 + [1.0] + [0.0] * 147 + [10.0], [0.0] * 20 + [1.0] + [0.0] * 147 + [1000.0]]
+        self.assertIsNone(_first_day_value(0.0, past, 20))   # nothing used: no value, not a share value of 0
 
-    def test_a_share_below_the_minimum_gives_no_value(self) -> None:
-        past = [[0.0] * 168 + [100.0]] * 2
+    def test_without_comparable_weeks_there_is_no_value(self) -> None:
+        past = [[0.0] * 169] * 2
         self.assertIsNone(_first_day_value(1.0, past, 20))
 
     def test_the_table_shows_the_block_with_hour_error_and_weeks(self) -> None:
@@ -363,7 +363,7 @@ class FirstDayTests(unittest.TestCase):
         text = format_table(data, Translator("de"))
         self.assertIn("Erster Tag", text)
         self.assertRegex(text, r"\b10 h ±\d+,\d % \(3/3\)")
-        self.assertRegex(text, r"\b1 h - \(0/3\)")
+        self.assertRegex(text, r"\b1 h ±\d+,\d % \(3/3\)")
 
 
 class CommandTests(TempHomeTestCase):

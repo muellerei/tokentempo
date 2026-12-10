@@ -15,7 +15,7 @@
 | → | im Plan | 1 ≤ Faktor < 1,25 |
 | ↘ | bremsen | Faktor < 1 |
 | ■ | Limit erreicht | Verbrauch ≥ 100 % |
-| … | zu früh | die Mischung liefert keinen Wert (frühere Wochen zeigen zu dieser Stunde zu wenig Verbrauch) und es sind noch keine 10 % der Zeit vergangen, ab denen der Anteil-Wert einspringt |
+| … | zu früh | noch kein eigener Verbrauch in der Woche (die Mischung hat dann keinen Wert), oder es gibt keine vergleichbaren früheren Wochen und es sind noch keine 10 % der Zeit vergangen, ab denen der Anteil-Wert einspringt |
 
 ## Wie die Prognose mit jeder Woche besser wird
 
@@ -92,17 +92,26 @@ Fehler, der Anteil bei 27,2 % und die Menge bei 52,0 %; rollierend gewählt lag 
 und 0,25 (siehe [entscheidungen.md](entscheidungen.md)). Der Prüfstand meldet nur, wenn ein anderes β klar besser
 trifft; die Rechnung ändert er nie.
 
-Reihenfolge: Mischung, sonst der Anteil-Wert, sonst linear (Verbrauch ÷ verstrichene Stunden × 168). Die Mischung
-entfällt ohne frühere Wochen, bei `S̄ ≤ 0` und wenn `S̄` unter 3 % des mittleren Endstands liegt (ein ruhiger Beginn
-darf den Faktor nicht hochtreiben: Verbrauch 10, `S̄` 0,5 gäbe Faktor 4,5). Der Anteil-Wert braucht mindestens 3 %
-Profilanteil und gilt erst ab 10 % der Wochenzeit: Das Profil enthält einen gleichmäßigen Vorlauf und erreicht 3 % früh, und die Teilung durch einen so kleinen Anteil springt (gemessen war nur die Mischung). Liefert die Mischung vor 10 % der Zeit keinen Wert, oder keiner von beiden danach, gibt es keine Prognose (`early`); das 5-Stunden-Fenster hat keine früheren Fenster und wartet ebenfalls 10 % der Zeit ab. Richtung, Faktor, Limit-Zeit, Reserve
-und Balken rechnen aus `point`, dem Endwert der Mischung; die Vorsicht nach oben steckt allein im Band.
+Die Mischung teilt durch `S̄`, hat dafür aber einen Boden: Der Divisor ist `max(S̄, 3 % des mittleren Endstands)`.
+Ein sehr kleines `S̄` (eine ruhige Stunde weniger Wochen) ist fast zufällig und würde den Punkt hebeln; mit dem Boden
+verschiebt ein Punkt Verbrauch die Prognose um etwa 10 statt 33 Punkte (gemessen an einer echten Woche). Die Prognose
+ist dann grob und ihr Band breit, aber sie springt nicht. Liegt `S̄` unter dem Boden und ist noch nichts verbraucht,
+gibt es keinen Wert (die Formel gäbe 0 und „Luft“ ohne Ende); ab dem ersten Verbrauch der Woche gibt es ihn. Ohne frühere
+Wochen oder bei einem mittleren Endstand von 0 entfällt die Mischung.
+
+Reihenfolge: Mischung, sonst linear (Verbrauch ÷ verstrichene Stunden × 168). Der Anteil-Wert (`Verbrauch / Profilanteil`)
+ist nur dann der Punkt, wenn es keine vergleichbaren früheren Wochen gibt (keine Wochen oder alle mit Endstand 0, etwa
+ohne `k`), und gilt auch dann erst ab 10 % der Wochenzeit und mit mindestens 3 % Profilanteil: Das Profil enthält einen
+gleichmäßigen Vorlauf und erreicht 3 % früh, und die Teilung durch einen so kleinen Anteil springt. Mit vergleichbaren
+Wochen springt der Anteil-Wert nie als Punkt ein, auch nicht, wenn die Mischung keinen Wert hat (dann `early`). Das
+5-Stunden-Fenster hat keine früheren Fenster und wartet 10 % der Zeit ab. Richtung, Faktor, Limit-Zeit, Reserve und
+Balken rechnen aus `point`; die Vorsicht nach oben steckt allein im Band.
 
 Die Kurve läuft von `Verbrauch` zu `point` entlang der Form des Profils.
 
 ## Band: Breite nach Tagen bis zum Reset
 
-Der obere Rand ist `max(Anteil-Wert, point + w)`, der untere `max(Verbrauch, point − w)`. Die halbe Breite
+Der obere Rand ist `max(Anteil-Wert, point + w)` (der Anteil-Wert nur ab 10 % der Zeit und bei mindestens 3 % Profilanteil, sonst `point + w`), der untere `max(Verbrauch, point − w)`. Die halbe Breite
 `w = max(2, e)` hat ein Minimum von 2 Punkten. `e` hängt von den ganzen Tagen `h` bis zum Reset ab
 (`h = aufrunden((168 − Stunde) / 24)`, 1 bis 7):
 
@@ -174,7 +183,7 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
    oder Ende der Messung (nicht schraffiert). Gespeichert wird nur bei Änderung, eine Lücke danach heißt also „keine
    Änderung gesehen“. Nur Wochen ganz ohne Messung bleiben geschätzt. Nach etwa 8 Wochen ist nichts mehr geschätzt.
 
-Die Kachel „Üblich um diese Zeit“ zeigt `S̄`, also denselben Wert, an dem die Mischung die Prognose zu früh sperrt. Kachel und Sperre können so nicht voneinander abweichen. Steckt in dem Mittel eine geschätzte Woche (nur aus dem Verlauf oder vor ihrem Messbeginn rekonstruiert), steht „~“ vor der Zahl, wie bei den früheren Wochen im Verlauf.
+Die Kachel „Üblich um diese Zeit“ zeigt `S̄`, also denselben Wert, an dem die Mischung rechnet, ohne den Boden: Die Kachel zeigt den echten Wert, auch wenn die Mischung mit dem Boden teilt. Steckt in dem Mittel eine geschätzte Woche (nur aus dem Verlauf oder vor ihrem Messbeginn rekonstruiert), steht „~“ vor der Zahl, wie bei den früheren Wochen im Verlauf.
 
 ## 5-Stunden-Fenster
 

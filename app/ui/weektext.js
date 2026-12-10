@@ -3,7 +3,7 @@
 (function () {
   function weekNote(fc) {
     if (!fc) return "";
-    if (fc.status === "early") return "Die Woche hat gerade erst begonnen. Eine Prognose folgt, sobald frühere Wochen zu dieser Stunde genug Verbrauch zum Vergleich haben.";
+    if (fc.status === "early") return "Die Woche hat gerade erst begonnen. Eine Prognose folgt mit dem ersten Verbrauch.";
     if (fc.status === "limited") return "";
     if (typeof fc.point !== "number" || !isFinite(fc.point)) return "";
     // Half values round up, like math.floor(x + 0.5) in the core.

@@ -28,7 +28,7 @@ test("high null gives the point sentence", () => {
 
 test("early keeps today's sentence", () => {
   assert.equal(note({ status: "early", point: 10, high: 20 }),
-    "Die Woche hat gerade erst begonnen. Eine Prognose folgt, sobald frühere Wochen zu dieser Stunde genug Verbrauch zum Vergleich haben.");
+    "Die Woche hat gerade erst begonnen. Eine Prognose folgt mit dem ersten Verbrauch.");
 });
 
 test("limited has no sentence", () => {
@@ -59,5 +59,5 @@ test("the sample answer of today renders to a sentence from its point and high",
 
 test("index.html loads weektext.js and bumps the version", () => {
   assert.match(html, /<script src="weektext\.js"><\/script>/);
-  assert.match(html, /APP_VERSION = "20"/);
+  assert.match(html, /APP_VERSION = "21"/);
 });

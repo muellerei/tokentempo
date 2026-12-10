@@ -89,7 +89,7 @@ Logs der letzten 12 Wochen nur Zeitstempel und Token-Zahlen und baut daraus eine
 ### Prognose
 
 `forecast.py` rechnet aus Verlauf und Rhythmus, wo der Verbrauch beim Reset landet, den Faktor (was noch passt ÷
-was voraussichtlich kommt) und daraus die Lage: Luft (`↗`), im Plan (`→`), bremsen (`↘`), Limit (`■`), „zu früh“, solange die Mischung keinen Wert gibt und der Anteil-Wert noch nicht gilt (er springt erst ab 10 % der Zeit ein, ebenso wartet das 5-Stunden-Fenster 10 % der Zeit). `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus, Ergebnis des Prüfstands) und ist die
+was voraussichtlich kommt) und daraus die Lage: Luft (`↗`), im Plan (`→`), bremsen (`↘`), Limit (`■`), „zu früh“, solange in der Woche noch nichts verbraucht ist (die Mischung hat dann keinen Wert) oder es keine vergleichbaren früheren Wochen gibt und der Anteil-Wert noch nicht gilt (er ist nur ohne vergleichbare Wochen der Punkt und erst ab 10 % der Zeit; ebenso wartet das 5-Stunden-Fenster 10 % der Zeit). `forecasts.py` sammelt dafür die Eingaben (Verlauf, Rhythmus, Ergebnis des Prüfstands) und ist die
 gemeinsame Stelle für alle Ausgaben. `benchmark.py` rechnet einmal am Tag im Sammler nach, wie genau jede Regel
 getroffen hätte, und liefert die Breite des Bands (`benchmark.json`); er importiert aus `forecast.py`, nicht umgekehrt. Einzelheiten: [prognose.md](prognose.md).
 

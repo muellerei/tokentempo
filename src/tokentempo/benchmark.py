@@ -169,10 +169,10 @@ def _score_measured_weeks(history: KnownPast, sink: _Sink) -> Dict[float, List[f
 
 
 def _first_day_value(used: float, past: Sequence[Sequence[float]], h: int) -> Optional[float]:
-    """The weekly forecast in its first day: the blend, else the share rule from 10 % of the week on, while the
-    typical share is big enough."""
+    """The weekly forecast in its first day, as the forecast makes it: the blend with its floor. The share rule
+    stands in only without comparable weeks, from 10 % of the week on; the bench always has some, so it never does."""
     point = blend(used, past, h)
-    if point is not None:
+    if point is not None or any(w[-1] > 0 for w in past):
         return point
     if 100.0 * h / WEEK_HOURS < EARLY_ELAPSED_PCT:
         return None

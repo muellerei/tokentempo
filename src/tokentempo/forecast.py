@@ -29,9 +29,10 @@ STATUS_LIMITED = "limited"  # limit reached
 
 ROOM_FACTOR = 1.25
 OVER_THRESHOLD = 100.0
-# The five-hour window and the week's share value wait for this share of their time: both divide by a
-# small fraction of the elapsed time (the straight line, the profile share, which reaches 3 % early
-# through its even prior) and jump before it. The blend was measured on earlier weeks and may go earlier.
+# The five-hour window, the week's share value as a point (without comparable weeks) and as upper band edge
+# wait for this share of their time: all divide by a small fraction of the elapsed time (the straight line,
+# the profile share, which reaches 3 % early through its even prior) and jump before it. The blend divides
+# by the typical level instead, which has a floor, so it may go earlier.
 EARLY_ELAPSED_PCT = 10.0
 
 WEEK_HOURS = 168
@@ -227,15 +228,23 @@ def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, bet
 
     Pure share (used / typical share) is too optimistic in a quiet week and too pessimistic in a strong
     one, pure amount ignores how this week runs. The exponent blends both. None without weeks to
-    compare or when the typical level so far is too small to scale by.
+    compare, or while the typical level so far is under the floor and nothing is used yet.
     """
     typical = typical_level(past_levels, now_h)
     if typical is None:
         return None
     so_far = [_interp(w, now_h) for w in past_levels]
     at_target = [w[-1] if target_h is None else _interp(w, target_h) for w in past_levels]
-    if typical <= 0 or typical < MIN_SHARE * statistics.mean(w[-1] for w in past_levels):
+    mean_end = statistics.mean(w[-1] for w in past_levels)
+    if mean_end <= 0:
         return None
+    # A typical level under 3 % of the end is nearly random (one quiet hour of a few weeks) and dividing by it
+    # would make one point of usage swing the forecast. The floor keeps it rough but steady: in a real week one
+    # point of usage moved the floored blend by about 10 points, the share value at a 3 % profile share by 33.
+    floor = MIN_SHARE * mean_end
+    if typical < floor and used <= 0:
+        return None   # no own value yet: the formula would give 0 and "room forever"
+    typical = max(typical, floor)
     # A week with an early reset ends below where it stood at `now_h`; nothing can end below the present value.
     rest = max(0.0, statistics.mean(t - s for t, s in zip(at_target, so_far)))
     return used + rest * (used / typical) ** beta
@@ -650,7 +659,8 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
     past_levels = recent_levels(sourced_levels)
     point: Optional[float] = blend(used, past_levels, now_h)
-    if point is None:
+    comparable = any(w[-1] > 0 for w in past_levels)
+    if point is None and not comparable:
         point = share_value
     if point is not None:
         error = error_for_day(bench, now_h, point)
@@ -675,7 +685,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if result.accuracy is not None:
         result.stage = 3
 
-    # Without a blend value, and the share value from 10 % of the time, only the straight line is left: still early.
+    # No blend value (nothing used yet, or no weeks to compare) and no share value to stand in: still early.
     result.status = STATUS_EARLY if point is None and used < OVER_THRESHOLD else status_for(used, result.point)
     result.factor = None if result.status == STATUS_EARLY else pace_factor(used, result.point)
     for h, value in result.curve:

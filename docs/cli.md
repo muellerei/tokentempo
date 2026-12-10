@@ -67,11 +67,11 @@ Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die e
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `week.window`, `five.window` | Text | Name des Fensters: `seven_day` oder `five_hour` |
-| `week.status`, `five.status` | Text | Lage: `early` (zu früh), `room` (Faktor ab 1,25), `onpace` (ab 1), `ease` (unter 1, das Limit wird vor dem Zurücksetzen erreicht), `limited` (Limit erreicht) |
+| `week.status`, `five.status` | Text | Lage: `early` (zu früh: noch kein Verbrauch in der Woche, oder ohne vergleichbare Wochen vor 10 % der Zeit), `room` (Faktor ab 1,25), `onpace` (ab 1), `ease` (unter 1, das Limit wird vor dem Zurücksetzen erreicht), `limited` (Limit erreicht) |
 | `week.stage`, `five.stage` | Zahl | Güte der Prognose: 1 ohne Vorwissen, 2 mit gelernten Wochen, 3 mit geprüfter Treffsicherheit (`accuracy`) |
 | `week.used`, `five.used` | Zahl | verbrauchter Anteil des Limits in Prozent |
 | `week.elapsed`, `five.elapsed` | Zahl | vergangener Anteil des Fensters in Prozent |
-| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent; `week`: Mischung aus Menge und Anteil, ohne Vergleichswochen der Anteil-Wert (erst ab 10 % der Zeit), sonst linear (siehe [prognose.md](prognose.md)) |
+| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent; `week`: Mischung aus Menge und Anteil mit Boden für `S̄` (ab dem ersten Verbrauch der Woche), ohne vergleichbare Wochen der Anteil-Wert (erst ab 10 % der Zeit), sonst linear (siehe [prognose.md](prognose.md)) |
 | `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`: `point` minus halbe Bandbreite (mindestens 2 Punkte), nicht unter dem Verbrauch; `null` ohne Prognose aus dem Rhythmus |
 | `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`: `point` plus halbe Bandbreite, mindestens der Anteil-Wert; `null` ohne Prognose aus dem Rhythmus |
 | `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird und solange der Status `early` ist |
@@ -411,7 +411,7 @@ Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe 
 | `skipped` | Fälle ohne Vergleichswochen (Mischung nicht berechenbar) |
 | `hint` | `null` oder `{beta, gain, weeks}`: ein anderes β senkt den mittleren Fehler zum Wochenende über mindestens 4 gemessene Wochen um mehr als 2 Punkte |
 | `jump_share` | `total` und `by_week`: Anteil des Verbrauchs, der in Sprüngen von mindestens 2 Punkten zwischen zwei Messungen kam (obere Schätzung für Verbrauch außerhalb von Claude Code) |
-| `first_day_by_hour` | 24 Einträge für Stunde 1 bis 24 der Woche: `h`, `e` (mittlerer Fehler der Prognose in Prozent des Endstands, `null` ohne Wert), `n` (Wochen mit Wert), `of` (bewertete Wochen); Wert einer Woche ist die Mischung, sonst der Anteil-Wert, wenn der typische Anteil mindestens 3 % beträgt und mindestens 10 % der Wochenzeit (ab Stunde 17) vergangen sind. Die Prognose liest das Feld nicht |
+| `first_day_by_hour` | 24 Einträge für Stunde 1 bis 24 der Woche: `h`, `e` (mittlerer Fehler der Prognose in Prozent des Endstands, `null` ohne Wert), `n` (Wochen mit Wert), `of` (bewertete Wochen); Wert einer Woche ist die Mischung mit Boden wie in der Prognose (ohne Verbrauch kein Wert); der Anteil-Wert gilt nur ohne vergleichbare Wochen und ab 10 % der Wochenzeit (ab Stunde 17). Die Prognose liest das Feld nicht |
 
 ```json
 {"bench_version": 1, "generated_at": 1796835600,

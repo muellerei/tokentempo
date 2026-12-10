@@ -12,6 +12,9 @@ const ALLOWED: &[&[&str]] = &[
     &["collect", "--force"],
     &["config", "api_fallback", "on"],
     &["config", "api_fallback", "off"],
+    &["config", "language", "auto"],
+    &["config", "language", "de"],
+    &["config", "language", "en"],
 ];
 
 pub const LIMIT_DEFAULT: Duration = Duration::from_secs(30);
@@ -140,6 +143,12 @@ mod tests {
             v(&["config", "api_fallback", "maybe"]),
             v(&["config", "api_fallback"]),
             v(&["config", "other", "on"]),
+            v(&["config", "language"]),
+            v(&["config", "language", "fr"]),
+            v(&["config", "language", "DE"]),
+            v(&["config", "language", ""]),
+            v(&["config", "language", "de", "en"]),
+            v(&["config", "language", "de;en"]),
             v(&["/bin/ls"]),
             v(&["../json"]),
         ] {
@@ -148,9 +157,19 @@ mod tests {
     }
 
     #[test]
+    fn language_is_one_entry_per_value() {
+        for value in ["auto", "de", "en"] {
+            assert!(allowed(&v(&["config", "language", value])), "{value}");
+        }
+        let entries = ALLOWED.iter().filter(|a| a.len() == 3 && a[1] == "language").count();
+        assert_eq!(entries, 3);
+    }
+
+    #[test]
     fn limits_are_30_and_100_seconds() {
         assert_eq!(limit_for(&v(&["json"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "api_fallback", "on"])), Duration::from_secs(30));
+        assert_eq!(limit_for(&v(&["config", "language", "de"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["collect", "--force"])), Duration::from_secs(100));
     }
 

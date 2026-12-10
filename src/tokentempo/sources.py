@@ -11,13 +11,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
+from . import __version__
 from .model import FIVE_HOUR, SEVEN_DAY, SOURCE_API, SOURCE_SHARED_CACHE, SOURCE_STATUSLINE, Snapshot, Window
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 OAUTH_BETA_HEADER = "oauth-2025-04-20"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
-USER_AGENT = "TokenTempo/0.1"
+USER_AGENT = f"tokentempo/{__version__}"
 HTTP_TIMEOUT_SECONDS = 10
 
 

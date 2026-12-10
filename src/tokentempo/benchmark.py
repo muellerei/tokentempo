@@ -3,17 +3,17 @@
 Every case sees only the data up to its own start: `k` comes from measured hours before the start
 (the tested week counts only when no finished measured week exists, and then only up to the start),
 the heights of earlier weeks never contain the target week. The result feeds the width of the
-forecast band (`forecast.error_for_day`) and the `pruefstand` command.
+forecast band (`forecast.error_for_day`) and the `benchmark` command.
 """
 
 from __future__ import annotations
 
 import math
 import statistics
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
-from .forecast import (BLEND_BETA, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, blend, cumulative_activity,
-                       finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks, mix_error,
+from .forecast import (BLEND_BETA, EARLY_ELAPSED_PCT, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, WeekHistory,
+                       blend, cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks, mix_error,
                        recent_levels, same_window, upper_edge)
 from .i18n import Translator
 from .store import Sample
@@ -102,14 +102,38 @@ class _Sink:
         return {k: round(_mean(v), 3) for k, v in sorted(self.week[name].items())}
 
 
-def _score_log_weeks(weeks: Sequence[Tuple[int, List[float]]], pooled: _Sink, only_log: _Sink,
-                     measured_resets: Sequence[int]) -> None:
+def _log_cases(weeks: Sequence[Tuple[int, List[float]]], measured_resets: Sequence[int]
+               ) -> Iterator[Tuple[int, List[float], Sequence[Sequence[float]], bool]]:
+    """Log weeks with enough earlier weeks and an end above zero: reset, levels, earlier levels, counted.
+
+    `counted` is False for a week that also exists as a measured week; the measured form counts instead.
+    """
     for j, (resets_at, levels) in enumerate(weeks):
         past = recent_levels(weeks[:j])
-        end = levels[-1]
-        if len(past) < MIN_WEEKS_STAGE2 or end <= 0:
+        if len(past) < MIN_WEEKS_STAGE2 or levels[-1] <= 0:
             continue
-        counted = not any(same_window(resets_at, r) for r in measured_resets)
+        yield resets_at, levels, past, not any(same_window(resets_at, r) for r in measured_resets)
+
+
+def _measured_cases(history: KnownPast, hours: Sequence[int]
+                    ) -> Iterator[Tuple[int, WeekHistory, int, Sequence[Sequence[float]]]]:
+    """Measured weeks with an end above zero at each hour they measured and have enough earlier weeks for."""
+    for i, week in enumerate(history.measured):
+        if week.end_value <= 0:
+            continue
+        start = week.resets_at - WEEK_HOURS * 3600
+        for h in hours:
+            if not week.measured_at(h):
+                continue
+            past = history.levels(i, start, week.hourly, h)
+            if len(past) >= MIN_WEEKS_STAGE2:
+                yield i, week, h, past
+
+
+def _score_log_weeks(weeks: Sequence[Tuple[int, List[float]]], pooled: _Sink, only_log: _Sink,
+                     measured_resets: Sequence[int]) -> None:
+    for resets_at, levels, past, counted in _log_cases(weeks, measured_resets):
+        end = levels[-1]
         for h in CUTS:
             for name, point in _predictions(levels[h], h, past).items():
                 if point is None:
@@ -123,32 +147,58 @@ def _score_log_weeks(weeks: Sequence[Tuple[int, List[float]]], pooled: _Sink, on
 def _score_measured_weeks(history: KnownPast, sink: _Sink) -> Dict[float, List[float]]:
     """Candidate errors on measured weeks; returns the mean point error per week for each hint beta."""
     point_errors: Dict[float, List[float]] = {beta: [] for beta in (BLEND_BETA,) + HINT_BETAS}
-    for i, week in enumerate(history.measured):
-        start = week.resets_at - WEEK_HOURS * 3600
+    week_points: Dict[int, Dict[float, List[float]]] = {}
+    for i, week, h, past in _measured_cases(history, CUTS):
         end = week.end_value
-        if end <= 0:
-            continue
-        week_points: Dict[float, List[float]] = {beta: [] for beta in point_errors}
-        for h in CUTS:
-            if not week.measured_at(h):
-                continue
-            past = history.levels(i, start, week.hourly, h)
-            if len(past) < MIN_WEEKS_STAGE2:
-                continue
-            used = week.hourly[h]
-            predictions = _case_predictions(history, i, used, h, past)
-            for name, point in predictions.items():
+        used = week.hourly[h]
+        predictions = _case_predictions(history, i, used, h, past)
+        for name, point in predictions.items():
+            if point is not None:
+                sink.add(name, week.resets_at, h, abs(point - end) / end * 100)
+        if predictions["blend"] is not None:
+            points = week_points.setdefault(i, {beta: [] for beta in point_errors})
+            for beta in points:
+                point = blend(used, past, h, beta)
                 if point is not None:
-                    sink.add(name, week.resets_at, h, abs(point - end) / end * 100)
-            if predictions["blend"] is not None:
-                for beta in week_points:
-                    point = blend(used, past, h, beta)
-                    if point is not None:
-                        week_points[beta].append(abs(point - end))
-        if week_points[BLEND_BETA]:
-            for beta, errors in week_points.items():
+                    points[beta].append(abs(point - end))
+    for i in sorted(week_points):
+        if week_points[i][BLEND_BETA]:
+            for beta, errors in week_points[i].items():
                 point_errors[beta].append(_mean(errors))
     return point_errors
+
+
+def _first_day_value(used: float, past: Sequence[Sequence[float]], h: int) -> Optional[float]:
+    """The weekly forecast in its first day, as the forecast makes it: the blend with its floor. The share rule
+    stands in only without comparable weeks, from 10 % of the week on; the bench always has some, so it never does."""
+    point = blend(used, past, h)
+    if point is not None or any(w[-1] > 0 for w in past):
+        return point
+    if 100.0 * h / WEEK_HOURS < EARLY_ELAPSED_PCT:
+        return None
+    share = _share(past, h)
+    return used / share if share is not None and share >= MIN_SHARE else None
+
+
+def _first_day_by_hour(log_weeks: Sequence[Tuple[int, List[float]]], history: KnownPast) -> List[Dict[str, object]]:
+    """Mean relative error per hour 1 to 24 of the week, over the weeks that have a value at that hour."""
+    hours = range(1, 25)
+    errors: Dict[int, List[float]] = {h: [] for h in hours}
+    weeks = {h: 0 for h in hours}
+    for _, levels, past, counted in _log_cases(log_weeks, [w.resets_at for w in history.measured]):
+        if counted:
+            for h in hours:
+                weeks[h] += 1
+                point = _first_day_value(levels[h], past, h)
+                if point is not None:
+                    errors[h].append(abs(point - levels[-1]) / levels[-1] * 100)
+    for _, week, h, past in _measured_cases(history, hours):
+        weeks[h] += 1
+        point = _first_day_value(week.hourly[h], past, h)
+        if point is not None:
+            errors[h].append(abs(point - week.end_value) / week.end_value * 100)
+    return [{"h": h, "e": round(_mean(errors[h]), 3) if errors[h] else None, "n": len(errors[h]), "of": weeks[h]}
+            for h in hours]
 
 
 def _hint(point_errors: Dict[float, List[float]]) -> Optional[Dict[str, float]]:
@@ -308,11 +358,11 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
     return {"bench_version": BENCH_VERSION, "generated_at": int(now),
             "by_distance": _distance_table(cases), "candidates": candidates,
             "coverage_by_day": coverage_by_day(cases), "skipped": skipped, "hint": _hint(point_errors),
-            "jump_share": jump_share(samples, now)}
+            "jump_share": jump_share(samples, now), "first_day_by_hour": _first_day_by_hour(log_weeks, history)}
 
 
 def format_table(data: Dict[str, object], t: Translator) -> str:
-    """The bench result as text: error per candidate and day, coverage, hint, jumps."""
+    """The bench result as text: error per candidate and day, coverage, first day by hour, hint, jumps."""
     lines = [t("bench.title"), ""]
     head = [t("bench.candidate")] + [t("bench.day", n=d) for d in range(1, 7)]
     rows = [head]
@@ -331,6 +381,11 @@ def format_table(data: Dict[str, object], t: Translator) -> str:
             for h, v in distance.items()))  # type: ignore[union-attr]
     else:
         lines.append(t("bench.distance.none"))
+    first_day = data.get("first_day_by_hour")
+    if first_day:
+        items = [t("bench.first_day.item", h=r["h"], e=t.number(r["e"], 1), n=r["n"], of=r["of"]) if r["e"] is not None
+                 else t("bench.first_day.none", h=r["h"], n=r["n"], of=r["of"]) for r in first_day]  # type: ignore[union-attr]
+        lines += ["", t("bench.first_day")] + ["  ".join(items[i:i + 6]) for i in range(0, len(items), 6)] + [""]
     hint = data["hint"]
     lines.append(t("bench.hint", beta=t.number(hint["beta"], 1), gain=t.number(hint["gain"], 1))  # type: ignore[index]
                  if hint else t("bench.hint.none"))

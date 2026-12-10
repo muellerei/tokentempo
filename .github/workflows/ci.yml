@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Without a limit a hung job holds a runner for the 6 hour default.
+    timeout-minutes: 30
+    # Pinned image, not the floating latest label: an image change must not alter the build unnoticed.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # scripts/check.sh runs the core twice: `python3` and /usr/bin/python3. The first is
+      # the interpreter set up here (3.11); the second is the Xcode command line tools
+      # interpreter of the image, which must stay the oldest supported one (3.9).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Interpreters
+        run: |
+          python3 --version
+          /usr/bin/python3 --version
+          node --version
+          cargo --version
+      - name: The system Python is 3.9
+        # If the image ever ships another system Python, the oldest-version check would
+        # silently stop checking 3.9. Fail loudly instead.
+        run: |
+          case "$(/usr/bin/python3 --version)" in
+            "Python 3.9."*) ;;
+            *) echo "/usr/bin/python3 is not 3.9" >&2; exit 1 ;;
+          esac
+      - name: Cargo.lock is up to date
+        # cargo test does not fail on a stale lock file; a build with --locked would.
+        run: cargo metadata --locked --format-version 1 > /dev/null
+        working-directory: app/src-tauri
+      - name: Baseline
+        run: scripts/check.sh

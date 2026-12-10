@@ -18,7 +18,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "guard-stats", "pruefstand", "doctor", "mcp", "guard")
+COMMANDS = ("statusline", "collect", "menu", "json", "bootstrap", "detail", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard")
 
 
 def run(*argv: str) -> str:
@@ -44,7 +44,7 @@ class HelpTests(unittest.TestCase):
 
 class BudgetCommandTests(TempHomeTestCase):
     def test_without_data_is_unknown(self) -> None:
-        self.assertEqual(json.loads(run("budget", "--json")), {"version": 1, "status": "unknown"})
+        self.assertEqual(json.loads(run("budget", "--json")), {"version": 2, "status": "unknown"})
 
     def test_fresh_state_without_file_is_computed(self) -> None:
         now = int(time.time())
@@ -52,6 +52,13 @@ class BudgetCommandTests(TempHomeTestCase):
         data = json.loads(run("budget", "--json"))
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["tightest"], "week")
+
+    def test_factor_is_null_while_the_week_is_early(self) -> None:
+        now = int(time.time())
+        app.save_snapshot(Snapshot(now, "statusline", {"seven_day": Window("seven_day", 1, now + int(WEEK * 0.99))}), None)
+        week = json.loads(run("budget", "--json"))["windows"]["week"]
+        self.assertEqual(week["level"], "early")
+        self.assertIsNone(week["factor"])
 
 
 if __name__ == "__main__":

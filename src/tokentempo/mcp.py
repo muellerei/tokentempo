@@ -74,7 +74,7 @@ _COMPARE_ARGS = {
 
 TOOLS: Dict[str, Dict[str, Any]] = {
     "budget_status": {
-        "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: lage and factor per "
+        "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: level and factor per "
                         "window (week, five), tightest window, decision_allowed, upgrade_allowed, confidence."),
         "run": lambda _args: app.budget_json(),
     },
@@ -86,9 +86,10 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     },
     "costs": {
         "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
-                        "tokens per project and branch (main and shared branches as \"ohne Feature\", no branch as "
-                        "\"ohne Branch\"), split by model family and main session vs. subagent, plus per role and "
-                        "model family. No message content. Compact by default: sums over everything, the biggest "
+                        "tokens per project and branch (main and shared branches have kind "
+                        "no_feature, no branch kind no_branch, both feature null), split by model "
+                        "family and main session vs. subagent, plus per role and model family. "
+                        "No message content. Compact by default: sums over everything, the biggest "
                         "10 features and roles (features_total / features_omitted say what is left out); use "
                         "project, branch and limit for details."),
         "schema": _COSTS_ARGS,
@@ -116,7 +117,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     "guard_stats": {
         "description": ("How often the budget guard did nothing, hinted or asked at subagent starts, same JSON as "
                         "`tokentempo guard-stats --json`: starts per decision (none, hint, ask, ask_unattended, "
-                        "unbekannt for old lines), per requested model family and per lage, and decision by family. "
+                        "missing for old lines), per requested model family and per level, and decision by family. "
                         "Window days (default 7, at most 35). No task text."),
         "schema": _GUARD_STATS_ARGS,
         "run": lambda args: app.guard_stats_json(args.get("days", guardstats.DEFAULT_DAYS)),

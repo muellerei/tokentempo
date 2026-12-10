@@ -7,7 +7,9 @@ from unittest import mock
 from helpers import TempHomeTestCase, WEEK, shaped_week, synthetic_week
 from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM,
                                    WeekHistory, blend, error_for_day, forecast_linear, forecast_week, pace_factor,
-                                   status_for, week_levels)
+                                   status_for, typical_estimated, typical_level, week_levels,
+                                   week_levels_sourced)
+from tokentempo.forecast import _interp, measured_weeks
 from tokentempo.forecast import KnownPast, _backtest_errors
 from tokentempo import forecast as forecast_module, forecasts, paths
 from tokentempo.jsonio import write_json_atomic
@@ -23,12 +25,20 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(pace_factor(50, 50), float("inf"))
 
     def test_thresholds(self) -> None:
-        self.assertEqual(status_for(5, 2, 300), STATUS_EARLY)
-        self.assertEqual(status_for(50, 40, 80), STATUS_ROOM)       # factor 1.5
-        self.assertEqual(status_for(50, 50, 95), STATUS_ON_PACE)    # factor 1.11
-        self.assertEqual(status_for(50, 50, 100), STATUS_ON_PACE)   # factor 1.0
-        self.assertEqual(status_for(50, 50, 101), STATUS_EASE)
-        self.assertEqual(status_for(80, 100, 120), STATUS_LIMITED)
+        self.assertEqual(status_for(40, 80), STATUS_ROOM)       # factor 1.5
+        self.assertEqual(status_for(50, 95), STATUS_ON_PACE)    # factor 1.11
+        self.assertEqual(status_for(50, 100), STATUS_ON_PACE)   # factor 1.0
+        self.assertEqual(status_for(50, 101), STATUS_EASE)
+        self.assertEqual(status_for(100, 120), STATUS_LIMITED)
+
+    def test_five_hour_window_waits_for_its_early_share(self) -> None:
+        reset = 1_000_000.0
+        early = forecast_linear(Window("five_hour", 2.0, reset), now=reset - 5 * 3600 + 600)  # 3 % elapsed
+        self.assertEqual(early.status, STATUS_EARLY)
+        limited = forecast_linear(Window("five_hour", 100.0, reset), now=reset - 5 * 3600 + 600)
+        self.assertEqual(limited.status, STATUS_LIMITED)
+        later = forecast_linear(Window("five_hour", 2.0, reset), now=reset - 4 * 3600)  # 20 % elapsed
+        self.assertNotEqual(later.status, STATUS_EARLY)
 
 
 class WeekForecastTests(unittest.TestCase):
@@ -268,11 +278,34 @@ class WeekForecastTests(unittest.TestCase):
             history += self._tail_week(RESET - k * WEEK, from_h, mid if from_h < 84 else None)
         return history
 
-    def test_typical_now_counts_a_late_started_week_that_measured_this_hour(self) -> None:
+    def test_typical_now_is_the_level_the_blend_scales_by(self) -> None:
         now = RESET - WEEK / 2
         window = Window("seven_day", 45.0, RESET)
-        self.assertIsNotNone(forecast_week(window, self._history(60, (40.0,)), now).typical_now)
-        self.assertIsNone(forecast_week(window, self._history(100, (40.0,)), now).typical_now)
+        for from_h in (60, 100):  # the second week only started measuring after this hour: estimated level
+            with self.subTest(from_h=from_h):
+                history = self._history(from_h, (40.0, 60.0))
+                fc = forecast_week(window, history, now)
+                measured = measured_weeks([s for s in history if s[2] < RESET - 1], now)
+                levels = [w for _, w in week_levels(measured, None, None, RESET - WEEK)]
+                expected = typical_level(levels, (now - (RESET - WEEK)) / 3600)
+                self.assertIsNotNone(expected)
+                self.assertAlmostEqual(fc.typical_now, expected, places=6)
+                self.assertAlmostEqual(fc.typical_now, sum(_interp(w, 84) for w in levels) / len(levels), places=6)
+
+    def test_typical_now_is_marked_estimated_only_when_a_week_did_not_measure_this_hour(self) -> None:
+        now = RESET - WEEK / 2
+        window = Window("seven_day", 45.0, RESET)
+        measured = forecast_week(window, self._history(0, (40.0, 60.0)), now)
+        self.assertIsNotNone(measured.typical_now)
+        self.assertFalse(measured.typical_now_estimated)
+        late = forecast_week(window, self._history(100, (40.0, 60.0)), now)
+        self.assertTrue(late.typical_now_estimated)
+        self.assertFalse(forecast_week(window, [], now).typical_now_estimated)
+
+    def test_typical_now_is_none_without_earlier_weeks(self) -> None:
+        now = RESET - WEEK / 2
+        self.assertIsNone(forecast_week(Window("seven_day", 45.0, RESET), [], now).typical_now)
+        self.assertIsNone(typical_level([], 84.0))
 
     def test_band_width_does_not_depend_on_how_much_the_past_weeks_spread(self) -> None:
         now = RESET - WEEK / 2
@@ -377,6 +410,19 @@ class WeekLevelsTests(unittest.TestCase):
         measured = [_measured(self.PAST + WEEK, 0.25)]
         self.assertEqual([r for r, _ in week_levels(measured, log, None, RESET - WEEK)], [self.PAST + WEEK])
 
+    def test_sources_tell_which_hours_are_measured(self) -> None:
+        log = _log(self.PAST, 3, lambda h: 1.0)
+        measured = [_measured(self.PAST + WEEK, 0.25), _measured(self.PAST + 2 * WEEK, 0.5, first_idx=100)]
+        sourced = week_levels_sourced(measured, log, 0.5, RESET - WEEK)
+        by_week = {resets_at: known_from for resets_at, _, known_from in sourced}
+        self.assertEqual(by_week[self.PAST + WEEK], 0)
+        self.assertEqual(by_week[self.PAST + 2 * WEEK], 100)
+        self.assertEqual(by_week[self.PAST], 169)   # only from the session log
+        self.assertFalse(typical_estimated(sourced[1:2], 84.0))
+        self.assertTrue(typical_estimated(sourced, 84.0))
+        self.assertFalse(typical_estimated([(1, [0.0], 100)], 100.0))
+        self.assertTrue(typical_estimated([(1, [0.0], 100)], 99.0))
+
     def test_hours_before_the_first_measurement_follow_the_log_share(self) -> None:
         # Activity is 1/h up to hour 50, then nothing until hour 100: share at 50 is half of that at 100.
         log = _log(self.PAST, 1, lambda h: 1.0 if h < 50 else (0.0 if h < 100 else 1.0))
@@ -444,8 +490,18 @@ class BlendTests(unittest.TestCase):
     def test_a_quiet_start_of_the_past_weeks_does_not_inflate_the_factor(self) -> None:
         flat_start = [[0.5 if h < 84 else 100.0 * h / 168 for h in range(169)]] * 2
         flat_start = [w[:84] + [100.0] * 85 for w in flat_start]
-        self.assertIsNone(blend(10.0, flat_start, 20))      # typical 0.5 is under 3 % of 100
-        self.assertIsNone(blend(10.0, [[0.0] * 169], 84))
+        # typical 0.5 is under 3 % of 100: the floor of 3 points divides instead, 10 used is 3.3 times that
+        self.assertAlmostEqual(blend(10.0, flat_start, 20), 10.0 + 99.5 * (10.0 / 3.0) ** 0.5, places=6)
+        self.assertIsNone(blend(10.0, [[0.0] * 169], 84))   # mean end 0: nothing to compare
+
+    def test_a_small_typical_level_is_floored_at_three_percent_of_the_mean_end(self) -> None:
+        quiet = [[0.0] * 168 + [60.0]] * 2    # typical 0 at hour 20, floor 3 % of 60 = 1.8
+        self.assertAlmostEqual(blend(3.0, quiet, 20), 3.0 + 60.0 * (3.0 / 1.8) ** 0.5, places=6)
+        self.assertIsNone(blend(0.0, quiet, 20))   # nothing used yet: no own value to scale by
+
+    def test_above_the_floor_the_blend_is_unchanged(self) -> None:
+        even = [[60.0 * h / 168 for h in range(169)], [100.0 * h / 168 for h in range(169)]]
+        self.assertAlmostEqual(blend(0.0, even, 84), 0.0, places=9)   # over the floor, used 0 is a value, as before
 
     def test_curve_runs_from_used_to_point_along_the_rhythm(self) -> None:
         fc = _mid_week([60, 100], 20.0)
@@ -460,7 +516,7 @@ class BlendTests(unittest.TestCase):
         fc = _mid_week([60, 60], 60.0)
         self.assertGreater(fc.point, 100)
         self.assertAlmostEqual(fc.factor, pace_factor(60.0, fc.point))
-        self.assertEqual(fc.status, status_for(fc.elapsed, 60.0, fc.point))
+        self.assertEqual(fc.status, status_for(60.0, fc.point))
         self.assertIsNotNone(fc.limit_at)
 
     def test_confidence_does_not_change(self) -> None:
@@ -538,7 +594,7 @@ class BenchBandTests(TempHomeTestCase):
     def write(self, **overrides) -> None:
         data = {"bench_version": 1, "generated_at": self.NOW - 3600, "by_distance": {"1": {"e": 16.0, "n": 7}}}
         data.update(overrides)
-        write_json_atomic(paths.pruefstand_file(), data)
+        write_json_atomic(paths.benchmark_file(), data)
 
     def test_a_good_file_is_read(self) -> None:
         self.write()
@@ -554,14 +610,14 @@ class BenchBandTests(TempHomeTestCase):
         self.assertIsNone(forecasts.read_bench(self.NOW))
         self.write(generated_at="gestern")
         self.assertIsNone(forecasts.read_bench(self.NOW))
-        paths.pruefstand_file().write_text("{kaputt", encoding="utf-8")
+        paths.benchmark_file().write_text("{kaputt", encoding="utf-8")
         self.assertIsNone(forecasts.read_bench(self.NOW))
         week = forecast_week(Window("seven_day", 40.0, RESET), [], RESET - WEEK / 2, None, None)
         self.assertIsNotNone(week.high)   # no file, no error: the table band
 
     def test_file_age_follows_generated_at_not_the_file_time(self) -> None:
         self.write(generated_at=self.NOW - 3 * 86400)
-        paths.pruefstand_file().touch()
+        paths.benchmark_file().touch()
         self.assertIsNone(forecasts.read_bench(self.NOW))
 
     def test_measured_error_is_weighed_against_the_table(self) -> None:
@@ -597,6 +653,67 @@ class BenchBandTests(TempHomeTestCase):
         self.assertEqual(measured.point, plain.point)
 
 
+class EarlyWeekTests(unittest.TestCase):
+    def _at(self, hour, used, ends, power=1.0):
+        samples = []
+        for n, end in enumerate(ends, start=1):
+            samples += shaped_week(RESET - n * WEEK, end, power)
+        now = RESET - WEEK + int(hour * 3600)
+        samples.append((now, used, RESET))
+        return forecast_week(Window("seven_day", used, RESET), samples, now)
+
+    def test_a_forecast_exists_as_soon_as_earlier_weeks_give_a_value(self) -> None:
+        fc = self._at(8.4, 3.0, [60, 100])  # 5 % of the week
+        self.assertLess(fc.elapsed, 10.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertGreater(fc.point, fc.used)
+        self.assertIsNotNone(fc.low)
+        self.assertIsNotNone(fc.high)
+        self.assertIsNotNone(fc.factor)
+
+    def test_a_forecast_with_floor_runs_when_earlier_weeks_held_almost_nothing(self) -> None:
+        fc = self._at(17.8, 3.0, [60] * 6, power=20.0)  # 10.6 %; past weeks held almost nothing by now
+        self.assertGreater(fc.elapsed, 10.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertIsNotNone(fc.low)
+        self.assertIsNotNone(fc.high)
+        self.assertIsNotNone(fc.factor)
+        share_value = fc.used / (fc.target_now / 100)
+        self.assertNotAlmostEqual(fc.point, share_value, places=3)   # with earlier weeks the share value is no point
+        other = self._at(17.0, 5.0, [60], power=20.0)
+        self.assertGreaterEqual(other.target_now, 3.0)
+        self.assertNotAlmostEqual(other.point, 5.0 / (other.target_now / 100), places=3)
+
+    def test_before_ten_percent_the_floor_gives_a_point_and_the_profile_share_stays_out_of_the_band(self) -> None:
+        fc = self._at(12.0, 8.0, [60], power=20.0)  # 7 % of the week; the profile share is already past 3 %
+        self.assertLess(fc.elapsed, 10.0)
+        self.assertGreaterEqual(fc.target_now, 3.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertGreater(fc.point, fc.used)
+        expected = fc.point + max(forecast_module.MIN_HALF_WIDTH, forecast_module.error_for_day(None, 12.0, fc.point))
+        self.assertAlmostEqual(fc.high, expected, places=6)
+        self.assertGreater(fc.used / (fc.target_now / 100), expected)   # the share value would have lifted the edge
+
+    def test_without_own_usage_the_week_stays_early_even_with_earlier_weeks(self) -> None:
+        fc = self._at(17.0, 0.0, [60], power=20.0)  # 10.1 %; the profile share is over 3 %, but weeks to compare exist
+        self.assertGreaterEqual(fc.target_now, 3.0)
+        self.assertEqual(fc.status, STATUS_EARLY)
+        self.assertIsNone(fc.low)
+        self.assertIsNone(fc.factor)
+
+    def test_without_earlier_weeks_the_share_value_waits_for_ten_percent(self) -> None:
+        before = self._at(12.0, 5.0, [])  # 7 %
+        self.assertEqual(before.status, STATUS_EARLY)
+        self.assertIsNone(before.factor)
+        after = self._at(17.0, 5.0, [])   # 10.1 %
+        self.assertNotEqual(after.status, STATUS_EARLY)
+        self.assertAlmostEqual(after.point, 5.0 / (after.target_now / 100), places=3)
+
+    def test_the_limit_goes_before_early(self) -> None:
+        fc = self._at(2.0, 100.0, [60, 100])
+        self.assertEqual(fc.status, STATUS_LIMITED)
+
+
 class FiveHourTests(unittest.TestCase):
     def test_same_percent_different_meaning(self) -> None:
         reset = 1_800_000_000
@@ -604,6 +721,8 @@ class FiveHourTests(unittest.TestCase):
         early = forecast_linear(Window("five_hour", 22.0, reset), now=reset - 4 * 3600 - 50 * 60)
         self.assertEqual(late.status, STATUS_ROOM)
         self.assertEqual(early.status, STATUS_EARLY)
+        self.assertIsNone(early.factor)
+        self.assertIsNotNone(late.factor)
         busy = forecast_linear(Window("five_hour", 40.0, reset), now=reset - 4 * 3600)
         self.assertEqual(busy.status, STATUS_EASE)
 

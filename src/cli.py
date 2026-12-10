@@ -16,7 +16,7 @@ Subcommands:
   costs --compare-baseline  current model family shares next to the baseline
   mcp               read-only MCP server on stdio (tools budget_status, rhythm, costs, baseline_compare, reserve, guard_stats)
   guard-stats [--days N] [--json]  how often the guard held back subagent starts (last 7 days by default)
-  pruefstand [--json]  how well each rule of the weekly forecast would have hit, from measured weeks and logs
+  benchmark [--json]  how well each rule of the weekly forecast would have hit, from measured weeks and logs
   doctor [--json]   check the setup (hook, permission, MCP, statusline, skill, budget file); exit 1 on an error
   guard             PreToolUse hook for Agent: hint or question when the budget is tight
 """
@@ -87,7 +87,7 @@ def main(argv: "list[str] | None" = None) -> int:
     boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
     detail = command("detail", "Render the HTML detail view.")
     detail.add_argument("--open", action="store_true", help="open it in the browser")
-    config = command("config", "Change a setting in config.json (see docs/einstellungen.md).")
+    config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md). "
@@ -129,7 +129,7 @@ def main(argv: "list[str] | None" = None) -> int:
     stats.add_argument("--days", type=_days_up_to(guardstats.MAX_DAYS), default=None, metavar="N",
                        help=f"length of the window in days (default {guardstats.DEFAULT_DAYS}, "
                             f"at most {guardstats.MAX_DAYS})")
-    bench = command("pruefstand", "Replay the weekly forecast on the measured weeks and session logs without looking "
+    bench = command("benchmark", "Replay the weekly forecast on the measured weeks and session logs without looking "
                                   "ahead: mean error per rule and day, how often the upper band edge held, a hint "
                                   "if another blend exponent fits better, and the share of use in jumps.")
     bench.add_argument("--json", action="store_true", help="JSON output instead of the table")
@@ -169,8 +169,8 @@ def main(argv: "list[str] | None" = None) -> int:
     elif args.command == "guard-stats":
         days = args.days if args.days is not None else guardstats.DEFAULT_DAYS
         print(app.guard_stats_json(days) if args.json else app.guard_stats_text(days=days))
-    elif args.command == "pruefstand":
-        print(app.pruefstand_json() if args.json else app.pruefstand_text())
+    elif args.command == "benchmark":
+        print(app.benchmark_json() if args.json else app.benchmark_text())
     elif args.command == "doctor":
         code, text = app.doctor(as_json=args.json)
         print(text)

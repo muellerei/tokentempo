@@ -8,6 +8,7 @@ import vm from "node:vm";
 const here = new URL(".", import.meta.url);
 const adapterSrc = readFileSync(new URL("desktop.js", here), "utf8");
 const html = readFileSync(new URL("index.html", here), "utf8");
+const texts = readFileSync(new URL("texts.js", here), "utf8");
 
 // Loads desktop.js into a fresh context; `handler` answers invoke(op, args).
 function load(handler = async () => null, { withTauri = true } = {}) {
@@ -143,6 +144,32 @@ test("Menu.setApplicationMenu sends the menu without click functions; app-menu e
   env.emit({ type: "app-menu", index: 1 });
   env.emit({ type: "menu", index: 0 });
   assert.deepEqual(hits, ["refresh", "settings"]);
+});
+
+test("Menu.setApplicationMenu passes the titles of the edit and window menu on", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.Menu.setApplicationMenu([
+    { label: "TokenTempo", submenu: [{ label: "A" }] },
+    { role: "editMenu", label: "Edit" },
+    { role: "windowMenu", label: "Window", closeLabel: "Close window" },
+  ]);
+  assert.deepEqual(env.calls[0][1].items.slice(1), [
+    { role: "editMenu", label: "Edit" },
+    { role: "windowMenu", label: "Window", closeLabel: "Close window" },
+  ]);
+});
+
+test("Menu.setApplicationMenu passes the names of the predefined entries on", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.Menu.setApplicationMenu([
+    { label: "TokenTempo", labels: { hide: "H", quit: "Q" }, submenu: [{ label: "A" }] },
+    { role: "editMenu", label: "E", labels: { undo: "u" } },
+  ]);
+  const items = env.calls[0][1].items;
+  assert.deepEqual(items[0].labels, { hide: "H", quit: "Q" });
+  assert.deepEqual(items[1].labels, { undo: "u" });
 });
 
 test("a rejected Menu.setApplicationMenu keeps the old click targets", async () => {
@@ -333,7 +360,9 @@ test("index.html: the removed /usage probe has no call, checkbox or source label
 });
 
 test("index.html: setup hint is the terminal command without a button", () => {
-  assert.ok(html.includes("bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar"));
+  assert.ok(html.includes("./install.sh --no-swiftbar"));
+  assert.ok(html.includes("<pre>./install.sh --no-swiftbar</pre>"), "the command runs in the cloned folder, without a path");
+  assert.ok(html.includes("docs/installation.md"), "points to the installation doc");
   assert.ok(!html.includes('id="installBtn"'));
 });
 
@@ -380,8 +409,10 @@ test("autostart.get() and set(on) ask the shell, nothing is kept in the adapter"
   assert.deepEqual(env.calls, [["autostart_get", null], ["autostart_set", { on: false }]]);
 });
 
-test("index.html: the setting 'Bei Anmeldung starten' shows the system state and changes it", () => {
-  assert.ok(html.includes("Bei Anmeldung starten"));
+test("index.html: the login setting shows the system state and changes it", () => {
+  assert.ok(texts.includes('"app.settings.autostart": "Bei Anmeldung starten"'));
+  assert.ok(texts.includes('"app.settings.autostart": "Launch at login"'));
+  assert.ok(html.includes("app.settings.autostart"));
   assert.ok(html.includes("desktop.autostart.get()"));
   assert.ok(html.includes("desktop.autostart.set("));
   assert.ok(!/localStorage[^\n]*autostart|autostart[^\n]*localStorage/i.test(html), "state must not come from localStorage");

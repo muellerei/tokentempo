@@ -1,4 +1,4 @@
-"""Evaluation of the guard log: starts per decision, family and lage."""
+"""Evaluation of the guard log: starts per decision, family and level."""
 
 from __future__ import annotations
 
@@ -23,27 +23,27 @@ class StatsTestCase(TempHomeTestCase):
                 handle.write(json.dumps(entry) + "\n")
 
     def start(self, days_ago: float = 1, decision: object = "none", family: object = "sonnet",
-              lage: object = "onpace", **extra: object) -> dict:
+              level: object = "onpace", **extra: object) -> dict:
         entry = {"ts": self.now - days_ago * DAY, "session_id": "s", "toolUseId": f"t{time.monotonic_ns()}",
-                 "family": family, "lage": lage, "subagent_type": SECRET, "decision": decision}
+                 "family": family, "level": level, "subagent_type": SECRET, "decision": decision}
         entry.update(extra)
         return entry
 
 
 class ReportTests(StatsTestCase):
-    def test_counts_per_decision_family_lage_and_the_crossing(self) -> None:
+    def test_counts_per_decision_family_level_and_the_crossing(self) -> None:
         self.log(self.start(decision="none"), self.start(decision="none", family="haiku"),
-                 self.start(decision="ask", family="opus", lage="ease"),
-                 self.start(decision="hint", family="opus", lage="ease"),
-                 self.start(decision="ask_unattended", family="opus", lage="limited"))
+                 self.start(decision="ask", family="opus", level="ease"),
+                 self.start(decision="hint", family="opus", level="ease"),
+                 self.start(decision="ask_unattended", family="opus", level="limited"))
         data = guardstats.report(now=self.now)
         self.assertEqual(data["starts"], 5)
-        self.assertEqual(data["decisions"], {"none": 2, "hint": 1, "ask": 1, "ask_unattended": 1, "unbekannt": 0})
+        self.assertEqual(data["decisions"], {"none": 2, "hint": 1, "ask": 1, "ask_unattended": 1, "missing": 0})
         self.assertEqual(data["families"], {"haiku": 1, "opus": 3, "sonnet": 1})
-        self.assertEqual(data["lagen"], {"ease": 2, "limited": 1, "onpace": 2})
+        self.assertEqual(data["levels"], {"ease": 2, "limited": 1, "onpace": 2})
         self.assertEqual(data["decision_by_family"]["none"], {"haiku": 1, "sonnet": 1})
         self.assertEqual(data["decision_by_family"]["ask"], {"opus": 1})
-        self.assertNotIn("unbekannt", data["decision_by_family"])  # rows without starts are left out
+        self.assertNotIn("missing", data["decision_by_family"])  # rows without starts are left out
 
     def test_window_default_seven_days(self) -> None:
         self.log(self.start(days_ago=6.5), self.start(days_ago=7.5))
@@ -60,18 +60,18 @@ class ReportTests(StatsTestCase):
     def test_oldest_ts_is_null_without_starts(self) -> None:
         self.assertIsNone(guardstats.report(now=self.now)["oldest_ts"])
 
-    def test_lines_without_decision_are_unbekannt(self) -> None:
+    def test_lines_without_decision_are_missing(self) -> None:
         old = self.start()
         del old["decision"]
         self.log(old, self.start(decision="bogus"), self.start(decision=None))
         data = guardstats.report(now=self.now)
-        self.assertEqual(data["decisions"]["unbekannt"], 3)
-        self.assertEqual(data["decision_by_family"]["unbekannt"], {"sonnet": 3})
+        self.assertEqual(data["decisions"]["missing"], 3)
+        self.assertEqual(data["decision_by_family"]["missing"], {"sonnet": 3})
 
-    def test_missing_family_and_lage_are_unbekannt(self) -> None:
-        self.log(self.start(family=None, lage=5))
+    def test_missing_family_and_level_are_missing(self) -> None:
+        self.log(self.start(family=None, level=5))
         data = guardstats.report(now=self.now)
-        self.assertEqual((data["families"], data["lagen"]), ({"unbekannt": 1}, {"unbekannt": 1}))
+        self.assertEqual((data["families"], data["levels"]), ({"missing": 1}, {"missing": 1}))
 
     def test_future_broken_and_foreign_lines_are_ignored(self) -> None:
         paths.guard_log_file().write_text("not json\n[1]\n")
@@ -80,7 +80,7 @@ class ReportTests(StatsTestCase):
 
     def test_without_log_everything_is_zero(self) -> None:
         data = guardstats.report(now=self.now)
-        self.assertEqual((data["starts"], data["families"], data["lagen"], data["decision_by_family"]),
+        self.assertEqual((data["starts"], data["families"], data["levels"], data["decision_by_family"]),
                          (0, {}, {}, {}))
         self.assertEqual(sum(data["decisions"].values()), 0)
 

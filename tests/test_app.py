@@ -207,8 +207,12 @@ class BenchRunTests(TempHomeTestCase):
         for now in (self.NOW, self.NOW + 600):
             app._run_bench(state, now, clock=self.Clock(0, 1), run=lambda *a: calls.append(a) or {"bench_version": 1})
         self.assertEqual(len(calls), 1)
-        self.assertTrue(paths.pruefstand_file().exists())
+        self.assertTrue(paths.benchmark_file().exists())
         self.assertEqual(self.state()["bench_day"], time.strftime("%Y-%m-%d", time.localtime(self.NOW)))
+
+    def test_the_collector_writes_benchmark_json_in_the_data_folder(self) -> None:
+        app._run_bench({}, self.NOW, clock=self.Clock(0, 1), run=lambda *a: {"bench_version": 1})
+        self.assertEqual(json.loads((paths.data_dir() / "benchmark.json").read_text()), {"bench_version": 1})
 
     def test_an_error_is_noted_and_not_tried_again_that_day(self) -> None:
         def boom(*args):
@@ -216,7 +220,7 @@ class BenchRunTests(TempHomeTestCase):
         state: dict = {}
         app._run_bench(state, self.NOW, clock=self.Clock(0, 1), run=boom)
         self.assertEqual(self.state()["bench_error"], "kaputt")
-        self.assertFalse(paths.pruefstand_file().exists())
+        self.assertFalse(paths.benchmark_file().exists())
         calls = []
         app._run_bench(state, self.NOW + 60, clock=self.Clock(0, 1), run=lambda *a: calls.append(a) or {})
         self.assertEqual(calls, [])
@@ -224,7 +228,7 @@ class BenchRunTests(TempHomeTestCase):
     def test_a_slow_run_is_discarded(self) -> None:
         state: dict = {}
         app._run_bench(state, self.NOW, clock=self.Clock(0, 6.4), run=lambda *a: {"bench_version": 1})
-        self.assertFalse(paths.pruefstand_file().exists())
+        self.assertFalse(paths.benchmark_file().exists())
         self.assertEqual(self.state()["bench_slow"], 6.4)
 
     def test_the_day_is_written_before_the_run(self) -> None:
@@ -260,7 +264,7 @@ class BenchRunTests(TempHomeTestCase):
     def test_collect_runs_the_bench_after_the_budget_and_keeps_all_state_together(self) -> None:
         snap = Snapshot(int(self.NOW - 60), "statusline", {"seven_day": Window("seven_day", 30, int(self.NOW + WEEK / 2))})
         app.save_snapshot(snap, None)
-        with mock.patch.object(app.pruefstand, "run", return_value={"bench_version": 1}) as bench:
+        with mock.patch.object(app.benchmark, "run", return_value={"bench_version": 1}) as bench:
             self.assertEqual(app.collect(config=Config(), now=self.NOW), "fresh")
             self.assertEqual(bench.call_count, 1)
             app.collect(config=Config(), now=self.NOW + 60, force=True)
@@ -268,11 +272,11 @@ class BenchRunTests(TempHomeTestCase):
         state = self.state()
         for key in ("interval", "next_poll_at", "bench_day"):
             self.assertIn(key, state)
-        self.assertTrue(paths.pruefstand_file().exists())
+        self.assertTrue(paths.benchmark_file().exists())
 
     def test_waiting_starts_no_bench(self) -> None:
         write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000, "bench_day": "2000-01-01"})
-        with mock.patch.object(app.pruefstand, "run") as bench:
+        with mock.patch.object(app.benchmark, "run") as bench:
             self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
             bench.assert_not_called()
 
@@ -355,6 +359,37 @@ class OutputTests(TempHomeTestCase):
         self.assertIsNone(data["five"])
         self.assertEqual(json.loads(app.export_json(Config(), now))["snapshot"]["source"], "statusline")
 
+    def test_json_factor_is_null_while_the_week_is_early(self) -> None:
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK * 0.99))}), None)
+        week = json.loads(app.export_json(Config(), now))["week"]
+        self.assertEqual(week["status"], "early")
+        self.assertIsNone(week["factor"])
+        self.assertIsNotNone(week["point"])
+
+    def test_json_carries_typical_now_estimated(self) -> None:
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK / 2))}), None)
+        week = json.loads(app.export_json(Config(), now))["week"]
+        self.assertIs(week["typical_now_estimated"], False)
+
+    def test_detail_tile_marks_an_estimated_typical_value(self) -> None:
+        from dataclasses import replace
+        from tokentempo.forecast import forecast_week
+        from tokentempo.i18n import Translator
+        from tokentempo.render import render_detail
+        now = time.time()
+        window = Window("seven_day", 40, int(now + WEEK / 2))
+        week = forecast_week(window, [], now)
+        week = replace(week, typical_now=51.0, typical_now_estimated=False)
+        snapshot = Snapshot(int(now), "statusline", {"seven_day": window})
+        t = Translator("de")
+        plain = render_detail(t, snapshot, week, None, None, now)
+        marked = render_detail(t, snapshot, replace(week, typical_now_estimated=True), None, None, now)
+        self.assertIn("51", plain)
+        self.assertNotIn("~51", plain)
+        self.assertIn("~51", marked)
+
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
 
@@ -364,9 +399,9 @@ class OutputTests(TempHomeTestCase):
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
 # Objects with changing keys (or with sub-fields the doc describes only in prose) count as one field: their parent.
 # In `json` that holds for `costs` and `guard_stats`, which have their own sections and tests.
-MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "lagen", "decision_by_family"),
+MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "levels", "decision_by_family"),
         "costs": ("raw", "families", "main", "subagent", "filter", "features[].raw", "features[].main",
-                  "features[].subagent", "roles[].raw", "roles[].lagen", "roles[].requested")}
+                  "features[].subagent", "roles[].raw", "roles[].levels", "roles[].requested")}
 
 
 def doc_section(heading: str, end: str) -> str:
@@ -426,7 +461,7 @@ class JsonContractTests(TempHomeTestCase):
         paths.collector_state_file().write_text(json.dumps(
             {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2}))
         with paths.guard_log_file().open("w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "lage": "onpace",
+            handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "level": "onpace",
                                      "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "bauer"}) + "\n")
         self.root = Path(self._tmp.name) / "logs"
         write_lines(self.root / "proj" / "s1.jsonl", [response(self.now - DAY, "m1", "claude-opus-5-5")])
@@ -461,8 +496,8 @@ class JsonContractTests(TempHomeTestCase):
                      for name in sorted(documented - exported)]
         self.assertEqual(problems, [])
 
-    def test_version_is_1(self) -> None:
-        self.assertEqual(self.export()["version"], 1)
+    def test_version_is_2(self) -> None:
+        self.assertEqual(self.export()["version"], 2)
 
     def test_every_exported_field_is_documented_and_the_other_way_round(self) -> None:
         data = self.exports()

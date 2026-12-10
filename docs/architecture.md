@@ -1,0 +1,257 @@
+# Architecture
+
+How tokentempo is built today: which parts there are, how the numbers flow, where things live and which
+tools it is built with.
+
+## Overview
+
+tokentempo consists of a **core** in Python and several **displays** that only read what the core delivers.
+The core gets its numbers in three ways, stores them locally and computes the forecast from them.
+
+```
+ INPUTS                            CORE (Python, src/tokentempo)                OUTPUTS / DISPLAYS
+ ──────                            ─────────────────────────────                ──────────────────
+
+ Claude Code                       ┌───────────────────────────────┐
+ (after every answer) ──JSON──────▶│ statusline   (main input)     │──────────▶ Statusline in Claude Code
+                                   │                               │            (own short display or
+ launchd (every 15 min) ──────────▶│ collect      (fallback)       │             chained foreign script)
+   ├ caches of other scripts       │   1. caches                   │
+   └ usage endpoint (opt-in)       │   2. endpoint (opt-in)        │
+                                   │                               │
+ ~/.claude/projects/**/*.jsonl ───▶│ bootstrap    (cold start,     │
+ (counters and metadata only)      │               weekly rhythm)  │
+                                   └───────────────┬───────────────┘
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │ Data folder (Application      │
+                                   │ Support/tokentempo):          │
+                                   │ state.json, history.sqlite3,  │
+                                   │ session_history.json,         │
+                                   │ budget.json, benchmark.json, │
+                                   │ guard-log.jsonl, ...          │
+                                   └───────────────┬───────────────┘
+                                                   ▼
+                                   ┌───────────────────────────────┐
+                                   │ forecast.py / forecasts.py:   │
+                                   │ forecast, factor, level ↗→↘■, │
+                                   │ band (benchmark.py, daily)    │
+                                   │ budget.py, costs.py           │
+                                   └──┬──────┬──────┬──────┬───────┘
+                                      │      │      │      │
+              tokentempo json ────────┘      │      │      └──── budget --json ─▶ agents, director
+                    │                        │      │            (budget.json)
+                    ▼                        │      │
+ ┌──────────────────────────────────┐        │      └── guard (PreToolUse) ─────▶ guard at a
+ │ MAC APP (app/)                   │        │                                    subagent start
+ │                                  │        │
+ │  Shell: Rust/Tauri (src-tauri)   │        └── mcp (stdio) ────────────────────▶ agents via MCP
+ │   • calls the core only from a   │            budget_status, reserve, costs,     (docs/mcp.md)
+ │     fixed list: json, collect    │            baseline_compare, rhythm,
+ │     --force, config api_fallback │            guard_stats
+ │     on|off                       │
+ │   • menu bar, Dock, window,      │            menu | detail ──────────────────▶ SwiftBar plugin
+ │     ticker every 3 min           │                                               (alternative)
+ │             ▲ desktop.js         │
+ │  Interface: app/ui/index.html    │
+ │   (vanilla JS, computes nothing  │
+ │    itself)                       │
+ └──────────────────────────────────┘
+```
+
+## The parts
+
+### Statusline hook (main input)
+
+After every answer Claude Code calls the statusline command and hands over a JSON with the current limits.
+The installer enters `tokentempo statusline` as that command (`scripts/settings_tool.py`). If there was already
+a statusline script of its own, it is not replaced but chained (`chain_statusline_command`):
+tokentempo reads the numbers along and then returns the output of the old script. Without chaining,
+tokentempo shows a short display of its own such as `↗ 42 % ▸ 78 %`.
+
+The hook must never crash, or it disturbs Claude Code. It writes `state.json` only on changed values or
+after 5 minutes and puts every change into the history. Then it keeps `budget.json` up to date (under a file lock,
+only on a change or every 5 minutes) and, if the budget is tight or unknown, appends a warning segment to the
+output (`statusline_warning`).
+
+### Collector (fallback)
+
+launchd starts `tokentempo collect` every 15 minutes. The collector does something only if the statusline has
+delivered nothing for a while (default 30 minutes) and the Mac is not asleep. Then it tries in order: cache files of
+other statusline scripts, the unofficial usage endpoint (only if switched on). It lengthens its own
+pauses when nothing changes.
+
+### Cold start from the session logs
+
+At the first start there is no history yet, so the [cold start](../GLOSSARY.md#cold-start) reads from the local Claude Code
+logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token counts and builds a rough weekly rhythm from them
+(`session_history.json`). Message content is never read.
+
+### Forecast
+
+`forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
+common place for all outputs. `benchmark.py` recomputes once a day in the collector how accurately each rule
+would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
+
+### Displays
+
+- **Mac app** (`app/`): a Tauri shell around the interface `app/ui/index.html`. Through the adapter
+  `app/ui/desktop.js` (object `desktop`) the interface calls only named capabilities of the shell. The shell calls the core from a fixed
+  list (`json`, `collect --force`, `config api_fallback on|off`, `config language auto|de|en`), without a shell, with a timeout and abort of the
+  whole process group. Every 3 minutes it triggers an event, on which the interface calls `tokentempo json`
+  (also with the window hidden; a JS timer would be throttled there), and it draws the window, menu bar and
+  Dock badge. `json` also delivers the cost report (`costs`); it rereads the histories (a few seconds) only
+  every 15 minutes, otherwise it comes from the cache. Structure and building: `app/README.md`.
+- **SwiftBar plugin** (alternative): calls `tokentempo menu`, the detail page comes from `tokentempo detail`
+  as static HTML.
+- **Statusline**: see above.
+
+### Measured decisions of the app and the statusline
+
+**Beat from the shell.** The refresh (3 minutes) comes from the shell, not from a JS timer. Measured with the window
+hidden (2 Dec 2026): 32 of 32 events of the shell arrived on the beat, the JS timer only 27, four of them only after
+117 s (WebKit throttles).
+
+**Click on the menu bar item.** The shell places the window from the position of the click. After hiding there is
+a lock of 500 ms against showing it again immediately: The loss of focus hides the window before the click on the
+item, otherwise the second click would open it again at once.
+
+**Cache of the detail view.** The costs of the detail view (7 days, 5 items per list) live for 15 minutes in
+`costs-cache.json`. Measured cold 3 to 6 s with about 8 GB of session logs, with the cache under 0.1 s. A cache was chosen
+instead of a shorter window because the detail view runs only on a click and the number should apply to 7 days; a
+delay of up to 15 minutes is uncritical there. Without a cache every detail view would reread all histories.
+
+**Statusline: extra work per call** (Python 3.11.8, 1 Dec 2026, copy of the real data folder, limit 50 ms):
+
+| Measurement | Median |
+|---|---|
+| update `budget.json` plus segment, file fresh (throttle applies) | 0.04 ms |
+| the same, file stale (is rewritten) | 1.2 ms |
+| determine the language (`language: auto` starts `defaults`), only if the segment appears and the statusline is chained | 4.4 ms |
+| whole call with and without segment (25 runs per variant, chained statusline) | 180 ms and 174 ms, difference within the noise |
+
+The worst case is about 6 ms. The runtime of the whole call goes almost entirely to the chained statusline command.
+`statusline_warning: false` only hides the segment, the statusline keeps writing `budget.json`.
+
+**Statusline: week forecast after the change to the blend** (6 Dec 2026, median each over 50 calls). Without a chained
+statusline command the statusline computes the forecast itself (`menu_title` → `build_forecasts`); the look back
+(`accuracy`) rebuilds the heights of each measured week and grows with the number of weeks.
+
+| Measurement | Python 3.11.8 | Python 3.9.6 |
+|---|---|---|
+| `forecast_week`, copy of the real data folder (one finished measured week, 69 samples) | 1.06 ms (before 0.82 ms) | |
+| `forecast_week`, worst case synthetic (10 finished measured weeks, 18 weeks of log, `benchmark.json` present) | 1.98 ms | 3.45 ms |
+| `build_forecasts` including reading `benchmark.json` and the samples, worst case | 3.33 ms | 5.32 ms |
+
+More than 10 weeks do not occur: The forecast reads samples of the last 70 days. The benchmark itself never runs in
+the statusline, only once a day in `collect`.
+
+## Files
+
+### In the repository
+
+| Place | Contents |
+|---|---|
+| `src/tokentempo/` | core (modules see below) |
+| `src/cli.py` | command line, entry point for all calls |
+| `scripts/settings_tool.py` | enters or removes the statusline in `~/.claude/settings.json` |
+| `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
+| `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
+| `install.sh`, `uninstall.sh` | installation for the current macOS user |
+| `tests/` | tests with `unittest` |
+| `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, sentence text `weektext.js`, tests), `src-tauri/` (shell in Rust), `build.sh` |
+| `docs/` | this documentation |
+
+### After the installation
+
+`install.sh` copies the core to `~/Library/Application Support/tokentempo/app/` and creates `bin/tokentempo`
+there, a small shell script that starts `cli.py` with the Python it found. Changes in the repo take effect only after
+running `./install.sh` again.
+
+| File in the data folder | Contents |
+|---|---|
+| `state.json` | last known state of the limits |
+| `history.sqlite3` | history, changes only |
+| `session_history.json` | hourly rhythm from the session logs |
+| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_error`, `bench_slow` of the benchmark run |
+| `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
+| `config.json` | settings (optional), see [settings.md](settings.md) |
+| `pending_drop.json` | unconfirmed big drops (possible early reset) |
+| `detail.html` | detail page for SwiftBar |
+| `costs-cache.json` | compact cost report (7 days, 5 per list) for the detail view and the field `costs` of `json`, valid for 15 minutes (`paths.costs_cache_file()`, written by `app.costs_detail`) |
+| `logs/` | logs of the collector |
+| `budget.json`, `budget.lock` | budget state for agents (schema in [cli.md](cli.md)) and its write lock |
+| `guard-log.jsonl` | starts that the guard has seen (written by `guard.py`, read by `costs` and `guardstats`), 35 days |
+| `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | lock for appending and counting; marker of the last cleanup (at most once a day) |
+| `.tmp-*` | short-lived temp files when writing the JSON files atomically; `guard-log.jsonl.tmp` when cleaning up the log. Both disappear on the rename |
+| `baseline.json` | starting state of the model shares (`paths.baseline_file()`, written by `costs --baseline`) |
+
+Outside the data folder the Mac app creates only:
+
+| Place | Contents |
+|---|---|
+| `~/Applications/TokenTempo.app` | the built app (`app/build.sh`) |
+| Login item (no path: registered with the system through `SMAppService`) | setting "Launch at login"; state and switching come from the system |
+| `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | marker of the first start: Without it the app switches the login on once |
+| `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification) and caches |
+
+`uninstall.sh` always removes the login item, with `--purge` also the other places of the table.
+
+## Modules (`src/tokentempo`)
+
+| Module | Job |
+|---|---|
+| `paths.py` | data folder (`TOKENTEMPO_HOME` for tests) and file paths |
+| `jsonio.py` | read JSON and JSONL, write JSON atomically |
+| `locking.py` | exclusive file lock with a short wait (`budget.json`, `guard-log.jsonl`) |
+| `config.py` | settings with safe defaults and range checks |
+| `model.py` | `Window`, `Snapshot` |
+| `sources.py` | statusline JSON, credentials, usage endpoint |
+| `store.py` | SQLite history, writes only changes |
+| `sessionlogs.py` | reader of the session logs (time, token counts, model, branch, subagent, project; never content), cold start |
+| `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
+| `guard.py` | guard for subagents (PreToolUse hook): effective model, running subagents, decision |
+| `mcp.py` | read-only MCP server on stdio (JSON-RPC with the standard library) over the same functions as the commands |
+| `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks, reconstruction, estimates, rhythm |
+| `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
+| `forecasts.py` | forecast for the current state, common to all outputs |
+| `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
+| `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
+| `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
+| `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
+| `render.py` | static detail page (SwiftBar) |
+| `app.py` | statusline hook, collector, bootstrap, JSON export, menu, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
+
+Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `menu`, `json`, `detail`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
+Description and schema: [cli.md](cli.md).
+
+## Technology stack
+
+| Area | Technology | Remark |
+|---|---|---|
+| Core | Python ≥ 3.9, standard library only | no packages to install; the installer looks for a Homebrew or system Python |
+| Storage | SQLite (`sqlite3` from the standard library), JSON files | everything local in the data folder, JSON written atomically |
+| Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
+| Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
+| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`), signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
+| Menu bar alternative | SwiftBar plugin (shell) | optional |
+| Installation | Bash (`install.sh`, `uninstall.sh`) | macOS only |
+| Tests | `unittest` | without network, without real Claude data |
+
+The Mac app needs neither the Claude desktop app nor Python in the shell: It talks to the core only through the
+command line (contract: [cli.md](cli.md)). A later core in another language would need no change to the shell
+as long as it fulfills this contract.
+
+## Tests
+
+```bash
+cd tests && python3 -m unittest            # core
+cd app/src-tauri && cargo test             # shell: list of core calls, timeout, process group, permissions
+cd app/ui && node --test                   # adapter desktop.js against a rebuilt shell
+```
+
+The Python tests run with Python 3.9 and newer, without network and without real Claude data. `TempHomeTestCase` gives every test its
+own data folder and shields the real session logs under `~/.claude`. No test reads foreign cache files,
+because `shared_caches` is empty without its own `config.json`. Without this shielding, result and
+runtime depended on the machine (measured 30 Nov 2026: 7 red tests, almost 5 minutes instead of under a second; at the time
+a cache path was still in the default).

@@ -1,0 +1,35 @@
+# Security
+
+## Reporting a vulnerability
+
+If you find something that could be used to attack tokentempo or the Mac it runs on, please do not post it in a public issue. Use the private report instead: open the [Security tab](https://github.com/muellerei/tokentempo/security) of the repository and choose "Report a vulnerability". Say what you found, which macOS and Claude Code version you saw it on, and how to reproduce it. A half-written report is welcome too, and so is a "this looks odd, am I wrong?".
+
+I read every report. I cannot promise a time for the answer.
+
+## What tokentempo reads
+
+tokentempo runs as you, in your login session, with no administrator rights. It writes its own files in `~/Library/Application Support/tokentempo/`, and `install.sh` adds its statusline entry to `~/.claude/settings.json`. The guard hook and the MCP server are registered by hand, as the [installation guide](docs/installation.md) describes.
+
+- **Session logs: counters and metadata only.** From the Claude Code transcripts it takes timestamps, token counts, the model, the git branch, the marker for subagents and the working directory. It never uses message text. Next to a subagent transcript it reads `agentType` and `toolUseId` from `meta.json`, never the task description. The guard hook receives the tool call as JSON and uses only the subagent type, the requested model, the session and tool-use IDs and the working directory from it, never the task text. For the model it also reads the end of the transcript and the head of a role file, and takes only the `model` value. It logs the IDs, the subagent type, the model family and the budget level.
+- **Credentials: only if you switch the usage endpoint on.** The Claude Code token is read from the Keychain entry `Claude Code-credentials`, or, if there is none, from `~/.claude/.credentials.json`, and only when the setting `api_fallback` is on. It is sent as a bearer token to the usage endpoint and nowhere else. It is never refreshed and never stored. With `api_fallback` off (the default), no code path reads it. macOS asks once for permission to read the Keychain entry.
+- **Network: nothing, except that endpoint.** The only network call is `GET https://api.anthropic.com/api/oauth/usage`, made only with `api_fallback` on. The Mac app has no network connection: its content security policy allows none, and it starts only a fixed list of core calls, without a shell.
+- **One command you chose.** If you had a statusline before, tokentempo runs that command (`chain_statusline_command` in `config.json`) through the shell with the statusline JSON as input and shows its output. The command comes from your own configuration.
+
+[What is read, stored and never sent](docs/privacy.md) has the full list, and [Known limits](docs/privacy.md#known-limits) names what is not covered. The file `detail.html` of the detail view, for instance, is readable by every user of the Mac.
+
+## The usage endpoint and the terms of service
+
+The endpoint is unofficial, off by default and can change without notice. Anthropic does not allow subscription tokens to be used by third-party tools. The endpoint only returns usage numbers and starts no model request, but whoever switches `api_fallback` on bears the risk for their own account. Leave it off if you are not sure; the statusline remains the main source. The same note stands next to the switch in [settings](docs/settings.md), and [data sources](docs/data-sources.md#rank-3-usage-endpoint-off) describes the request.
+
+## What counts
+
+These are worth a report:
+
+- tokentempo reads or sends something outside the list above
+- the token reaches a file, a log or a host other than the usage endpoint
+- a setting, a file or a crafted session log makes it act when it should not, or stops it from working (for example by making a command hang)
+- the guard does more than add a hint or ask before a subagent starts
+
+## Supported versions
+
+Only the latest release gets fixes.

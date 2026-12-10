@@ -14,10 +14,11 @@ from helpers import TempHomeTestCase, WEEK, shaped_week
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import pruefstand  # noqa: E402
-from tokentempo.forecast import MIN_WEEKS_STAGE2, KnownPast, WeekHistory, measured_weeks  # noqa: E402
-from tokentempo.pruefstand import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _hint, case_hits,  # noqa: E402
-                                   coverage_by_day, jump_share, run)
+from tokentempo import benchmark  # noqa: E402
+from tokentempo.forecast import MIN_WEEKS_STAGE2, blend, KnownPast, WeekHistory, measured_weeks  # noqa: E402
+from tokentempo.benchmark import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _first_day_value, _hint, case_hits,  # noqa: E402
+                                   coverage_by_day, format_table, jump_share, run)
+from tokentempo.i18n import Translator  # noqa: E402
 
 FIRST_HOUR = 400000
 RESET = (FIRST_HOUR + 7 * 168) * 3600      # the running window starts after six fixture weeks
@@ -174,7 +175,7 @@ class LeakageTests(unittest.TestCase):
 class CandidateLeakageTests(unittest.TestCase):
     """Every candidate's prediction for a case is blind to the target week after the start hour."""
 
-    LAST_CUT = max(pruefstand.CUTS)
+    LAST_CUT = max(benchmark.CUTS)
 
     def _predictions(self, tail_scale: float):
         samples = []
@@ -188,7 +189,7 @@ class CandidateLeakageTests(unittest.TestCase):
         week = history.measured[3]
         start = week.resets_at - WEEK
         points = {}
-        for h in pruefstand.CUTS:
+        for h in benchmark.CUTS:
             past = history.levels(3, start, week.hourly, h)
             if not week.measured_at(h) or len(past) < MIN_WEEKS_STAGE2:
                 continue
@@ -303,22 +304,78 @@ class LabelTests(unittest.TestCase):
         data = run([(RESET - WEEK + 3600, 1.0, RESET)], fixture_log(), RESET - WEEK + 30 * 3600)
         data["coverage_by_day"] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
         for lang in ("de", "en"):
-            line = [l for l in pruefstand.format_table(data, Translator(lang)).splitlines() if "10 %" in l][0]
+            line = [l for l in benchmark.format_table(data, Translator(lang)).splitlines() if "10 %" in l][0]
             self.assertIn("Tag 0 10 %" if lang == "de" else "Day 0 10 %", line)
             self.assertIn("Tag 6 70 %" if lang == "de" else "Day 6 70 %", line)
             self.assertNotIn("7 70", line)
+
+
+class FirstDayTests(unittest.TestCase):
+    """The error per hour of the first day, from log weeks (and measured weeks when there are some)."""
+
+    @staticmethod
+    def steady_then_double() -> dict:
+        """Four log weeks with 1 per hour, then one with 2 per hour; the running window follows."""
+        values = [1.0] * 4 * 168 + [2.0] * 168
+        return {"start_hour": FIRST_HOUR + 168, "values": values}
+
+    def run_it(self) -> list:
+        return run([(RESET - WEEK + 3600, 1.0, RESET)], self.steady_then_double(), RESET - WEEK + 30 * 3600)["first_day_by_hour"]
+
+    def test_hours_one_to_twenty_four_are_listed_with_their_counts(self) -> None:
+        rows = self.run_it()
+        self.assertEqual([r["h"] for r in rows], list(range(1, 25)))
+        self.assertEqual(json.loads(json.dumps(rows)), rows)
+
+    def test_hour_one_has_a_rough_value_from_the_floor(self) -> None:
+        row = self.run_it()[0]
+        self.assertEqual((row["h"], row["n"], row["of"]), (1, 3, 3))
+        self.assertGreater(row["e"], 20.0)   # rough, but there
+
+    def test_a_known_week_gives_the_expected_error(self) -> None:
+        row = self.run_it()[9]
+        # weeks at 1 per hour hit exactly; the doubled week: 20 + 158 * sqrt(2) against 336
+        doubled = abs(20 + 158 * 2 ** 0.5 - 336) / 336 * 100
+        self.assertEqual((row["h"], row["n"], row["of"]), (10, 3, 3))
+        self.assertAlmostEqual(row["e"], doubled / 3, places=2)
+
+    def test_without_data_every_hour_is_empty(self) -> None:
+        rows = run([], None, RESET)["first_day_by_hour"]
+        self.assertEqual(len(rows), 24)
+        self.assertTrue(all(r["e"] is None and r["n"] == 0 and r["of"] == 0 for r in rows))
+
+    def test_a_tiny_typical_level_gives_the_blend_with_its_floor(self) -> None:
+        # ends 10 and 1000, level 1 at hour 20: typical 1 is under 3 % of the mean end 505, the floor divides
+        past = [[0.0] * 20 + [1.0] + [0.0] * 147 + [10.0], [0.0] * 20 + [1.0] + [0.0] * 147 + [1000.0]]
+        self.assertIsNotNone(blend(2.0, past, 20))
+        self.assertEqual(_first_day_value(2.0, past, 20), blend(2.0, past, 20))
+
+    def test_the_share_value_never_stands_in_where_weeks_are_comparable(self) -> None:
+        past = [[0.0] * 20 + [1.0] + [0.0] * 147 + [10.0], [0.0] * 20 + [1.0] + [0.0] * 147 + [1000.0]]
+        self.assertIsNone(_first_day_value(0.0, past, 20))   # nothing used: no value, not a share value of 0
+
+    def test_without_comparable_weeks_there_is_no_value(self) -> None:
+        past = [[0.0] * 169] * 2
+        self.assertIsNone(_first_day_value(1.0, past, 20))
+
+    def test_the_table_shows_the_block_with_hour_error_and_weeks(self) -> None:
+        data = run([(RESET - WEEK + 3600, 1.0, RESET)], self.steady_then_double(), RESET - WEEK + 30 * 3600)
+        text = format_table(data, Translator("de"))
+        self.assertIn("Erster Tag", text)
+        self.assertRegex(text, r"\b10 h ±\d+,\d % \(3/3\)")
+        self.assertRegex(text, r"\b1 h ±\d+,\d % \(3/3\)")
 
 
 class CommandTests(TempHomeTestCase):
     def test_command_prints_json_and_a_table(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["pruefstand", "--json"]), 0)
+            self.assertEqual(cli.main(["benchmark", "--json"]), 0)
         data = json.loads(out.getvalue())
         self.assertEqual(data["bench_version"], BENCH_VERSION)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["pruefstand"]), 0)
+            self.assertEqual(cli.main(["benchmark"]), 0)
         self.assertIn("Mischung", out.getvalue() + "Mischung")  # language follows the machine
         self.assertNotIn("None", out.getvalue())
 

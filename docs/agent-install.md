@@ -1,0 +1,193 @@
+# Installing tokentempo (guide for agents)
+
+This guide is for an agent that installs tokentempo on a Mac for a user and starts with no knowledge of the project. Work through the steps in order. Every step gives the command and what you should see. If something is missing or a step fails, say so to the user and stop at that point. Do not install missing tools or change settings on your own, except where a step says so.
+
+Everything happens in the user's account. The installer writes to `~/Library/Application Support/tokentempo`, `~/Library/LaunchAgents` and `~/.claude/settings.json` (the statusline entry, with a backup). Terms such as [guard](../GLOSSARY.md#guard) and factor are defined in the [glossary](../GLOSSARY.md). Background and options: [installation.md](installation.md).
+
+The program is not on `PATH`. In every command below `TT` stands for the installed program:
+
+```bash
+TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
+```
+
+If each of your shell calls starts fresh, `TT` is gone in the next call. Set it again at the start of every call, or write the full path.
+
+## 1. Check the prerequisites
+
+```bash
+sw_vers -productVersion      # 13 or newer, for example 15.7.3
+claude --version             # for example 2.1.341 (Claude Code)
+git --version                # for example git version 2.56.1
+```
+
+You also need Python 3.9 or newer. `install.sh` looks for it in `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` and `/usr/bin/python3` (the Xcode Command Line Tools provide the last one) and stops with a message if none fits.
+
+A Claude Code subscription (Pro, Max or Ultra) cannot be checked by a command. Ask the user if you do not know.
+
+Only if the user wants the Mac app:
+
+```bash
+rustc --version              # for example rustc 1.94.0
+cargo tauri --version        # for example tauri-cli 2.13.0
+df -h .                      # free space; the Rust build folder reached 8.8 GB in one build
+```
+
+If `cargo tauri` is missing, the fix is `cargo install tauri-cli`. If Rust is missing, tell the user to install it. Do either only after the user agrees. The app is optional; the core, the statusline and the agent tools work without it.
+
+Expected: every command prints a version. Report anything missing before you go on.
+
+## 2. Clone and install
+
+```bash
+git clone https://github.com/muellerei/tokentempo.git
+cd tokentempo
+./install.sh --no-swiftbar
+```
+
+Run `install.sh` in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). It copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever the installer changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`. Leave out `--no-swiftbar` only if the user uses SwiftBar.
+
+Expected output, in this order:
+
+```text
+Using Python: /opt/homebrew/bin/python3
+Installed to /Users/<user>/Library/Application Support/tokentempo/app
+Start history from Claude Code session logs: <result of the first rebuild>
+Collector scheduled (launchd: io.github.muellerei.tokentempo.collector)
+Statusline configured in /Users/<user>/.claude/settings.json
+...
+Done. Use Claude Code once; the menu bar shows your usage after the first answer.
+```
+
+If the line "Warning: could not schedule the collector" appears, run `./install.sh` once more from a terminal window. Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
+
+For the Mac app (only on request):
+
+```bash
+app/build.sh
+```
+
+It builds the app, replaces the program files of the installed core and copies the app bundle to `~/Applications`. The last line starts with `Installed:` and names the app's path. The build takes a while. On an error the script stops and the installed app stays as it was.
+
+## 3. Register the MCP server and link the skill
+
+Both are recommended, and `doctor` warns without them. Ask the user once whether to do both. If you cannot ask, do not register anything and say in your report that the MCP server and the skill link are still open: they are the user's decision. Run the second command in the clone.
+
+```bash
+claude mcp add --scope user tokentempo -- "$TT" mcp
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo
+```
+
+`--scope user` makes the server available in every project. The `costs` and `reserve` tools show every connected agent the project paths and branch names of the current window with token sums, but no message content. If the user does not want that in every session, use `--scope project` or `--scope local` instead ([privacy.md](privacy.md)).
+
+The MCP server shows up in a Claude Code session that starts after this step (`/mcp` lists `tokentempo` with six tools). `doctor` in the next step is the check that works in the current session.
+
+## 4. Check with `doctor`
+
+```bash
+"$TT" doctor
+"$TT" doctor --json     # for machines: per check id, status, code, message and, unless ok, fix
+```
+
+`doctor` reads only and changes nothing. The exit code is 0 when there are no errors, 1 when at least one check is an error. Warnings do not change the exit code. Output on a Mac with the core, statusline and skill link in place and no hook, permission or MCP server yet (English). The table follows the setting `language`, which is `auto` by default and then follows the system, so a Mac set to German prints German. To compare with the text here, run `"$TT" config language en`, and `"$TT" config language auto` afterwards to go back:
+
+```text
+Check                     Status   Finding
+------------------------  -------  ----------------------------------------------------------------------------
+Hook for Agent            warning  No PreToolUse hook with the matcher Agent that calls tokentempo guard.
+Permission budget --json  warning  No permission for tokentempo budget --json in permissions.allow.
+MCP server                warning  No MCP server tokentempo registered.
+Guard switched on         ok       agent_guard_enabled is on.
+budget.json               warning  The last observation is older than 30 minutes, the budget counts as unknown.
+Statusline                ok       The statusline calls tokentempo.
+Skill link                ok       The link ~/.claude/skills/tokentempo points to a skill.
+Guard log                 ok       No entry yet.
+
+To fix:
+- Hook for Agent: Optional: add the hook to settings.json if you want the guard (...).
+- Permission budget --json: Add the entry from docs/installation.md to permissions.allow, otherwise Claude Code asks on every call.
+- MCP server: claude mcp add --scope user tokentempo -- <program> mcp (docs/installation.md).
+- budget.json: Check statusline and collector (tokentempo collect --force).
+
+Works, with warnings.
+```
+
+After step 3 the MCP line is `ok`. The exit code in this state is 0.
+
+What each check means and what to do:
+
+| Check | What it looks at | If it is not `ok` |
+|---|---|---|
+| `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `./install.sh` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `./install.sh`. `no_settings` (error): `settings.json` is missing or unreadable; `./install.sh` creates it with the statusline entry |
+| `permission` | `permissions.allow` has an entry for `budget --json` of the program | Warning. Without it Claude Code asks on every call. Optional, see step 5 |
+| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` | Warning. Run the `claude mcp add` command from step 3 |
+| `guard` | the setting `agent_guard_enabled` is on | Warning when off. It is the user's choice; `"$TT" config agent_guard_enabled true` turns it on |
+| `budget` | `budget.json` exists and is fresh (observation less than 30 minutes old) | Warning, normal after an install. Right after it the finding is `budget.json is missing.`; once a first call has produced the file without a fresh observation it reads `The last observation is older than 30 minutes, the budget counts as unknown.` Either way the numbers arrive after the first answer in a Claude Code session, or run `"$TT" collect --force` |
+| `statusline` | the statusline entry calls tokentempo | Warning. Run `./install.sh` |
+| `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run the `ln -s` command from step 3 |
+| `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
+
+Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.
+
+The target state for a finished install without step 5: exit code 0, no error. Warnings for `hook`, `permission` and, right after the install, `budget` are expected.
+
+## 5. Optional: the guard and the permission
+
+Do this step only if the user asks for it. The guard is a hook that asks before an expensive subagent starts when the budget is tight; it never refuses a start. The permission lets agents read the budget through `budget --json` without a prompt each time.
+
+Both go into `~/.claude/settings.json`. Make a backup first and tell the user where it is:
+
+```bash
+cp ~/.claude/settings.json ~/.claude/settings.json.bak-agent-install
+```
+
+Merge the following into the existing file. Do not replace the file: add the hook entry to the existing `hooks.PreToolUse` list (create the list if it does not exist) and the permission string to `permissions.allow`. Replace `/Users/<user>` with the real home folder. `doctor` expects the matcher to be exactly `Agent`, the command to call the installed program with `guard`, and the permission to contain `bin/tokentempo` and `budget --json`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 3,
+            "command": "B='/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(\"/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo\" budget --json)"
+    ]
+  }
+}
+```
+
+If the program is ever missing, the hook ends with exit 0 and does nothing. Run `"$TT" doctor` afterwards: `hook` and `permission` should be `ok`, and `log` shows a warning until a subagent has been started in a new session. Tell the user that a session that is already running does not see the new hook.
+
+## 6. First query
+
+```bash
+"$TT" budget
+```
+
+It prints the budget state for agents as JSON. Right after the install, without data from a Claude Code session, it prints `{"version": 2, "status": "unknown"}`. That is correct: with `unknown`, nothing is decided from the budget. Once Claude Code has answered a prompt, the statusline delivers the limits and the output gains the fields per window (`status` is then `ok`; all fields are in [cli.md](cli.md)). So ask the user to write one prompt in a Claude Code session, then run the command again. The statusline in that session shows the used and the expected share, for example `↗ 42 % ▸ 78 %`.
+
+Finish with `"$TT" doctor` once more and give the user the result in your own words: what works, which warnings remain and why.
+
+## 7. Uninstall
+
+In the clone:
+
+```bash
+./uninstall.sh            # keeps the usage history
+./uninstall.sh --purge    # also deletes the history, the app and the app's own data
+claude mcp remove --scope user tokentempo
+rm ~/.claude/skills/tokentempo
+```
+
+`uninstall.sh` stops the collector, removes the statusline entry (or restores the statusline that was chained) and the program files, and unregisters the app's login item. Without `--purge` these stay: the data folder `~/Library/Application Support/tokentempo` with the history, `config.json`, `budget.json` and `logs/`, the app in `~/Applications`, an empty `~/.claude/skills/` if the link was its only content, and `settings.json` without the statusline entry. `--purge` deletes the data folder and the app's own data too. `rm` removes only the link, written without a trailing slash, not the folder in the clone. If step 5 was done, remove the `Agent` hook entry and the permission string from `~/.claude/settings.json` by hand (or restore the backup if nothing else changed in the file since). A leftover hook does no harm: if the program is gone, it exits with 0. Delete the clone last.

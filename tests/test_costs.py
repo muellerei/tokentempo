@@ -56,15 +56,22 @@ class Fixture(TempHomeTestCase):
         write_meta(agents / "agent-b1.meta.json", "pruefer", "claude-opus-5-5", "toolu_B")
         write_lines(agents / "agent-c1.jsonl", [response(n - DAY, "c1", "claude-haiku-4-5", sidechain=True)])  # no meta
         guard = [{"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_A", "subagent_type": "bauer",
-                  "model": "sonnet", "family": "sonnet", "lage": "ease", "factor": 1.4},
+                  "model": "sonnet", "family": "sonnet", "level": "ease", "factor": 1.4},
                  {"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_B", "subagent_type": "pruefer",
-                  "model": "opus", "family": "opus", "lage": "tight", "factor": 0.8}]
+                  "model": "opus", "family": "opus", "level": "tight", "factor": 0.8}]
         paths.guard_log_file().write_text("\n".join(json.dumps(g) for g in guard) + "\n")
         self.report = costs.report(now=n, roots=[self.root])
 
     def feature(self, label: str) -> dict:
         found = [f for f in self.report["features"] if f["feature"] == label]
         self.assertEqual(len(found), 1, label)
+        return found[0]
+
+    def kind(self, kind: str) -> dict:
+        """The item of a kind without a branch name (shared branches, no branch): `feature` is null."""
+        found = [f for f in self.report["features"] if f["kind"] == kind]
+        self.assertEqual(len(found), 1, kind)
+        self.assertIsNone(found[0]["feature"])
         return found[0]
 
     def role(self, role: str, family: str) -> dict:
@@ -87,13 +94,13 @@ class FeatureTests(Fixture):
         self.assertEqual(feat["raw"]["cache_read_input_tokens"], 6 * 100)
 
     def test_main_and_head_are_without_feature(self) -> None:
-        feat = self.feature("ohne Feature")
+        feat = self.kind("no_feature")
         self.assertAlmostEqual(feat["weighted"], 90.0)  # m3 (main) + m4 (HEAD)
         self.assertEqual(feat["kind"], "no_feature")
         self.assertEqual(self.feature("feat-a")["kind"], "feature")
 
     def test_missing_branch_is_without_branch(self) -> None:
-        feat = self.feature("ohne Branch")
+        feat = self.kind("no_branch")
         self.assertAlmostEqual(feat["weighted"], 45.0)
         self.assertEqual(feat["kind"], "no_branch")
         self.assertIn("haiku", feat["main"]["families"])
@@ -119,10 +126,10 @@ class RoleTests(Fixture):
         bauer = self.role("bauer", "sonnet")
         self.assertAlmostEqual(bauer["weighted"], 90.0)
         self.assertEqual(bauer["agents"], 1)
-        self.assertEqual(bauer["lagen"], {"ease": 1})
+        self.assertEqual(bauer["levels"], {"ease": 1})
         pruefer = self.role("pruefer", "opus")
         self.assertAlmostEqual(pruefer["weighted"], 45.0)
-        self.assertEqual(pruefer["lagen"], {"tight": 1})
+        self.assertEqual(pruefer["levels"], {"tight": 1})
         self.assertEqual(pruefer["raw"]["input_tokens"], 10)
 
     def test_requested_families_and_factor_median_from_guard_log(self) -> None:
@@ -131,8 +138,8 @@ class RoleTests(Fixture):
         write_meta(agents / "agent-a2.meta.json", "bauer", "sonnet", "toolu_A2")
         write_lines(agents / "agent-a3.jsonl", [response(self.now - DAY, "a4", "claude-sonnet-5-5", sidechain=True)])
         write_meta(agents / "agent-a3.meta.json", "bauer", "sonnet", "toolu_A3")
-        extra = [{"ts": self.now, "toolUseId": "toolu_A2", "family": "opus", "lage": "ease", "factor": 2.0},
-                 {"ts": self.now, "toolUseId": "toolu_A3", "family": "sonnet", "lage": "ease", "factor": None}]
+        extra = [{"ts": self.now, "toolUseId": "toolu_A2", "family": "opus", "level": "ease", "factor": 2.0},
+                 {"ts": self.now, "toolUseId": "toolu_A3", "family": "sonnet", "level": "ease", "factor": None}]
         with paths.guard_log_file().open("a") as handle:
             handle.write("".join(json.dumps(e) + "\n" for e in extra))
         report = costs.report(now=self.now, roots=[self.root])
@@ -144,15 +151,15 @@ class RoleTests(Fixture):
         self.assertAlmostEqual(pruefer["factor_median"], 0.8)
 
     def test_requested_and_factor_empty_without_log_entry(self) -> None:
-        unknown = self.role("unbekannt", "haiku")
+        unknown = self.role("unknown", "haiku")
         self.assertEqual(unknown["requested"], {})
         self.assertIsNone(unknown["factor_median"])
 
     def test_subagent_without_meta_is_unknown_role(self) -> None:
-        self.assertAlmostEqual(self.role("unbekannt", "haiku")["weighted"], 45.0)
+        self.assertAlmostEqual(self.role("unknown", "haiku")["weighted"], 45.0)
 
     def test_main_session_is_not_a_role(self) -> None:
-        self.assertEqual({r["role"] for r in self.report["roles"]}, {"bauer", "pruefer", "unbekannt"})
+        self.assertEqual({r["role"] for r in self.report["roles"]}, {"bauer", "pruefer", "unknown"})
 
     def test_role_from_guard_log_when_meta_has_no_type(self) -> None:
         agents = self.root / "proj" / "s1" / "subagents"
@@ -161,7 +168,7 @@ class RoleTests(Fixture):
         self.assertIn(("bauer", "sonnet"), {(r["role"], r["family"]) for r in report["roles"]})
 
     def test_meta_type_wins_over_guard_log(self) -> None:
-        line = {"ts": self.now, "toolUseId": "toolu_A", "subagent_type": "anderer", "family": "opus", "lage": "tight"}
+        line = {"ts": self.now, "toolUseId": "toolu_A", "subagent_type": "anderer", "family": "opus", "level": "tight"}
         paths.guard_log_file().write_text(json.dumps(line) + "\n")
         report = costs.report(now=self.now, roots=[self.root])
         roles = {r["role"] for r in report["roles"]}
@@ -351,7 +358,7 @@ class CompactTests(Fixture):
         self.assertEqual(data["features_total"], 1)
         self.assertEqual(data["total_weighted"], self.feature("feat-a")["weighted"])
         self.assertEqual(data["filter"], {"project": None, "branch": "feat-a"})
-        self.assertEqual({r["role"] for r in data["roles"]}, {"bauer", "pruefer", "unbekannt"})
+        self.assertEqual({r["role"] for r in data["roles"]}, {"bauer", "pruefer", "unknown"})
 
     def test_project_filter_includes_subdirectories(self) -> None:
         self.many(2, cwd="/work/many/sub")
@@ -368,7 +375,7 @@ class CompactTests(Fixture):
         data = json.loads(self.run_cli("--json", "--project", "/work/many"))
         self.assertEqual(data["total_weighted"], 4 * 45)
         self.assertEqual(data["subagent"]["weighted"], 2 * 45)
-        self.assertEqual([(r["role"], r["family"]) for r in data["roles"]], [("unbekannt", "sonnet")])
+        self.assertEqual([(r["role"], r["family"]) for r in data["roles"]], [("unknown", "sonnet")])
 
     def test_table_shows_the_cut_and_the_summary(self) -> None:
         self.many(25)
@@ -488,7 +495,7 @@ class ReserveTests(TempHomeTestCase):
         language.start()
         self.addCleanup(language.stop)
 
-    def state(self, used: float = 40.0, forecast: float = 80.0, lage: str = "onpace", history: bool = True) -> None:
+    def state(self, used: float = 40.0, forecast: float = 80.0, level: str = "onpace", history: bool = True) -> None:
         """Snapshot, budget file and (optionally) session history of a week that is half over."""
         from tokentempo.jsonio import write_json_atomic
         from tokentempo.model import Snapshot, Window
@@ -496,9 +503,9 @@ class ReserveTests(TempHomeTestCase):
         app.save_snapshot(Snapshot(self.now, "statusline", {"seven_day": Window("seven_day", used, reset)}), None)
         factor = (100 - used) / (forecast - used) if forecast > used else None
         write_json_atomic(paths.budget_file(), {
-            "version": 1, "observed_at": self.now, "written_at": self.now, "status": "ok", "plan": None,
+            "version": 2, "observed_at": self.now, "written_at": self.now, "status": "ok", "plan": None,
             "tightest": "week", "decision_allowed": True, "upgrade_allowed": False,
-            "windows": {"week": {"used_pct": used, "forecast_pct": forecast, "factor": factor, "lage": lage,
+            "windows": {"week": {"used_pct": used, "forecast_pct": forecast, "factor": factor, "level": level,
                                  "hint": False, "reset_at": reset, "elapsed_pct": 50.0, "confidence": 0.8,
                                  "accuracy": None}, "five": None}})
         if history:
@@ -538,10 +545,10 @@ class ReserveTests(TempHomeTestCase):
         self.assertEqual(json.loads(self.run_cli("--reserve", "70", "--json"))["factor"], 0.0)
 
     def test_early_in_the_week_gives_no_factor(self) -> None:
-        self.state(lage="early")
+        self.state(level="early")
         data = json.loads(self.run_cli("--reserve", "10", "--json"))
         self.assertIsNone(data["factor"])
-        self.assertEqual(data["lage"], "early")
+        self.assertEqual(data["level"], "early")
 
     def test_no_expected_use_gives_no_factor(self) -> None:
         self.state(used=40, forecast=40)
@@ -648,7 +655,7 @@ class ReserveTests(TempHomeTestCase):
         self.features(["f1", "f2", "f3", "f4"])
         data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
         self.assertEqual(data["status"], "no_basis")
-        self.assertEqual(data["note"], "keine Grundlage")
+        self.assertEqual(data["note"], "no basis")
         self.assertEqual(data["features_measured"], 4)
         self.assertIsNone(data["reserve_pct"])
         self.assertIsNone(data["factor"])
@@ -667,7 +674,7 @@ class ReserveTests(TempHomeTestCase):
         data = json.loads(self.run_cli("--reserve-like", "f1", "--json"))
         self.assertEqual(data["status"], "ok")
         self.assertTrue(data["estimate"])
-        self.assertEqual(data["note"], "grobe Schätzung")
+        self.assertEqual(data["note"], "rough estimate")
         self.assertEqual(data["features_measured"], 5)
         self.assertEqual(data["feature_tokens"], 4500.0)  # 100 responses with 45 weighted tokens
         # typical week: 168000 tokens are 40 % of the limit per 84 h of 84000 tokens, so 80 %

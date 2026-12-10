@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to tokentempo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0-beta.1] - 2026-12-10
+
+First version. It runs on macOS with Python 3.9 or newer and needs no package beyond the standard library.
+
+### Added
+
+- The core reads the limits Claude Code passes to its statusline, keeps a history in SQLite (written only on a change) and forecasts where the weekly window will stand at its reset. It tells you in arrow and word whether there is room, you are on pace or should ease off, and it appends a warning to the statusline when the budget is tight, with the expected time of the limit.
+- The forecast learns your weekly rhythm. At the first start it rebuilds a rough rhythm and the earlier weeks from your session logs. A week you measured counts more, and it counts for the hours it was measured, even if tracking began mid-week. The week end is a blend of what earlier weeks still added after this hour and how strong this week is so far. The band around it depends on the days left and tightens with the error that a daily benchmark measures on your own weeks (`tokentempo benchmark`).
+- A forecast appears with the first usage of the week, with a floor under the blend so that one session cannot swing it. Measured on eight earlier weeks, the error was 65 to 72 % in hours 1 to 3 and 35 to 49 % in hours 4 to 6.
+- The Mac app (Tauri 2) shows the menu bar item, the window, the Dock badge and notifications, and a settings dialog. It reads only what `tokentempo json` returns, makes no network connection, and starts only a fixed list of core calls without a shell. It registers its login item with `SMAppService` (macOS 13 or newer).
+- The app and the core speak German or English. The core decides (`config language`: `auto`, `de`, `en`), so the statusline, the command line and the app always agree.
+- Agent budget: `tokentempo budget --json` and `budget.json` give agents the state (factor, level, `decision_allowed`, `upgrade_allowed`, `limit_at`), `budget --reserve` and `--reserve-like` show the week factor after a planned use, and a read-only MCP server (`tokentempo mcp`) with six tools and the skill `skills/tokentempo` let an agent read it.
+- The guard (`tokentempo guard`), a PreToolUse hook for the `Agent` tool. It adds a hint or asks when the budget is tight and a costly model family starts, never forbids, and lets the start through on any error. `guard-stats` counts what it did and reports `oldest_ts`, the oldest counted start in the window, because the log held only 7 days before the switch to 35.
+- `tokentempo costs` reports weighted tokens per project, branch, role and model family, `costs --baseline` records the split before agent steering and `--compare-baseline` compares against it.
+- `tokentempo doctor` checks the setup (hook, permission, MCP server, statusline, skill link, budget file, guard log) and only reads.
+- An optional usage endpoint as a fallback source, off by default. It reads only usage numbers and starts no model request. See [SECURITY.md](SECURITY.md) and the note on terms of service.
+- `GLOSSARY.md` defines each term once; the documentation links to it.
+- `scripts/check.sh` runs all test suites (core under `python3` and `/usr/bin/python3`, UI with Node, shell with Cargo), and a pre-commit hook runs the parts the staged files touch.
+
+### Fixed
+
+- The chart estimated the end of a week whose tracking began mid-week from session logs, scaled by the current week, and showed about 100 % for a week that had ended at 84 %. A week with a gap in tracking was dropped from the past weeks because its curve shape was unknown. Samples are stored only on a change, so the last sample is the end value of every week with a measurement, and only weeks without any sample are estimated from logs.
+- A forecast could fall below current usage after a past week with an early reset, and a broken `benchmark.json` could raise an exception or put `Infinity` into the JSON. Both passed the spec check and the code review and showed up only under fuzzing. A test now generates 400 forecast cases and 15 benchmark runs from fixed seeds and checks that no number is out of range or not finite.
+- For about the first 17 hours of a week the forecast stayed "early" for a fixed 10 % of its time, although earlier weeks already allowed a forecast. A first fix let the share value step in as soon as the profile share reached 3 %. The profile carries an even prior, so it gets there early: at hour 8.4 with 5 % used, a share of 3.01 % gave a forecast of 166 % and "ease", and the guard warned about a tight week. Before 10 % of the time the week now uses only the blend.
+- An early window reported the factor of the straight line (1.16 in a real run) in `json`, `budget --json` and `budget_status` next to the level `early`. The factor is now `null` while the level is `early`.
+- The tile "typical level" showed a different value from the one the forecast was gated on (1.8 % against 1.1 %), so the app showed "you +2 points" next to "too early". Both read one value now (`typical_level`), and the tile marks it with "~" while a week behind it was not measured at that hour.
+- The note under the weekly chart named a dashed bar while the bar was not drawn. The note now follows the bar.
+- `install.sh` rewrote `~/.claude/settings.json` on every run. The newer modification time made `tokentempo doctor` warn that no guard start had been logged since the last change. The file is now written only when its content changes.
+- System Settings listed the collector as "python3" under "Allow in the Background", because the LaunchAgent named the interpreter and macOS shows that file name. It now runs `bin/tokentempo collect` and shows as "tokentempo".
+- System Settings listed the app's autostart as "tokentempo-app" with a generic icon, because the autostart plugin wrote a LaunchAgent that points at the binary. The app registers its login item with `SMAppService` now. The bundle is signed ad hoc with the bundle identifier as its name, because before every build got a new identifier derived from its hash and the login item stayed tied to the previous build.
+- Opened from the Dock or Finder, the app kept running after `uninstall.sh`, showed its last values as if they were current and could write its data back. The script now quits it. `--purge` also removes the preferences file of the app, which the final message had claimed was gone.
+- The settings gear did not react to clicks in the app window. A hidden SVG that holds the hatch pattern got a box at the top of the page in the WebKit view and took every click. It no longer takes mouse events.
+- The standard menu items (Hide, Quit, Undo, Cut, Copy, Paste) stayed English in the German app, because the bundle declared no localizations. The app now sends a label for each item it creates.
+- The installed core stayed at its old version after `app/build.sh`, reported no language, and the app fell back to English with a switch that always showed "automatic". `install.sh --core-only` replaces only the program files, and the app says so when the core is too old.
+- `costs --compare-baseline` read the session logs twice. It reads them once now.
+- `window_days` of `costs --compare-baseline` is a whole number on the command line and over MCP alike.
+- The statusline could fail to print a line when `limit_at` was not finite or lay more than 8 days ahead. It ignores such a value now, so it always prints a line.
+- `doctor` ended in a traceback on an unreadable folder or an absurd timestamp. It prints an error line instead.
+- `budget.json` kept a `limit_at` that was already in the past once a window had reached its limit. It is `null` then.
+- The guard asked only before `opus` starts. It asks for every costly family now (`opus`, `fable`, unknown IDs).
+- The guard logged `ok` for a week that was still early. It logs the week state now.
+- The guard read role files without a limit on their kind or size, so a symlink to `/dev/zero` or a FIFO could fill or block the hook. It reads regular files only, up to 8 KiB.
+- A lock timeout returned a stale budget as fresh. It no longer does.
+- The MCP server exited on deeply nested JSON. It answers with a parse error now.
+- Table output of `costs` and `reserve` carried control and bidi characters from foreign values such as the working directory, the branch and the role. They are replaced now, and the tables follow the language setting and use one number format.
+- A test of `doctor` failed now and then because the output holds the path of a random temporary folder, and a name like `tmp_7nzm1es` contains "1e". It now looks for `e+300`, which only the number itself produces.
+
+### Changed
+
+- The JSON contract is English (`level` and `levels` instead of the German names, `missing` and `unknown` as placeholders), weighted tokens are whole numbers, and `budget`, `guard-stats`, `json` and `reserve` are at version 2. A `budget.json` of the old version reads as unknown and is recomputed. `tokentempo pruefstand` is now `tokentempo benchmark`, and the collector writes `benchmark.json`.
+- The identifiers are `io.github.muellerei.tokentempo` for the app and `io.github.muellerei.tokentempo.collector` for the LaunchAgent. The prefix rests on the GitHub account, since there is no own domain of the project.
+- The default of `shared_caches` is empty. It pointed at a cache file that exists only on machines with one particular statusline script.
+- The documentation is English, and the decisions are ADRs under `docs/adr/`.
+
+### Removed
+
+- The `/usage` fallback and its settings (`usage_probe`, `probe_min_minutes`). As of Claude Code 2.1.337, `claude -p "/usage" --output-format json` returns a list of events instead of one object, and the result text has no usage percentages anymore. The fallback had never produced a sample on the machine it was built on. Old config files still load.
+- The move of a login item from the plist an earlier build wrote to `~/Library/LaunchAgents`, because no installation carries that file any more.

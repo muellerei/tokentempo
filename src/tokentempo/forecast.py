@@ -29,6 +29,10 @@ STATUS_LIMITED = "limited"  # limit reached
 
 ROOM_FACTOR = 1.25
 OVER_THRESHOLD = 100.0
+# The five-hour window, the week's share value as a point (without comparable weeks) and as upper band edge
+# wait for this share of their time: all divide by a small fraction of the elapsed time (the straight line,
+# the profile share, which reaches 3 % early through its even prior) and jump before it. The blend divides
+# by the typical level instead, which has a floor, so it may go earlier.
 EARLY_ELAPSED_PCT = 10.0
 
 WEEK_HOURS = 168
@@ -50,11 +54,9 @@ def pace_factor(used: float, forecast_pct: float) -> float:
     return max(0.0, OVER_THRESHOLD - used) / expected_remaining
 
 
-def status_for(elapsed_pct: float, used: float, forecast_pct: float) -> str:
+def status_for(used: float, forecast_pct: float) -> str:
     if used >= OVER_THRESHOLD:
         return STATUS_LIMITED
-    if elapsed_pct < EARLY_ELAPSED_PCT:
-        return STATUS_EARLY
     factor = pace_factor(used, forecast_pct)
     if factor < 1.0:
         return STATUS_EASE
@@ -87,7 +89,7 @@ class Forecast:
     status: str
     stage: int
     point: float
-    factor: float = math.inf
+    factor: Optional[float] = math.inf  # None while the status is early: no forecast to pace against
     target_now: float = 0.0  # fair pace marker: expected usage by now when landing on 100 %
     low: Optional[float] = None
     high: Optional[float] = None
@@ -99,6 +101,7 @@ class Forecast:
     pace_24h: Optional[float] = None
     pace_avg_24h: Optional[float] = None
     typical_now: Optional[float] = None
+    typical_now_estimated: bool = False  # a week behind typical_now has no measurement at this hour
     accuracy: Optional[float] = None
     weeks_of_history: int = 0
     confidence: float = 0.0  # 0..1, grows with every learned week
@@ -204,21 +207,44 @@ BENCH_PRIOR_N = 7   # set, not measured: weight of the table against the measure
 ERROR_BY_DAY = (0.41, 0.17, 0.09, 0.09, 0.09, 0.08)
 
 
+def typical_level(past_levels: Sequence[Sequence[float]], now_h: float) -> Optional[float]:
+    """Mean height of the past weeks at hour `now_h` (S̄), None without past weeks.
+
+    The blend scales by this value and the "usual at this time" tile shows it, so both read one number.
+    """
+    if not past_levels:
+        return None
+    return statistics.mean(_interp(w, now_h) for w in past_levels)
+
+
+def typical_estimated(levels: Sequence[Tuple[int, List[float], int]], now_h: float) -> bool:
+    """Whether a week behind `typical_level` has no measurement at hour `now_h` (the last weeks, like `recent_levels`)."""
+    return any(now_h < entry[2] for entry in levels[-MAX_BLEND_WEEKS:])
+
+
 def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, beta: float = BLEND_BETA,
           target_h: Optional[float] = None) -> Optional[float]:
     """Forecast for `target_h` (default the reset): used plus the typical rest, scaled by the pace so far.
 
     Pure share (used / typical share) is too optimistic in a quiet week and too pessimistic in a strong
     one, pure amount ignores how this week runs. The exponent blends both. None without weeks to
-    compare or when the typical level so far is too small to scale by.
+    compare, or while the typical level so far is under the floor and nothing is used yet.
     """
-    if not past_levels:
+    typical = typical_level(past_levels, now_h)
+    if typical is None:
         return None
     so_far = [_interp(w, now_h) for w in past_levels]
     at_target = [w[-1] if target_h is None else _interp(w, target_h) for w in past_levels]
-    typical = statistics.mean(so_far)
-    if typical <= 0 or typical < MIN_SHARE * statistics.mean(w[-1] for w in past_levels):
+    mean_end = statistics.mean(w[-1] for w in past_levels)
+    if mean_end <= 0:
         return None
+    # A typical level under 3 % of the end is nearly random (one quiet hour of a few weeks) and dividing by it
+    # would make one point of usage swing the forecast. The floor keeps it rough but steady: in a real week one
+    # point of usage moved the floored blend by about 10 points, the share value at a 3 % profile share by 33.
+    floor = MIN_SHARE * mean_end
+    if typical < floor and used <= 0:
+        return None   # no own value yet: the formula would give 0 and "room forever"
+    typical = max(typical, floor)
     # A week with an early reset ends below where it stood at `now_h`; nothing can end below the present value.
     rest = max(0.0, statistics.mean(t - s for t, s in zip(at_target, so_far)))
     return used + rest * (used / typical) ** beta
@@ -277,8 +303,9 @@ def lower_edge(used: float, point: float, error: float) -> float:
     return max(used, point - max(MIN_HALF_WIDTH, error))
 
 
-def recent_levels(levels: Sequence[Tuple[int, List[float]]]) -> List[List[float]]:
-    return [level for _, level in levels][-MAX_BLEND_WEEKS:]
+def recent_levels(levels: Sequence[Tuple]) -> List[List[float]]:
+    """The heights of the last weeks; entries are `(resets_at, hourly, ...)`."""
+    return [entry[1] for entry in levels][-MAX_BLEND_WEEKS:]
 
 
 class KnownPast:
@@ -513,7 +540,16 @@ def estimate_log_weeks(log_hours: Optional[Dict[str, object]], window_start: int
 
 def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]], k: Optional[float],
                 start: int) -> List[Tuple[int, List[float]]]:
-    """Height in percent of every past week and hour (169 values, oldest week first).
+    """Height in percent of every past week and hour (169 values, oldest week first)."""
+    return [(resets_at, hourly) for resets_at, hourly, _ in week_levels_sourced(measured, log_hours, k, start)]
+
+
+def week_levels_sourced(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]],
+                        k: Optional[float], start: int) -> List[Tuple[int, List[float], int]]:
+    """`week_levels` with a third value per week: the first hour index its height comes from a measurement.
+
+    0 for a fully measured week, `first_idx` for a late-started one, `WEEK_HOURS + 1` for a week known only
+    from the session logs. Earlier hours are estimated.
 
     Measured hours keep their value. Hours before a late first measurement are scaled to it by the
     week's log activity, else by the learned rhythm. A week without measurement is its log activity
@@ -521,7 +557,7 @@ def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, o
     """
     first_hour, values = log_values(log_hours)
     profile: Optional[List[float]] = None
-    levels: List[Tuple[int, List[float]]] = []
+    levels: List[Tuple[int, List[float], int]] = []
     for week in measured:
         hourly = list(week.hourly)
         if week.first_idx > 0:
@@ -534,10 +570,10 @@ def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, o
             anchor = shape[week.first_idx]
             for h in range(week.first_idx):
                 hourly[h] = week.hourly[week.first_idx] * shape[h] / anchor
-        levels.append((week.resets_at, hourly))
+        levels.append((week.resets_at, hourly, week.first_idx))
     for resets_at, _ in estimate_log_weeks(log_hours, start, k, [w.resets_at for w in measured]):
         offset = (resets_at - WEEK_HOURS * 3600) // 3600 - first_hour
-        levels.append((resets_at, [c * (k or 0.0) for c in cumulative_activity(values, offset)]))
+        levels.append((resets_at, [c * (k or 0.0) for c in cumulative_activity(values, offset)], WEEK_HOURS + 1))
     return sorted(levels)
 
 
@@ -619,15 +655,13 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if evidence > 0:
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
-    # Every past week with a measured end that also measured this hour speaks for "now".
-    at_now = [w for w in measured if w.end_value > 0 and w.measured_at(now_h)]
     share_value = used / share_now if share_now >= MIN_SHARE and elapsed >= EARLY_ELAPSED_PCT else None
-    point: Optional[float] = None
-    if elapsed >= EARLY_ELAPSED_PCT:
-        past_levels = recent_levels(week_levels(measured, log_hours, result.k, start))
-        point = blend(used, past_levels, now_h)
-        if point is None:
-            point = share_value
+    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
+    past_levels = recent_levels(sourced_levels)
+    point: Optional[float] = blend(used, past_levels, now_h)
+    comparable = any(w[-1] > 0 for w in past_levels)
+    if point is None and not comparable:
+        point = share_value
     if point is not None:
         error = error_for_day(bench, now_h, point)
         low = lower_edge(used, point, error)
@@ -645,14 +679,15 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.curve = [(h, used + rate * (h - now_h)) for h in grid]
         result.point = result.curve[-1][1]
 
-    if at_now:
-        result.typical_now = share_now * statistics.mean(w.end_value for w in at_now)
+    result.typical_now = typical_level(past_levels, now_h)
+    result.typical_now_estimated = result.typical_now is not None and typical_estimated(sourced_levels, now_h)
     result.accuracy = _backtest(known)
     if result.accuracy is not None:
         result.stage = 3
 
-    result.factor = pace_factor(used, result.point)
-    result.status = status_for(elapsed, used, result.point)
+    # No blend value (nothing used yet, or no weeks to compare) and no share value to stand in: still early.
+    result.status = STATUS_EARLY if point is None and used < OVER_THRESHOLD else status_for(used, result.point)
+    result.factor = None if result.status == STATUS_EARLY else pace_factor(used, result.point)
     for h, value in result.curve:
         if value >= OVER_THRESHOLD and h > now_h:
             result.limit_at = int(start + h * 3600)
@@ -665,9 +700,11 @@ def forecast_linear(window: Window, now: Optional[float] = None) -> Forecast:
     current_time = now if now is not None else time.time()
     elapsed = window.elapsed_pct(current_time)
     point = window.used_pct / (elapsed / 100) if elapsed > 0 else window.used_pct
+    early = window.used_pct < OVER_THRESHOLD and elapsed < EARLY_ELAPSED_PCT
+    status = STATUS_EARLY if early else status_for(window.used_pct, point)
     result = Forecast(window=window.name, used=window.used_pct, elapsed=elapsed,
-                      status=status_for(elapsed, window.used_pct, point), stage=1, point=point,
-                      factor=pace_factor(window.used_pct, point), target_now=elapsed)
+                      status=status, stage=1, point=point,
+                      factor=None if early else pace_factor(window.used_pct, point), target_now=elapsed)
     if point > OVER_THRESHOLD and window.used_pct > 0 and elapsed > 0:
         seconds_to_limit = (OVER_THRESHOLD - window.used_pct) / (window.used_pct / (current_time - window.starts_at))
         result.limit_at = int(current_time + max(0.0, seconds_to_limit))

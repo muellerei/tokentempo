@@ -20,9 +20,9 @@ from tokentempo.jsonio import write_json_atomic
 CLI = Path(__file__).resolve().parent.parent / "src" / "cli.py"
 
 
-def window(lage: str, forecast: float = 80.0, factor: Optional[float] = 1.2, hint: bool = False,
+def window(level: str, forecast: float = 80.0, factor: Optional[float] = 1.2, hint: bool = False,
            used: float = 50.0) -> dict:
-    return {"lage": lage, "factor": factor, "forecast_pct": forecast, "used_pct": used, "hint": hint,
+    return {"level": level, "factor": factor, "forecast_pct": forecast, "used_pct": used, "hint": hint,
             "reset_at": 0, "elapsed_pct": 50.0, "confidence": 0.8, "accuracy": None}
 
 
@@ -48,7 +48,7 @@ class GuardTestCase(TempHomeTestCase):
     def budget(self, week: Optional[dict] = None, five: Optional[dict] = None, tightest: Optional[str] = "week",
                status: str = "ok") -> None:
         write_json_atomic(paths.budget_file(), {
-            "version": 1, "status": status, "observed_at": int(self.now), "written_at": int(self.now),
+            "version": 2, "status": status, "observed_at": int(self.now), "written_at": int(self.now),
             "plan": None, "tightest": tightest, "decision_allowed": True, "upgrade_allowed": False,
             "windows": {"week": week, "five": five}})
 
@@ -352,23 +352,23 @@ class GuardLogTests(GuardTestCase):
         self.main_model("claude-opus-5-5")
         self.run_guard(subagent_type="general-purpose", tool_use_id="toolu_A")
         entry = self.entries()[-1]
-        self.assertEqual((entry["toolUseId"], entry["family"], entry["lage"], entry["session_id"]),
+        self.assertEqual((entry["toolUseId"], entry["family"], entry["level"], entry["session_id"]),
                          ("toolu_A", "opus", "onpace", "sess-1"))
         self.assertEqual(entry["model"], "claude-opus-5-5")
         self.assertNotIn("secret", paths.guard_log_file().read_text())
 
-    def test_early_week_logs_the_week_lage_not_ok(self) -> None:
+    def test_early_week_logs_the_week_level_not_ok(self) -> None:
         # status ok, but no window counts yet (tightest None): the week row still says "early"
         self.budget(week=window("early", factor=None), tightest=None)
         self.run_guard(tool_use_id="toolu_A")
         entry = self.entries()[-1]
-        self.assertEqual(entry["lage"], "early")
+        self.assertEqual(entry["level"], "early")
         self.assertIsNone(entry["factor"])
 
     def test_unknown_budget_logs_its_status(self) -> None:
         self.budget(week=None, tightest=None, status="unknown")
         self.run_guard(tool_use_id="toolu_A")
-        self.assertEqual(self.entries()[-1]["lage"], "unknown")
+        self.assertEqual(self.entries()[-1]["level"], "unknown")
 
     def test_old_lines_are_pruned(self) -> None:
         old = {"ts": self.now - 36 * 86400, "session_id": "s", "toolUseId": "old"}

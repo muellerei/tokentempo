@@ -1,0 +1,93 @@
+// Runs the real page (texts.js, weektext.js and the script of index.html) in a bare vm context with a
+// small fake of the document and of the shell's `desktop` object. Tests read what the page wrote
+// (`innerHTML` of the elements) and what it asked of the shell. Not a test file itself.
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const here = new URL(".", import.meta.url);
+const read = name => readFileSync(new URL(name, here), "utf8");
+export const html = read("index.html");
+const sampleText = html.match(/id="sample-data">(.*?)<\/script>/s)[1];
+export const sample = JSON.parse(sampleText);
+const pageScript = html.match(/<script>\s*\n(\(\(\) => \{[\s\S]*?)<\/script>/)[1];
+
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+
+function element(id) {
+  const el = {
+    id, innerHTML: "", textContent: "", hidden: false, open: false, title: "", className: "", children: [],
+    onclick: null, onchange: null, style: {},
+    querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, appendChild() {}, addEventListener() {},
+    showModal() { el.open = true; }, close() { el.open = false; },
+  };
+  return el;
+}
+
+const noop = () => {};
+const canvas = () => ({
+  width: 0, height: 0, toDataURL: () => "data:image/png;base64,",
+  getContext: () => new Proxy(noop, { get: () => noop, set: () => true }),
+});
+
+// `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
+// false plays a Mac without the core; `options.stored` is the localStorage content.
+export async function runPage(data, options = {}) {
+  const log = { calls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
+  const elements = {};
+  const form = element("form");
+  const get = id => (elements[id] ??= element(id));
+  get("sample-data").textContent = sampleText;
+  get("settingsDlg").querySelector = sel => (sel === "form" ? form : null);
+  const documentElement = { lang: "" };
+  const desktop = {
+    core: async args => {
+      log.calls.push(args);
+      if (options.coreFails) throw new Error("call not allowed");
+      if (args[0] === "config" && options.onConfig) options.onConfig(args);
+      return args[0] === "json"
+        ? { code: 0, stdout: JSON.stringify(typeof data === "function" ? data() : data), stderr: "" }
+        : { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
+    },
+    coreInstalled: async () => options.installed !== false,
+    tray: { set: async o => { log.trays.push(o); return true; } },
+    window: { show: async () => {}, hide: async () => {}, place: async () => {} },
+    app: { dock: { setBadge: async t => { log.badges.push(t); }, setIcon: async () => {} } },
+    autostart: { get: async () => true, set: async on => on },
+    notification: { show: async n => { log.notifications.push(n); } },
+    globalShortcut: { register: async () => {} },
+    Menu: { setApplicationMenu: async m => { log.menus.push(m); } },
+    permissions: { state: async () => "granted", request: async () => null, manage: async () => {} },
+  };
+  const ctx = {
+    document: {
+      getElementById: get, createElement: tag => (tag === "canvas" ? canvas() : element(tag)),
+      addEventListener: noop, visibilityState: "visible", hasFocus: () => true, documentElement,
+    },
+    localStorage: { getItem: key => (options.stored ?? {})[key] ?? null, setItem: noop },
+    location: { reload: () => { log.reloads += 1; } },
+    console: { warn: (...a) => log.warnings.push(a), log: noop },
+    setTimeout, Date, Math, JSON, Promise, Number, String, Object, Array, Error, isFinite,
+    window: null,
+  };
+  ctx.window = ctx;
+  ctx.addEventListener = noop;
+  ctx.claude = { use: async name => (name === "desktop" && !options.browser ? desktop : null) };
+  vm.createContext(ctx);
+  vm.runInContext(read("texts.js"), ctx);
+  vm.runInContext(read("weektext.js"), ctx);
+  vm.runInContext(pageScript, ctx);
+  await settle();
+  return { ctx, log, form, documentElement, el: get, settle, desktop };
+}
+
+// Opens the settings the way the app menu does.
+export async function openSettings(page) {
+  const entries = page.log.menus.at(-1)[0].submenu;
+  await entries[0].click();
+  await page.settle();
+  return page.el("settingsDlg").innerHTML;
+}
+
+export function liveData(language, extra = {}) {
+  return { ...structuredClone(sample), language, language_setting: language, ...extra };
+}

@@ -21,9 +21,10 @@ from .jsonio import read_json, read_jsonl
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
+# A missing hook is a warning: the guard is an offer, so an install without it must still end with exit 0.
 # id -> {code: status}. Texts: doctor.<id>.<code> (finding) and doctor.<id>.<code>.fix (what to do, not for ok).
 CODES: Dict[str, Dict[str, str]] = {
-    "hook": {"ok": OK, "no_settings": ERROR, "missing": ERROR, "other_path": WARNING, "no_binary": ERROR},
+    "hook": {"ok": OK, "no_settings": ERROR, "missing": WARNING, "other_path": WARNING, "no_binary": ERROR},
     "permission": {"ok": OK, "missing": WARNING},
     "mcp": {"ok": OK, "missing": WARNING},
     "guard": {"ok": OK, "off": WARNING},

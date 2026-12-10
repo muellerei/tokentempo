@@ -25,29 +25,29 @@ pub fn build(app: &AppHandle, spec: &AppMenu) -> tauri::Result<Menu<Wry>> {
     if !spec.items.is_empty() {
         app_sub.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    app_sub.append(&PredefinedMenuItem::hide(app, None)?)?;
-    app_sub.append(&PredefinedMenuItem::hide_others(app, None)?)?;
+    app_sub.append(&PredefinedMenuItem::hide(app, Some(&spec.name("hide")))?)?;
+    app_sub.append(&PredefinedMenuItem::hide_others(app, Some(&spec.name("hideOthers")))?)?;
     app_sub.append(&PredefinedMenuItem::separator(app)?)?;
-    app_sub.append(&PredefinedMenuItem::quit(app, None)?)?;
+    app_sub.append(&PredefinedMenuItem::quit(app, Some(&spec.name("quit")))?)?;
 
-    let close = MenuItem::with_id(app, CLOSE_ID, "Fenster schließen", true, Some("CmdOrCtrl+W"))?;
-    let window = Submenu::with_items(app, "Fenster", true, &[&close])?;
+    let close = MenuItem::with_id(app, CLOSE_ID, &spec.close_label, true, Some("CmdOrCtrl+W"))?;
+    let window = Submenu::with_items(app, &spec.window_title, true, &[&close])?;
 
     let menu = Menu::new(app)?;
     menu.append(&app_sub)?;
     if spec.edit {
         let edit = Submenu::with_items(
             app,
-            "Bearbeiten",
+            &spec.edit_title,
             true,
             &[
-                &PredefinedMenuItem::undo(app, None)?,
-                &PredefinedMenuItem::redo(app, None)?,
+                &PredefinedMenuItem::undo(app, Some(&spec.name("undo")))?,
+                &PredefinedMenuItem::redo(app, Some(&spec.name("redo")))?,
                 &PredefinedMenuItem::separator(app)?,
-                &PredefinedMenuItem::cut(app, None)?,
-                &PredefinedMenuItem::copy(app, None)?,
-                &PredefinedMenuItem::paste(app, None)?,
-                &PredefinedMenuItem::select_all(app, None)?,
+                &PredefinedMenuItem::cut(app, Some(&spec.name("cut")))?,
+                &PredefinedMenuItem::copy(app, Some(&spec.name("copy")))?,
+                &PredefinedMenuItem::paste(app, Some(&spec.name("paste")))?,
+                &PredefinedMenuItem::select_all(app, Some(&spec.name("selectAll")))?,
             ],
         )?;
         menu.append(&edit)?;
@@ -58,7 +58,9 @@ pub fn build(app: &AppHandle, spec: &AppMenu) -> tauri::Result<Menu<Wry>> {
 
 /// The menu before the UI sends its own.
 pub fn default_spec() -> AppMenu {
-    AppMenu { title: "TokenTempo".into(), items: Vec::new(), edit: true }
+    let mut spec = AppMenu::new("TokenTempo");
+    spec.edit = true;
+    spec
 }
 
 /// Replaces the menu bar. Everything is parsed before the old menu goes.

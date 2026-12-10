@@ -69,16 +69,23 @@ class HookTests(DoctorTestCase):
     def test_wildcard_hook_does_not_count(self) -> None:
         self.make_binary()
         self.settings(self.hook_settings(matcher="*"))
-        self.assertEqual(self.check("hook")["status"], "error")
+        self.assertEqual(self.check("hook")["code"], "missing")
 
     def test_other_command_on_agent_does_not_count(self) -> None:
         self.make_binary()
         self.settings(self.hook_settings(command="echo guard"))
-        self.assertEqual(self.check("hook")["status"], "error")
+        self.assertEqual(self.check("hook")["code"], "missing")
 
     def test_missing_binary_is_an_error(self) -> None:
         self.settings(self.hook_settings())
-        self.assertEqual(self.check("hook")["status"], "error")
+        result = self.check("hook")
+        self.assertEqual((result["code"], result["status"]), ("no_binary", "error"))
+
+    def test_no_hook_entry_is_a_warning(self) -> None:
+        self.make_binary()
+        self.settings({})
+        result = self.check("hook")
+        self.assertEqual((result["code"], result["status"]), ("missing", "warning"))
 
     def test_home_variable_in_the_command_is_expanded(self) -> None:
         os.environ["TOKENTEMPO_HOME"] = str(self.home / "daten")  # inside the fake home, as in a real install
@@ -161,7 +168,7 @@ class GuardAndBudgetTests(DoctorTestCase):
         self.assertEqual(self.check("guard", Config(agent_guard_enabled=False))["status"], "warning")
 
     def write_budget(self, age_minutes: float, status: str = "ok") -> None:
-        data = {"version": 1, "status": status, "observed_at": self.now - age_minutes * 60}
+        data = {"version": 2, "status": status, "observed_at": self.now - age_minutes * 60}
         paths.budget_file().write_text(json.dumps(data), encoding="utf-8")
 
     def test_budget_fresh_stale_missing(self) -> None:
@@ -244,6 +251,16 @@ class ReportTests(DoctorTestCase):
         code, _ = app.doctor(as_json=True, home=self.home, now=self.now)
         self.assertEqual(code, 0)
 
+    def test_missing_hook_exits_zero_but_hook_without_program_exits_one(self) -> None:
+        self.make_binary()
+        self.settings({})
+        self.assertEqual(app.doctor(as_json=True, home=self.home, now=self.now)[0], 0)
+        self.binary.unlink()
+        self.settings(self.hook_settings())
+        self.assertEqual(app.doctor(as_json=True, home=self.home, now=self.now)[0], 1)
+        (self.claude / "settings.json").unlink()
+        self.assertEqual(app.doctor(as_json=True, home=self.home, now=self.now)[0], 1)
+
     def test_guard_off_is_a_warning_not_an_error(self) -> None:
         self.make_binary()
         self.settings(self.hook_settings())
@@ -280,7 +297,7 @@ class ReportTests(DoctorTestCase):
         paths.guard_log_file().write_text(json.dumps({"ts": 1e300}) + "\n", encoding="utf-8")
         data = json.loads(app.doctor(as_json=True, home=self.home, now=self.now)[1])
         self.assert_unreadable(data, "log")
-        self.assertNotIn("1e", json.dumps(data))
+        self.assertNotIn("e+300", json.dumps(data))  # the number itself; temp paths can hold "1e"
         paths.config_file().write_text(json.dumps({"language": "de"}), encoding="utf-8")
         self.assertIn("Nicht lesbar", app.doctor(home=self.home, now=self.now)[1])
 

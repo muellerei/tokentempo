@@ -53,13 +53,6 @@ pub fn run() {
         .menu(|app| appmenu::build(app, &appmenu::default_spec()))
         .on_menu_event(|app, event| appmenu::clicked(app, event.id().as_ref()))
         .setup(|app| {
-            // Installations from before the system login item still carry a LaunchAgent plist.
-            if let Ok(home) = app.path().home_dir() {
-                let plist = home.join("Library/LaunchAgents/TokenTempo.plist");
-                if let Err(e) = autostart::migrate_legacy(&plist, autostart::LoginItem::enable) {
-                    eprintln!("autostart: {e}");
-                }
-            }
             // First start: switch the login item on (the marker keeps later choices of the user).
             if let Ok(dir) = app.path().app_data_dir() {
                 if let Err(e) = autostart::first_run(&dir, autostart::LoginItem::enable) {

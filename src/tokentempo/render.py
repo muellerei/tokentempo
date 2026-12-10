@@ -277,7 +277,10 @@ def weeks_chart(t: Translator, fc: Forecast) -> str:
         parts.append(f'<text x="{x0 + w / 2:.1f}" y="{y(value) - 3:.1f}" text-anchor="middle" '
                      f'style="fill:var(--fg)">{"~" if kind == "estimated" else ""}{round(value)}</text>')
         parts.append(f'<text x="{x0 + w / 2:.1f}" y="{height - 6}" text-anchor="middle">{_e(label)}</text>')
-    note = f'<p class="note">{_e(t("history.estimated"))}</p>' if fc.estimated_weeks else ""
+    notes = [t("history.early" if fc.status == "early" else "history.current")]
+    if fc.estimated_weeks:
+        notes.append(t("history.estimated"))
+    note = f'<p class="note">{_e(" ".join(notes))}</p>'
     return f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{_e(t("history"))}">{"".join(parts)}</svg>{note}'
 
 
@@ -407,7 +410,7 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
         if week.typical_now is not None:
             diff = round(week.used - week.typical_now)
             diff_text = t("compare.same") if diff == 0 else f"{'▲ +' if diff > 0 else '▼ '}{diff} {t('points')}"
-            compare, compare_note = t.pct(week.typical_now), t("compare.diff", diff=diff_text)
+            compare, compare_note = ('~' if week.typical_now_estimated else '') + t.pct(week.typical_now), t("compare.diff", diff=diff_text)
         else:
             compare, compare_note = "-", t("compare.later")
         kpis = [
@@ -443,5 +446,5 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
     body.append(f'<footer><span>{_e(source_text(t, snapshot, now))}</span><span>{_e(t("local_only"))}</span></footer>')
     return (f'<!doctype html><html lang="{t.language}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>TokenTempo</title><style>{CSS}</style></head><body>{SHARED_DEFS}<main>'
+            f'<title>tokentempo</title><style>{CSS}</style></head><body>{SHARED_DEFS}<main>'
             + "".join(body) + "</main></body></html>")

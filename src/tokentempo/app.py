@@ -11,11 +11,11 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import budget, costs, doctor as doctor_module, guardstats, paths, pruefstand
+from . import benchmark, budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, STATUS_EASE, STATUS_ON_PACE, STATUS_ROOM, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
-from .i18n import STATUS_SYMBOLS, Translator, detect_language
+from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .render import explain, factor_text, render_detail
@@ -235,7 +235,7 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
-        result = (run or pruefstand.run)(history, log_hours, now)
+        result = (run or benchmark.run)(history, log_hours, now)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
         write_json_atomic(paths.collector_state_file(), state)
@@ -245,7 +245,7 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
         state["bench_slow"] = round(elapsed, 1)
         write_json_atomic(paths.collector_state_file(), state)
         return
-    write_json_atomic(paths.pruefstand_file(), result)
+    write_json_atomic(paths.benchmark_file(), result)
     stale = [state.pop("bench_error", None), state.pop("bench_slow", None)]
     if any(value is not None for value in stale):
         write_json_atomic(paths.collector_state_file(), state)
@@ -280,7 +280,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     if not force and current < float(state.get("next_poll_at", 0) or 0):
         return "waiting"
 
-    # Source order (see docs/datenquellen.md):
+    # Source order (see docs/data-sources.md):
     #   1. statusline rate_limits (pushed by the hook, local)
     #   2. shared caches of other local tools (local file read, no request)
     #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
@@ -497,6 +497,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "target_now": _json_number(fc.target_now), "limit_at": fc.limit_at,
         "daily_budget": _json_number(fc.daily_budget), "pace_24h": _json_number(fc.pace_24h),
         "pace_avg_24h": _json_number(fc.pace_avg_24h), "typical_now": _json_number(fc.typical_now),
+        "typical_now_estimated": fc.typical_now_estimated,
         "accuracy": _json_number(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
         "confidence": _json_number(fc.confidence), "log_weeks": fc.log_weeks,
         "measured_days": _json_number(fc.measured_days),
@@ -513,12 +514,26 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
     }
 
 
+def _rhythm_output(data: Optional[Dict[str, object]]) -> Optional[Dict[str, object]]:
+    """The rhythm as printed: weighted tokens from the logs as whole numbers, own measurements in two decimals.
+
+    The forecast keeps computing with the unrounded matrix; only this copy is rounded.
+    """
+    if data is None:
+        return None
+    places = None if data.get("source") == "logs" else 2
+    matrix = [[round(v, places) for v in row] for row in data["matrix"]]  # type: ignore[attr-defined]
+    return {**data, "matrix": matrix}
+
+
 def export_json(config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Everything a UI needs, as JSON (used by the desktop app)."""
     config = config or load_config()
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
-    result: Dict[str, object] = {"version": 1, "now": int(current), "api_fallback": config.api_fallback,
+    result: Dict[str, object] = {"version": EXPORT_VERSION, "now": int(current), "api_fallback": config.api_fallback,
+                                 "language": detect_language(config.language),
+                                 "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
                                  "guard_stats": guardstats.report(current), "costs": costs_detail(current)}
     collector = read_json(paths.collector_state_file(), default={}) or {}
@@ -534,7 +549,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None) ->
         if five:
             w = snapshot.windows[FIVE_HOUR]
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
-        result["rhythm"] = rhythm_data
+        result["rhythm"] = _rhythm_output(rhythm_data)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -547,22 +562,22 @@ def budget_json(config: Optional[Config] = None, now: Optional[float] = None) ->
 
 def rhythm_json(now: Optional[float] = None) -> str:
     """Weekly rhythm as in `tokentempo json` ("rhythm"), also without a snapshot; `null` without data."""
-    return json.dumps(current_rhythm(now if now is not None else time.time()), ensure_ascii=False)
+    return json.dumps(_rhythm_output(current_rhythm(now if now is not None else time.time())), ensure_ascii=False)
 
 
-def pruefstand_data(now: Optional[float] = None) -> Dict[str, object]:
+def benchmark_data(now: Optional[float] = None) -> Dict[str, object]:
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return pruefstand.run(history, log_hours, current)
+    return benchmark.run(history, log_hours, current)
 
 
-def pruefstand_json(now: Optional[float] = None) -> str:
-    return json.dumps(pruefstand_data(now), ensure_ascii=False)
+def benchmark_json(now: Optional[float] = None) -> str:
+    return json.dumps(benchmark_data(now), ensure_ascii=False)
 
 
-def pruefstand_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
-    return pruefstand.format_table(pruefstand_data(now), Translator(detect_language((config or load_config()).language)))
+def benchmark_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
+    return benchmark.format_table(benchmark_data(now), Translator(detect_language((config or load_config()).language)))
 
 
 def guard_stats_json(days: object = guardstats.DEFAULT_DAYS, now: Optional[float] = None) -> str:
@@ -649,16 +664,18 @@ def costs_text(days: float = costs.REPORT_DAYS, now: Optional[float] = None, con
 
 # ---------------------------------------------------------------- reserve
 
-ESTIMATE_NOTE = "grobe Schätzung"
-NO_BASIS_NOTE = "keine Grundlage"
+RESERVE_VERSION = 2
+EXPORT_VERSION = 2
+ESTIMATE_NOTE = "rough estimate"
+NO_BASIS_NOTE = "no basis"
 
-# `note` in the JSON is always German; the text output translates it from the status.
+# `note` in the JSON is a fixed English text whatever `language` says; the text output translates it from the status.
 _LIKE_NOTES = {
     "no_basis": NO_BASIS_NOTE,
-    "branch_not_found": "Branch im Fenster nicht gefunden",
-    "ambiguous": "Branch in mehreren Projekten, Projekt angeben",
-    "no_calibration": "keine Kalibrierung aus den Session-Logs",
-    "unknown": "Budget unbekannt",
+    "branch_not_found": "branch not found in the window",
+    "ambiguous": "branch in several projects, give the project",
+    "no_calibration": "no calibration from the session logs",
+    "unknown": "budget unknown",
 }
 
 
@@ -680,7 +697,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
     data = budget.current_budget(snapshot, current, config)
-    result: Dict[str, object] = {"version": budget.SCHEMA_VERSION, "estimate": like is not None,
+    result: Dict[str, object] = {"version": RESERVE_VERSION, "estimate": like is not None,
                                  "reserve_pct": None, "factor": None}
     if like is None:
         share = budget.parse_share(reserve_pct)
@@ -707,7 +724,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     typical = budget.typical_week(read_json(paths.session_history_file()), snapshot, week, current)
     if typical is None:
         return stop("no_calibration")
-    basis = costs.feature_basis(costs.report(now=current, days=days), like, project,
+    basis = costs.feature_basis(costs.report(now=current, days=days, rounded=False), like, project,
                                 cwd if cwd is not None else os.getcwd())
     result.update({"features_measured": basis["features_measured"], "projects": basis["projects"]})
     if basis["status"] != "ok":
@@ -715,7 +732,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
     tokens, typical_pct = basis["weighted"], typical[1]
     share = round(tokens / typical[0] * typical_pct, 1)
     result.update(budget.reserve_state(data, share))
-    result.update({"reserve_pct": share, "feature_tokens": tokens, "typical_week_tokens": round(typical[0], 1),
+    result.update({"reserve_pct": share, "feature_tokens": tokens, "typical_week_tokens": round(typical[0]),
                    "typical_week_pct": round(typical_pct, 1), "note": ESTIMATE_NOTE})
     return result
 
@@ -744,10 +761,10 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
     suffix = f" ({t('reserve.estimate')})" if data["estimate"] else ""
     lines.append(t("reserve.line", pct=t.number(data["reserve_pct"], 1, trim=True), suffix=suffix))
     if data["factor"] is None:
-        lines.append(t("reserve.factor_none", lage=data["lage"]))
+        lines.append(t("reserve.factor_none", level=data["level"]))
     else:
         lines.append(t("reserve.factor", factor=t.number(data["factor"], 2, trim=True),
-                       now=t.number(data["factor_now"], 2, trim=True), lage=data["lage"]))
+                       now=t.number(data["factor_now"], 2, trim=True), level=data["level"]))
     if data["estimate"]:
         lines.append(t("reserve.share", tokens=t.integer(data["typical_week_tokens"]),
                        pct=t.number(data["typical_week_pct"], 1, trim=True)))
@@ -756,10 +773,15 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
 
 # ---------------------------------------------------------------- config
 
+LANGUAGE_VALUES = ("auto", *STRINGS)
+
+
 def set_config(key: str, value: str) -> str:
     config = load_config()
     if not hasattr(config, key):
         raise SystemExit(f"unknown setting: {key}")
+    if key == "language" and value not in LANGUAGE_VALUES:
+        raise SystemExit(f"invalid value for {key}: {value} (one of {', '.join(LANGUAGE_VALUES)} expected)")
     current = getattr(config, key)
     if isinstance(current, bool):
         setattr(config, key, value.lower() in ("1", "true", "on", "yes"))

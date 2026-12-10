@@ -1,10 +1,11 @@
 #!/bin/bash
 # Installs tokentempo for the current macOS user.
-#   ./install.sh [--no-statusline] [--no-swiftbar]
+#   ./install.sh [--no-statusline] [--no-swiftbar] [--core-only]
+#   --core-only only replaces the program files of an installed core (what the Mac app build runs).
 set -euo pipefail
 
 APP_NAME="tokentempo"
-LABEL="io.github.tokentempo.collector"
+LABEL="io.github.muellerei.tokentempo.collector"
 DATA_DIR="$HOME/Library/Application Support/$APP_NAME"
 APP_DIR="$DATA_DIR/app"
 BIN="$DATA_DIR/bin/$APP_NAME"
@@ -14,11 +15,13 @@ SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 WITH_STATUSLINE=1
 WITH_SWIFTBAR=1
+CORE_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --no-statusline) WITH_STATUSLINE=0 ;;
     --no-swiftbar) WITH_SWIFTBAR=0 ;;
-    -h|--help) sed -n '2,3p' "$0"; exit 0 ;;
+    --core-only) CORE_ONLY=1 ;;
+    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -55,6 +58,7 @@ exec "$PYTHON" "$APP_DIR/cli.py" "\$@"
 WRAPPER
 chmod +x "$BIN"
 echo "Installed to $APP_DIR"
+[[ "$CORE_ONLY" == 1 ]] && exit 0
 echo "Start history from Claude Code session logs: $("$BIN" bootstrap --force || echo skipped)"
 
 # 2. Background collector (launchd, every 15 minutes; it backs off on its own)
@@ -100,7 +104,7 @@ if [[ "$WITH_SWIFTBAR" == 1 ]]; then
     PLUGIN="$PLUGIN_DIR/tokentempo.2m.sh"
     cat > "$PLUGIN" <<PLUGINSH
 #!/bin/bash
-# <xbar.title>TokenTempo</xbar.title>
+# <xbar.title>tokentempo</xbar.title>
 # <xbar.desc>Claude subscription usage vs. elapsed time, with forecast.</xbar.desc>
 # <swiftbar.hideAbout>true</swiftbar.hideAbout>
 # <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>

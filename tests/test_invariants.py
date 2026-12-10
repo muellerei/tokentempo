@@ -9,9 +9,9 @@ import unittest
 
 from helpers import WEEK, shaped_week  # noqa: F401  (also puts src/ on the path)
 
-from tokentempo import pruefstand
+from tokentempo import benchmark
 from tokentempo.app import _forecast_dict
-from tokentempo.forecast import EARLY_ELAPSED_PCT, WEEK_HOURS, forecast_week
+from tokentempo.forecast import WEEK_HOURS, forecast_week
 from tokentempo.model import Window
 
 SEED = 20261206
@@ -138,8 +138,8 @@ def make_case(seed, number):
     samples = []
     for k in range(1, weeks + 1):
         samples += past_week(rng, reset - k * WEEK)
-    # `now` before the early threshold, on hour boundaries and between them.
-    early_h = EARLY_ELAPSED_PCT / 100 * WEEK_HOURS
+    # `now` in the first hours of the week, on hour boundaries and between them.
+    early_h = 0.1 * WEEK_HOURS
     now_h = rng.choice((rng.uniform(0.5, early_h), early_h, rng.uniform(early_h, 168), rng.uniform(1, 168)))
     now = reset - WEEK + int(now_h * 3600)
     current, used = current_week(rng, reset, now)
@@ -183,7 +183,7 @@ class BenchInvariants(unittest.TestCase):
         for number in range(BENCH_CASES):
             case = make_case(SEED + 1, number)
             with self.subTest("seed %d case %d" % (SEED + 1, number)):
-                result = pruefstand.run(case["samples"], case["log_hours"], case["now"])
+                result = benchmark.run(case["samples"], case["log_hours"], case["now"])
                 json.dumps(result, allow_nan=False)
                 for day, entry in result["by_distance"].items():
                     self.assertGreaterEqual(entry["e"], 0, "e of day %s" % day)

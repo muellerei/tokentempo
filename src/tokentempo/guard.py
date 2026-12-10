@@ -233,10 +233,10 @@ def decide(state: Dict[str, Any], family: str, running: int, config: Config, t: 
         return None
     windows = state.get("windows") or {}
     for key, entry in windows.items():
-        if entry and entry.get("lage") == STATUS_LIMITED:
+        if entry and entry.get("level") == STATUS_LIMITED:
             return _ask(t("guard.limited", window=t(_WINDOW_KEYS.get(key, key)), used=t.pct(entry.get("used_pct"))))
     week = windows.get("week")
-    if week and week.get("lage") == STATUS_EARLY:
+    if week and week.get("level") == STATUS_EARLY:
         return None  # too early in the week for any forecast-based decision; only a reached limit counts
     key = state.get("tightest")
     entry = windows.get(key) if key else None
@@ -244,7 +244,7 @@ def decide(state: Dict[str, Any], family: str, running: int, config: Config, t: 
         return None
     facts = dict(window=t(_WINDOW_KEYS.get(key, key)), forecast=t.pct(entry.get("forecast_pct")),
                  factor=t.number(entry["factor"], 2) if isinstance(entry.get("factor"), (int, float)) else "-")
-    if entry.get("lage") == STATUS_EASE:
+    if entry.get("level") == STATUS_EASE:
         if family in EXPENSIVE_FAMILIES:
             return _ask(t("guard.ask", reason=t("guard.reason_model", family=family), **facts))
         if running >= config.agent_parallel_threshold:
@@ -291,14 +291,14 @@ def _run(raw: str, now: float, config: Config, user_agents: Path) -> str:
     windows = state.get("windows") or {}
     tightest = windows.get(state.get("tightest")) if state.get("tightest") else None
     if tightest:
-        lage = tightest.get("lage")
+        level = tightest.get("level")
     elif state.get("status") == "ok":
-        lage = (windows.get("week") or {}).get("lage")  # no window counts yet: the week row says why
+        level = (windows.get("week") or {}).get("level")  # no window counts yet: the week row says why
     else:
-        lage = state.get("status")
+        level = state.get("status")
     entry = {"ts": now, "session_id": payload.get("session_id"), "toolUseId": payload.get("tool_use_id"),
              "subagent_type": tool_input.get("subagent_type"), "model": model, "family": family,
-             "lage": lage,
+             "level": level,
              "factor": tightest.get("factor") if tightest else None}
     t = Translator(detect_language(config.language))
 
@@ -310,7 +310,7 @@ def _run(raw: str, now: float, config: Config, user_agents: Path) -> str:
             return result, "hint"
         if _unattended():
             # Measured: without a dialog (`claude -p`) ask refuses the start, so it falls back to a hint
-            # (docs/entscheidungen.md, section "Gemessen für die Bremse").
+            # (docs/adr/0007-the-guard-asks-never-denies-and-fails-open.md).
             return _hint(f'{result["hookSpecificOutput"]["permissionDecisionReason"]} {t("guard.unattended")}'), \
                 "ask_unattended"
         return result, "ask"

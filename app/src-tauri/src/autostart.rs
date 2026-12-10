@@ -1,4 +1,4 @@
-//! The login item: first-run rule, move from the old LaunchAgent, the unregister switch. The decisions
+//! The login item: first-run rule, the unregister switch. The decisions
 //! take closures and no Tauri types, so `cargo test` checks them without an app; only `LoginItem`
 //! touches the system.
 //!
@@ -15,22 +15,6 @@ pub const UNREGISTER_ARG: &str = "--unregister-login-item";
 /// True when the first real argument (after the program name) asks to unregister the login item.
 pub fn unregister_requested<I: IntoIterator<Item = String>>(args: I) -> bool {
     args.into_iter().nth(1).as_deref() == Some(UNREGISTER_ARG)
-}
-
-/// Earlier versions wrote a LaunchAgent plist; its presence means the login item was on. Registers
-/// with the system first and deletes the file only on success, so a failure leaves the old autostart
-/// working. No `launchctl bootout`: it would end a running app that launchd started. Returns whether
-/// it moved.
-pub fn migrate_legacy(
-    plist: &Path,
-    register: impl FnOnce() -> Result<(), String>,
-) -> Result<bool, String> {
-    if !plist.exists() {
-        return Ok(false);
-    }
-    register()?;
-    fs::remove_file(plist).map_err(|e| e.to_string())?;
-    Ok(true)
 }
 
 /// The login item of this app (`SMAppService.mainApp`, macOS 13+). The name and icon in the system
@@ -100,37 +84,6 @@ mod tests {
         assert!(!unregister_requested(args(&["app", "x", "--unregister-login-item"])));
         // The program name itself is never a switch.
         assert!(!unregister_requested(args(&["--unregister-login-item"])));
-    }
-
-    #[test]
-    fn legacy_plist_is_registered_then_deleted() {
-        let dir = scratch("legacy-ok");
-        fs::create_dir_all(&dir).unwrap();
-        let plist = dir.join("TokenTempo.plist");
-        fs::write(&plist, b"x").unwrap();
-        let calls = Cell::new(0);
-        let moved = migrate_legacy(&plist, || { calls.set(calls.get() + 1); Ok(()) }).unwrap();
-        assert!(moved);
-        assert_eq!(calls.get(), 1);
-        assert!(!plist.exists());
-    }
-
-    #[test]
-    fn failed_registration_keeps_the_plist() {
-        let dir = scratch("legacy-fail");
-        fs::create_dir_all(&dir).unwrap();
-        let plist = dir.join("TokenTempo.plist");
-        fs::write(&plist, b"x").unwrap();
-        let r = migrate_legacy(&plist, || Err("denied".into()));
-        assert_eq!(r, Err("denied".to_string()));
-        assert!(plist.exists());
-    }
-
-    #[test]
-    fn no_plist_means_nothing_to_move() {
-        let plist = scratch("legacy-none").join("TokenTempo.plist");
-        let moved = migrate_legacy(&plist, || panic!("must not register")).unwrap();
-        assert!(!moved);
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

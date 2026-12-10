@@ -53,7 +53,8 @@
   async function setApplicationMenu(menu) {
     const entry = ({ label, enabled, type }) => ({ label, enabled, type });
     const items = (Array.isArray(menu) ? menu : []).map(m =>
-      Array.isArray(m.submenu) ? { label: m.label, submenu: m.submenu.map(entry) } : { role: m.role });
+      Array.isArray(m.submenu) ? { label: m.label, labels: m.labels, submenu: m.submenu.map(entry) }
+        : { role: m.role, label: m.label, labels: m.labels, closeLabel: m.closeLabel });
     const ok = await call("app_menu_set", { items });
     const sub = (Array.isArray(menu) ? menu : []).find(m => Array.isArray(m.submenu));
     appMenu.clicks = sub ? sub.submenu.map(m => m.click) : [];

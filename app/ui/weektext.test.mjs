@@ -1,19 +1,29 @@
-// Tests for wochentext.js: the sentence under the week bar, word for word as the core says it.
+// Tests for weektext.js: the sentence under the week bar, word for word as the core says it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const here = new URL(".", import.meta.url);
-const src = readFileSync(new URL("wochentext.js", here), "utf8");
+const src = readFileSync(new URL("weektext.js", here), "utf8");
 const html = readFileSync(new URL("index.html", here), "utf8");
 const win = {};
 win.window = win;
+vm.runInNewContext(readFileSync(new URL("texts.js", here), "utf8"), win);
 vm.runInNewContext(src, win);
-const note = fc => win.weekNote({ status: "room", ...fc });
+const de = win.texts.create("de"), en = win.texts.create("en");
+const note = (fc, tr = de) => win.weekNote({ status: "room", ...fc }, tr.t);
 
 test("normal case names point and worst case", () => {
   assert.equal(note({ point: 81.446, high: 89.066 }), "Beim Reset wahrscheinlich 81 %, im ungünstigen Fall 89 %.");
+});
+
+test("the same sentences in English", () => {
+  assert.equal(note({ point: 81.446, high: 89.066 }, en), "Likely 81 % at the reset, 89 % in the worst case.");
+  assert.equal(note({ point: 90, high: 120 }, en), "Likely 90 % at the reset, in the worst case the limit is reached before the reset.");
+  assert.equal(note({ point: 40.2 }, en), "Likely 40 % at the reset.");
+  assert.equal(note({ status: "early" }, en), "The week has just started. A forecast follows with the first usage.");
+  assert.equal(note({ status: "limited" }, en), "");
 });
 
 test("high at 100 or more says the limit is reached", () => {
@@ -28,7 +38,7 @@ test("high null gives the point sentence", () => {
 
 test("early keeps today's sentence", () => {
   assert.equal(note({ status: "early", point: 10, high: 20 }),
-    "Die Woche hat gerade erst begonnen. Eine Prognose folgt nach etwa 10 % der Zeit.");
+    "Die Woche hat gerade erst begonnen. Eine Prognose folgt mit dem ersten Verbrauch.");
 });
 
 test("limited has no sentence", () => {
@@ -51,13 +61,13 @@ test("no learned-from text and no plus-minus anywhere", () => {
 
 test("the sample answer of today renders to a sentence from its point and high", () => {
   const data = JSON.parse(html.match(/id="sample-data">(.*?)<\/script>/s)[1]);
-  assert.equal(win.weekNote(data.week), "Beim Reset wahrscheinlich 81 %, im ungünstigen Fall 89 %.");
-  assert.equal(win.weekNote(data.five), "Beim Reset wahrscheinlich 32 %.");
-  assert.doesNotThrow(() => win.weekNote({}));
-  assert.doesNotThrow(() => win.weekNote(null));
+  assert.equal(win.weekNote(data.week, de.t), "Beim Reset wahrscheinlich 81 %, im ungünstigen Fall 89 %.");
+  assert.equal(win.weekNote(data.five, de.t), "Beim Reset wahrscheinlich 32 %.");
+  assert.doesNotThrow(() => win.weekNote({}, de.t));
+  assert.doesNotThrow(() => win.weekNote(null, de.t));
 });
 
-test("index.html loads wochentext.js and bumps the version", () => {
-  assert.match(html, /<script src="wochentext\.js"><\/script>/);
-  assert.match(html, /APP_VERSION = "16"/);
+test("index.html loads texts.js before weektext.js and bumps the version", () => {
+  assert.match(html, /<script src="texts\.js"><\/script>\s*<script src="weektext\.js"><\/script>/);
+  assert.match(html, /APP_VERSION = "23"/);
 });

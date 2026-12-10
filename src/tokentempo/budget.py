@@ -1,7 +1,7 @@
 """Budget state for agents (budget.json).
 
 Turns the current forecasts into a small, stable contract that hooks, the director rule and the MCP server
-read: the tightness ("lage") per window with hysteresis, the tightest window, and two decision flags.
+read: the tightness ("level") per window with hysteresis, the tightest window, and two decision flags.
 The schema is documented in docs/cli.md; changing it means bumping SCHEMA_VERSION.
 """
 
@@ -20,7 +20,7 @@ from .jsonio import read_json, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
 from .store import RESET_TOLERANCE_SECONDS
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 WRITE_INTERVAL_SECONDS = 300
 FACTOR_MARGIN = 0.05
 HINT_PCT = 90.0
@@ -50,7 +50,7 @@ def _finite(value: Optional[float]) -> Optional[float]:
     return value if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
-def _lage(forecast: Forecast, previous: Optional[str]) -> str:
+def _level(forecast: Forecast, previous: Optional[str]) -> str:
     """Status of the forecast, but a level only changes once the factor is clearly past the boundary."""
     if forecast.status not in _LEVELS or previous not in _LEVELS:
         return forecast.status
@@ -102,7 +102,7 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
         "used_pct": round(forecast.used, 1),
         "forecast_pct": round(forecast.point, 1),
         "factor": round(factor, 3) if factor is not None else None,
-        "lage": _lage(forecast, previous.get("lage") if previous else None),
+        "level": _level(forecast, previous.get("level") if previous else None),
         "hint": _hint(forecast, previous.get("hint") if previous else None),
         "reset_at": reset_at,
         "elapsed_pct": round(forecast.elapsed, 1),
@@ -113,13 +113,13 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
 
 
 def _counts_for_tightest(key: str, entry: Dict[str, Any]) -> bool:
-    if entry["lage"] == STATUS_EARLY:
+    if entry["level"] == STATUS_EARLY:
         return False
     return key != "five" or entry["elapsed_pct"] >= FIVE_HOUR_MIN_ELAPSED_PCT
 
 
 def _tightness(entry: Dict[str, Any]) -> float:
-    if entry["lage"] == STATUS_LIMITED:
+    if entry["level"] == STATUS_LIMITED:
         return -1.0
     return entry["factor"] if entry["factor"] is not None else math.inf
 
@@ -144,8 +144,8 @@ def compute_budget(snapshot: Optional[Snapshot], week: Optional[Forecast], five:
     tightest = min(candidates, key=lambda k: _tightness(candidates[k])) if candidates else None
 
     week_entry = windows["week"]
-    decision_allowed = week_entry["lage"] != STATUS_EARLY and week_entry["confidence"] >= config.agent_min_confidence
-    upgrade_allowed = (decision_allowed and week_entry["lage"] == STATUS_ROOM
+    decision_allowed = week_entry["level"] != STATUS_EARLY and week_entry["confidence"] >= config.agent_min_confidence
+    upgrade_allowed = (decision_allowed and week_entry["level"] == STATUS_ROOM
                        and week_entry["accuracy"] is not None
                        and week_entry["accuracy"] <= config.agent_max_accuracy_error)
     return {
@@ -167,7 +167,7 @@ def _significant(data: Optional[Dict[str, Any]]) -> Any:
     windows = {}
     for key, entry in (data.get("windows") or {}).items():
         if entry:
-            windows[key] = (entry.get("lage"), entry.get("hint"), entry.get("used_pct"),
+            windows[key] = (entry.get("level"), entry.get("hint"), entry.get("used_pct"),
                             round(entry.get("forecast_pct") or 0))
     return (data.get("status"), data.get("tightest"), data.get("decision_allowed"),
             data.get("upgrade_allowed"), windows)
@@ -240,10 +240,10 @@ def warning(data: Optional[Dict[str, Any]], now: float, config: Config) -> Optio
     seen = _as_seen(data, now, config)
     if seen.get("status") == "ok":
         windows = seen.get("windows") or {}
-        if any(entry and entry.get("lage") == STATUS_LIMITED for entry in windows.values()):
+        if any(entry and entry.get("level") == STATUS_LIMITED for entry in windows.values()):
             return WARN_LIMITED
         tightest = windows.get(seen.get("tightest")) if seen.get("tightest") else None
-        if tightest and tightest.get("lage") == STATUS_EASE:
+        if tightest and tightest.get("level") == STATUS_EASE:
             return WARN_TIGHT_BRAKE if config.agent_guard_enabled else WARN_TIGHT
         return None
     observed = seen.get("observed_at")
@@ -278,11 +278,11 @@ def reserve_state(data: Dict[str, Any], reserve_pct: float) -> Dict[str, Any]:
     """
     week = (data.get("windows") or {}).get("week") if data.get("status") == "ok" else None
     if not week:
-        return {"status": "unknown", "lage": None, "decision_allowed": None, "factor_now": None, "factor": None}
+        return {"status": "unknown", "level": None, "decision_allowed": None, "factor_now": None, "factor": None}
     factor = None
-    if week["lage"] != STATUS_EARLY:
+    if week["level"] != STATUS_EARLY:
         factor = _finite(pace_factor(week["used_pct"] + reserve_pct, week["forecast_pct"] + reserve_pct))
-    return {"status": "ok", "lage": week["lage"], "decision_allowed": data.get("decision_allowed"),
+    return {"status": "ok", "level": week["level"], "decision_allowed": data.get("decision_allowed"),
             "factor_now": week["factor"], "factor": round(factor, 3) if factor is not None else None}
 
 

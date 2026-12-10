@@ -51,3 +51,12 @@ fn dependencies_are_tauri_serde_and_the_official_plugins() {
     }
     assert!(names.contains(&"tauri-plugin-notification") && names.contains(&"tauri-plugin-global-shortcut"));
 }
+
+#[test]
+fn the_cli_reference_lists_the_language_calls_of_the_shell() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cli.md")).unwrap();
+    for value in ["auto", "de", "en"] {
+        let call = format!("config language {value}");
+        assert!(text.contains(&call), "docs/cli.md does not list `{call}`");
+    }
+}

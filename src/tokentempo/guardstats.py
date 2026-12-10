@@ -2,7 +2,7 @@
 
 Own module, not part of ``guard``: the hook loads ``guard`` on every Agent start and must stay small and fast,
 the evaluation is only needed by the command, the MCP tool, ``tokentempo json`` and the detail view. Reads only
-the fields ``ts``, ``decision``, ``family`` and ``lage`` of each line, never the task text or the session.
+the fields ``ts``, ``decision``, ``family`` and ``level`` of each line, never the task text or the session.
 """
 
 from __future__ import annotations
@@ -16,17 +16,18 @@ from .jsonio import nonempty_str, read_jsonl, safe_text
 
 DEFAULT_DAYS = 7
 MAX_DAYS = guard.LOG_KEEP_DAYS  # the log keeps no more
-UNKNOWN = "unbekannt"           # lines from before the decision was logged, or fields that are missing
-DECISIONS = ("none", "hint", "ask", "ask_unattended", UNKNOWN)
-SCHEMA_VERSION = 1
+MISSING = "missing"             # lines from before the decision was logged, or fields that are missing
+# A real "unknown" (family not determinable, budget status) is a different value and stays apart.
+DECISIONS = ("none", "hint", "ask", "ask_unattended", MISSING)
+SCHEMA_VERSION = 2
 
 
 def _label(value: object) -> str:
-    return nonempty_str(value) or UNKNOWN
+    return nonempty_str(value) or MISSING
 
 
 def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str, Any]:
-    """Starts of the last ``days`` days per decision, requested family and lage, and decision by family.
+    """Starts of the last ``days`` days per decision, requested family and level, and decision by family.
 
     Raises ValueError for an invalid window (checked here for every caller).
     """
@@ -34,7 +35,7 @@ def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str
     current = now if now is not None else time.time()
     decisions = {name: 0 for name in DECISIONS}
     families: Dict[str, int] = {}
-    lagen: Dict[str, int] = {}
+    levels: Dict[str, int] = {}
     crossing: Dict[str, Dict[str, int]] = {}
     starts = 0
     oldest: Optional[float] = None
@@ -43,18 +44,18 @@ def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= current - ts <= days * 86400:
             continue
         decision = line.get("decision")
-        decision = decision if decision in DECISIONS else UNKNOWN
-        family, lage = _label(line.get("family")), _label(line.get("lage"))
+        decision = decision if decision in DECISIONS else MISSING
+        family, level = _label(line.get("family")), _label(line.get("level"))
         starts += 1
         oldest = ts if oldest is None else min(oldest, ts)
         decisions[decision] += 1
         families[family] = families.get(family, 0) + 1
-        lagen[lage] = lagen.get(lage, 0) + 1
+        levels[level] = levels.get(level, 0) + 1
         row = crossing.setdefault(decision, {})
         row[family] = row.get(family, 0) + 1
     return {"version": SCHEMA_VERSION, "window_days": costs.whole_days(days), "max_days": MAX_DAYS,
             "oldest_ts": oldest, "starts": starts,
-            "decisions": decisions, "families": dict(sorted(families.items())), "lagen": dict(sorted(lagen.items())),
+            "decisions": decisions, "families": dict(sorted(families.items())), "levels": dict(sorted(levels.items())),
             "decision_by_family": {d: dict(sorted(crossing[d].items())) for d in DECISIONS if d in crossing}}
 
 
@@ -76,14 +77,14 @@ def guard_title(t: Translator, data: Dict[str, Any]) -> str:
 
 
 def format_table(data: Dict[str, Any], t: Translator) -> str:
-    """Plain text of ``report``: decisions, family and lage lines, then the crossing decision by family."""
+    """Plain text of ``report``: decisions, family and level lines, then the crossing decision by family."""
     lines = [guard_title(t, data)]
     if not data["starts"]:
         return "\n".join(lines + [t("gs.empty", period=guard_period(t, data))])
     lines.append("")
     rows = [[decision_label(t, d), t.integer(n)] for d, n in data["decisions"].items() if n]
     lines += costs.table_lines([t("gs.decision"), t("gs.starts")], rows, t)
-    for key, counts in (("gs.by_family", data["families"]), ("gs.by_lage", data["lagen"])):
+    for key, counts in (("gs.by_family", data["families"]), ("gs.by_level", data["levels"])):
         lines.append(t(key, items=", ".join(f"{safe_text(k)} {t.integer(v)}" for k, v in counts.items())))
     families = list(data["families"])
     lines += ["", t("gs.crossing")]

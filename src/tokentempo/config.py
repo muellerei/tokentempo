@@ -18,7 +18,8 @@ FLOAT_RANGES: Dict[str, Tuple[float, float]] = {
 }
 
 # Files where other local tools cache the usage-endpoint response (read only, never written).
-DEFAULT_SHARED_CACHES = ("/tmp/claude-usage-cache.json",)
+# Empty by default; the user adds the cache of a statusline script that already queries the endpoint.
+DEFAULT_SHARED_CACHES: Tuple[str, ...] = ()
 
 
 @dataclass

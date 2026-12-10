@@ -1,133 +1,139 @@
-# Installation und Fehlerbehebung
+# Installation and troubleshooting
 
-## Voraussetzungen
+An agent can follow [agent-install.md](agent-install.md) step by step instead.
 
-- macOS mit Python 3.9+ (Xcode Command Line Tools oder Homebrew).
-- Claude Code mit Pro-, Max- oder Ultra-Abo, im Terminal benutzt.
-- Für die Mac-App: macOS 13 oder neuer (das Login-Item braucht `SMAppService`), Rust (`rustc` 1.94.0 beim Bau der ersten Fassung) und die Tauri-Kommandozeile (`cargo install tauri-cli`, 2.13.0). Die App wird lokal gebaut, nicht verteilt.
+## Requirements
 
-## Kern installieren oder aktualisieren
+- macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew).
+- Claude Code with a Pro, Max or Ultra subscription, used in the terminal.
+- For the Mac app: macOS 13 or newer (the login item needs `SMAppService`), Rust (`rustc` 1.94.0 when the first version was built) and the Tauri command line (`cargo install tauri-cli`, 2.13.0). The app is built locally, not distributed.
 
-Im Terminal (nicht aus der App heraus, macOS schützt den Dokumente-Ordner):
+## Install or update the core
+
+In the terminal, in the cloned folder (not from the app, macOS protects the Documents folder):
 
 ```bash
-bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar
+./install.sh --no-swiftbar
 ```
 
-Das Skript kopiert den Kern nach `~/Library/Application Support/tokentempo/app`, legt `bin/tokentempo` an, baut den Kaltstart aus den Session-Logs, plant den Sammler (launchd) ein und trägt die Statusline in `~/.claude/settings.json` ein (mit Sicherung `.bak-tokentempo`, bestehende Statusline wird verkettet). Nach jeder Änderung am Kern erneut ausführen.
+The script copies the core to `~/Library/Application Support/tokentempo/app`, creates `bin/tokentempo`, builds the cold start from the session logs, schedules the collector (launchd) and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core.
 
-Der Sammler steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte > Im Hintergrund erlauben“ als „tokentempo“ (ohne Signatur als Objekt eines unbekannten Entwicklers). Ältere Installationen zeigen „python3“, bis `install.sh` erneut läuft.
+The collector appears in System Settings under "General > Login Items > Allow in the Background" as "tokentempo" (without a signature as an item of an unknown developer). Older installations show "python3" until `install.sh` runs again. The collector starts through the wrapper `bin/tokentempo` instead of directly through Python, because System Settings would otherwise show "python3". A bundle ID in the plist does not help without a team ID (measured on the app's login item), and collecting inside the app would not work without a running app.
 
-Optionen: `--no-statusline`, `--no-swiftbar` (ohne diese Option wird das SwiftBar-Plugin eingerichtet, falls SwiftBar vorhanden ist).
+Options: `--no-statusline`, `--no-swiftbar` (without this option the SwiftBar plugin is set up if SwiftBar is present).
 
-## MCP-Server und Skill für Agenten
+## MCP server and skill for agents
 
-Nach der Installation des Kerns den Server einmal für den Nutzer registrieren und den Skill bereitstellen. Wer
-`~/.claude` über ein Rollout-Werkzeug verteilt, trägt beide Schritte dort ein:
+After installing the core, register the server once for the user and make the skill available. If you distribute
+`~/.claude` with a rollout tool, enter both steps there:
 
 ```bash
 claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tokentempo/bin/tokentempo" mcp
-ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # im Repo-Ordner ausführen
+ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # run in the repo folder
 ```
 
-In einer neuen Claude-Code-Sitzung zeigt `/mcp` dann `tokentempo` mit sechs Werkzeugen. Zweck, Werkzeuge und Beispiele stehen in [mcp.md](mcp.md) (englisch).
-Hinweis: `costs` und `reserve` geben jedem verbundenen Agenten Projektpfade und Branch-Namen aller Projekte im Fenster samt Token-Summen (kein Nachrichteninhalt). Mit `--scope user` gilt das für jede Sitzung; wer das nicht will, registriert mit `--scope project` oder `local` (siehe `datenschutz.md`).
-Der Server braucht nur das Python, das der Installer gefunden hat (3.9 oder neuer), ohne Zusatzpakete.
+In a new Claude Code session `/mcp` then shows `tokentempo` with six tools. Purpose, tools and examples are in [mcp.md](mcp.md).
+Note: `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). With `--scope user` this applies to every session; if you do not want that, register with `--scope project` or `local` (see [privacy.md](privacy.md)).
+The server needs only the Python that the installer found (3.9 or newer), without extra packages.
 
-## Bremse einrichten
+## Setting up the guard
 
-Die Bremse ist ein PreToolUse-Hook für `Agent` in `~/.claude/settings.json`, mit absolutem Pfad und Prüfung, ob
-das Programm da ist (fehlt es, endet der Hook mit Exit 0):
+The [guard](../GLOSSARY.md#guard) is a PreToolUse hook for `Agent` in `~/.claude/settings.json`, with an absolute path and a check that
+the program is there (if it is missing, the hook ends with exit 0):
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "timeout": 3,
   "command": "B='/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"}]}]}}
 ```
 
-Wer `~/.claude` über ein Rollout-Werkzeug verteilt, trägt den Eintrag dort ein. Ausschalten ohne `settings.json`:
-`tokentempo config agent_guard_enabled false`. Die Rückfrage erscheint auch im Modus `bypassPermissions`; in
-`claude -p` gibt es keinen Dialog, dort kommt stattdessen ein Hinweis an das Modell. Unter OMP läuft die Bremse
-nicht, weil die Bridge kein Agent-Ereignis weiterreicht.
+If you distribute `~/.claude` with a rollout tool, enter the entry there. Switch off without `settings.json`:
+`tokentempo config agent_guard_enabled false`. The question also appears in `bypassPermissions` mode; in
+`claude -p` there is no dialog, so a hint goes to the model instead. Under OMP the guard does not run,
+because the bridge passes on no Agent event.
 
-## Prüfen
-
-```bash
-tokentempo doctor          # Tabelle, je Punkt ok, Warnung oder Fehler mit einem Satz zur Behebung
-tokentempo doctor --json   # für Maschinen
-```
-
-`doctor` prüft Hook, Berechtigung für `budget --json` (Eintrag `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), MCP-Server,
-Bremse, `budget.json`, Statusline, Skill-Link und das Log der Bremse. Es schreibt nichts, legt höchstens den leeren Datenordner an (wie jedes Kommando). Exit-Code 1 bei einem Fehler, sonst 0. Nach dem
-Eintragen des Hooks zeigt es eine Warnung, bis in einer neu gestarteten Sitzung ein Subagent gestartet wurde: Eine
-bereits laufende Sitzung kennt den neuen Hook nicht. Details: [cli.md](cli.md).
-
-## App installieren
-
-Die Mac-App ist eine Tauri-Hülle (Tauri 2.13.0) um die Oberfläche `app/ui/index.html`. Sie braucht den installierten
-Kern (siehe oben), ruft ihn nur über `tokentempo json`, `collect --force` und `config` auf und baut sich lokal:
+## Checking
 
 ```bash
-app/build.sh     # im Repo-Ordner ausführen
+TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
+"$TT" doctor          # table, per item ok, warning or error with one sentence on how to fix it
+"$TT" doctor --json   # for machines
 ```
 
-`app/build.sh` baut `TokenTempo.app`, beendet eine laufende Instanz und kopiert die App nach
-`~/Applications/TokenTempo.app`. Bei einem Fehler bricht es ab, die installierte App bleibt unverändert. Danach per
-Doppelklick oder `open ~/Applications/TokenTempo.app` starten; die Version steht in den Einstellungen. Nach einer
-Änderung an `app/ui/index.html` genügt erneutes `app/build.sh`.
+`doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,
+the guard, `budget.json`, the statusline, the skill link and the guard log. It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
+entering the hook it shows a warning until a subagent has been started in a newly started session: A session that
+is already running does not know the new hook. Details: [cli.md](cli.md).
 
-- **Nur aus `~/Applications` starten.** Aus einem anderen Ordner (etwa `/private/tmp`) lehnt macOS Mitteilungen ohne
-  Nachfrage ab.
-- **Dock-Abzeichen:** Fehlt es, in Systemeinstellungen > Mitteilungen > TokenTempo „App-Symbol mit Kennzeichen“
-  einschalten.
-- **Anmeldung:** Beim ersten Start schaltet die App „Bei Anmeldung starten“ ein; abschalten geht in den Einstellungen. Der Eintrag steht in den Systemeinstellungen unter „Allgemein > Anmeldeobjekte“ als „TokenTempo“. Eine ältere Installation mit `~/Library/LaunchAgents/TokenTempo.plist` wird beim nächsten Start umgezogen: Die App meldet sich beim System an und löscht die Datei.
-- **Fehlt der Kern,** zeigt die App Beispieldaten und den Terminalbefehl für den Installer. Aus der App heraus richtet
-  sie nichts ein (macOS schützt den Dokumente-Ordner).
-- **Das SwiftBar-Plugin bleibt optional.** Läuft es neben der App, gibt es zwei Menüleisten-Einträge (siehe
-  `--no-swiftbar` beim Installer).
+## Installing the app
 
-Die Oberfläche war zuvor ein Claude-Artefakt in der Claude-Desktop-App. Dieser Weg ist abgelöst. Wer das Artefakt noch
-installiert hat, beendet und deinstalliert es vor dem ersten Start der Mac-App (die App liegt unter
-`~/Applications/Claude Apps/TokenTempo.app`). Zwei Oberflächen gleichzeitig ergäben doppelte Menüleisten-Einträge,
-doppelte Mitteilungen und doppelte Abfragen.
-
-## Deinstallation
+The Mac app is a Tauri shell (Tauri 2.13.0) around the interface `app/ui/index.html`. It needs the installed
+core (see above), calls it only through `tokentempo json`, `collect --force` and `config`, and is built locally:
 
 ```bash
-bash ~/Documents/muellerei/tokentempo/uninstall.sh          # Daten bleiben
-bash ~/Documents/muellerei/tokentempo/uninstall.sh --purge  # alles löschen
+app/build.sh     # run in the repo folder
 ```
 
-`uninstall.sh` beendet eine laufende Mac-App, entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App
-(es ist beim System angemeldet; die App meldet sich mit `--unregister-login-item` selbst ab, bei alten Installationen entfällt zusätzlich `~/Library/LaunchAgents/TokenTempo.plist`). Mit `--purge` löscht es zusätzlich `~/Applications/TokenTempo.app` und die
-eigenen Daten der App (`io.github.tokentempo.app` unter `Application Support`, `WebKit` und `Caches` sowie
-`~/Library/Preferences/io.github.tokentempo.app.plist`: Marker für den ersten Start, Darstellungs-Einstellungen und die Position
-des Menüleisten-Eintrags). Die Abschlussmeldung nennt beides. MCP-Server, Skill-Link und Bremse hast du von Hand
-eingerichtet (siehe oben), also nimmst du sie auch von Hand zurück:
+`app/build.sh` builds `TokenTempo.app`, quits a running instance and copies the app to
+`~/Applications/TokenTempo.app`. On an error it aborts and the installed app stays unchanged. Then start it by
+double-click or `open ~/Applications/TokenTempo.app`; the version is in the settings. After a
+change to `app/ui/index.html` running `app/build.sh` again is enough.
+
+If the core is already installed, `app/build.sh` also replaces its program files (`./install.sh --core-only`), so the app never calls an older core. Data, settings, the collector and the statusline stay as they are. Without an installed core nothing is installed; use the installer above. `./install.sh --core-only` can also be run by hand.
+
+- **Start only from `~/Applications`.** From another folder (such as `/private/tmp`) macOS rejects notifications without
+  asking (measured with Tauri and with a Swift counter-check, both the same). So test notifications only from the app in `~/Applications`.
+- **Dock badge:** If it is missing, switch on "Badge app icon" under System Settings > Notifications > TokenTempo.
+- **Login:** At the first start the app switches "Launch at login" on; switching it off is possible in the settings. The entry appears in System Settings under "General > Login Items" as "TokenTempo".
+- **If the core is missing,** the app shows sample data and the terminal command for the installer. It sets nothing up
+  from inside the app (macOS protects the Documents folder).
+- **The SwiftBar plugin stays optional.** If it runs next to the app, there are two menu bar items (see
+  `--no-swiftbar` of the installer).
+
+The interface used to be a Claude artifact in the Claude desktop app. That route has been replaced. If you still have the artifact
+installed, quit and uninstall it before the first start of the Mac app (the app lives under
+`~/Applications/Claude Apps/TokenTempo.app`). Two interfaces at the same time would give double menu bar items,
+double notifications and double queries.
+
+## Uninstalling
+
+In the cloned folder:
+
+```bash
+./uninstall.sh          # data stays
+./uninstall.sh --purge  # delete everything
+```
+
+`uninstall.sh` quits a running Mac app, removes what `install.sh` created, and always the Mac app's login item
+(it is registered with the system; the app unregisters itself with `--unregister-login-item`). With `--purge` it also deletes `~/Applications/TokenTempo.app` and the
+app's own data (`io.github.muellerei.tokentempo` under `Application Support`, `WebKit` and `Caches`, and
+`~/Library/Preferences/io.github.muellerei.tokentempo.plist`: marker for the first start, display settings and the position
+of the menu bar item). The closing message names both. You set up the MCP server, the skill link and the guard by hand
+(see above), so you also take them back by hand:
 
 ```bash
 claude mcp remove --scope user tokentempo
-rm ~/.claude/skills/tokentempo   # nur der Link (ohne Schrägstrich am Ende), nicht der Ordner im Repo
+rm ~/.claude/skills/tokentempo   # only the link (without a trailing slash), not the folder in the repo
 ```
 
-Die Bremse ist der `PreToolUse`-Eintrag mit dem Matcher `Agent`, dessen Kommando `tokentempo guard` aufruft: ihn aus
-`~/.claude/settings.json` entfernen, bei einem Rollout-Werkzeug dort. Bleibt er stehen, schadet er nicht: Fehlt das
-Programm, endet der Hook mit Exit 0. Ohne Entfernen aus den Einstellungen lässt er sich auch mit
-`tokentempo config agent_guard_enabled false` abschalten (solange der Kern noch installiert ist).
+The guard is the `PreToolUse` entry with the matcher `Agent` whose command calls `tokentempo guard`: remove it from
+`~/.claude/settings.json`, with a rollout tool there. If it stays, it does no harm: If the
+program is missing, the hook ends with exit 0. Without removing it from the settings it can also be switched off with
+`tokentempo config agent_guard_enabled false` (as long as the core is still installed).
 
-## Fehlerbehebung
+## Troubleshooting
 
-| Problem | Ursache und Lösung |
+| Problem | Cause and solution |
 |---|---|
-| App zeigt Beispieldaten und einen Terminalbefehl | Der Kern ist nicht installiert oder `bin/tokentempo` fehlt. Installer im Terminal ausführen (siehe oben). |
-| Kein Abzeichen am Dock-Symbol | Systemeinstellungen > Mitteilungen > TokenTempo > „App-Symbol mit Kennzeichen“ einschalten; in den Einstellungen der App darf das Abzeichen nicht auf „Aus“ stehen. |
-| Keine Mitteilung beim Wechsel zu „bremsen“ | Die App muss aus `~/Applications` laufen; unter `/private/tmp` lehnt macOS Mitteilungen ab. |
-| Zweites Öffnen startet nichts Neues | Gewollt: Die App läuft nur einmal, ein zweiter Start holt das Fenster der laufenden Instanz nach vorn. |
-| Kein Eintrag in der Menüleiste | Menüleisten-Manager (Ice, Bartender, Hidden Bar, Pfeil „<“) versteckt ihn: aufklappen und mit `⌘` gedrückt nach rechts ziehen. Bei Notch-MacBooks verschwinden überzählige Einträge hinter der Kamera; „Nur Symbol“ spart Platz. Der Zustand steht in den Einstellungen. |
-| Werte veraltet | Neue Werte kommen nach einer Antwort in einer Claude-Code-Sitzung im Terminal. Sitzungen, die vor der Installation gestartet wurden, neu starten. |
-| Statusline zeigt einen höheren Wert als die App | Mehrere Sitzungen; behoben durch die „nur steigend“-Regel (Kern ab 29.11. neu installieren). |
-| Sprung von 0 auf X in der Kurve | Messung begann mitten in der Woche; seit 29.11. wird der Anfang geschätzt und gekennzeichnet. |
+| App shows sample data and a terminal command | The core is not installed or `bin/tokentempo` is missing. Run the installer in the terminal (see above). |
+| No badge on the Dock icon | Switch on System Settings > Notifications > TokenTempo > "Badge app icon"; in the app's settings the badge must not be set to "Off". |
+| No notification on a change to "ease off" | The app must run from `~/Applications`; under `/private/tmp` macOS rejects notifications. |
+| A second open starts nothing new | Intended: The app runs only once, a second start brings the window of the running instance to the front. |
+| No item in the menu bar | A menu bar manager (Ice, Bartender, Hidden Bar, the "<" arrow) hides it: expand it and drag it to the right with `⌘` held. On notch MacBooks surplus items disappear behind the camera; "symbol only" saves space. The state is in the settings. |
+| Values outdated | New values arrive after an answer in a Claude Code session in the terminal. Restart sessions that were started before the installation. |
+| Statusline shows a higher value than the app | Several sessions; fixed by the "rising only" rule (reinstall the core from 29 Nov on). |
+| Jump from 0 to X in the curve | The measurement began in the middle of the week; since 29 Nov the start is estimated and marked. |
 
-Nützliche Befehle:
+Useful commands:
 
 ```bash
 cat ~/Library/Application\ Support/tokentempo/state.json

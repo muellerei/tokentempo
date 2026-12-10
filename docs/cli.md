@@ -1,130 +1,146 @@
-# Kommandozeile
+# Command line
 
-Alle Aufrufe laufen über `bin/tokentempo` im Datenordner (`~/Library/Application Support/tokentempo/`). Jedes
-Kommando zeigt mit `--help` seine Optionen.
+All calls go through `bin/tokentempo` in the data folder (`~/Library/Application Support/tokentempo/`). Every
+command shows its options with `--help`.
 
-| Kommando | Wer ruft es auf | Was es tut |
+| Command | Who calls it | What it does |
 |---|---|---|
-| `statusline` | Claude Code nach jeder Antwort | liest das Statusline-JSON von stdin, speichert die Limits, aktualisiert `budget.json`, gibt die Statusline-Zeile aus |
-| `collect [--force]` | launchd alle 15 Minuten, Mac-App (`--force`) | Ausweichweg, wenn die Statusline länger nichts geliefert hat |
-| `menu` | SwiftBar | Menü für die Menüleiste |
-| `json` | Mac-App | alle Daten als JSON, Felder und Schema im Abschnitt `json` unten; darunter `guard_stats` (Bremse) und `costs` (Kosten) |
-| `bootstrap [--force]` | Installer, Sammler | Startverlauf aus den Session-Logs |
-| `detail [--open]` | SwiftBar, von Hand | HTML-Detailseite |
-| `config KEY VALUE` | von Hand, Mac-App (`api_fallback`) | Einstellung ändern, siehe [einstellungen.md](einstellungen.md) |
-| `budget --json` | Agenten, Hooks, Director-Regel | Budgetlage für Agenten (Schema unten) |
-| `budget --reserve PROZENT [--json]` | Agenten über MCP, von Hand | Wochenfaktor nach einem geplanten Verbrauch (unten) |
-| `budget --reserve-like BRANCH [--project PFAD] [--days N] [--json]` | Agenten über MCP, von Hand | wie `--reserve`, Anteil aus den Tokens eines Feature-Branches geschätzt (unten) |
-| `costs [--json] [--days N] [--limit N] [--project PFAD] [--branch BRANCH]` | von Hand, Agenten über MCP | Kosten je Projekt, Branch und Rolle, kompakt (unten) |
-| `costs --baseline [--force]` | von Hand, einmal vor der Steuerung | Ausgangsstand der Modellanteile (unten) |
-| `costs --compare-baseline [--days N] [--json]` | von Hand, Agenten über MCP | Modellanteile jetzt neben der Baseline (unten) |
-| `guard-stats [--days N] [--json]` | von Hand, Agenten über MCP | Rückblick auf die Bremse: Starts je Entscheidung, Familie und Lage (unten) |
-| `pruefstand [--json]` | von Hand | rechnet nach, wie genau jede Regel der Wochenprognose getroffen hätte (unten); der Sammler schreibt dasselbe einmal am Tag nach `pruefstand.json` |
-| `doctor [--json]` | von Hand, nach dem Einrichten | prüft die Einrichtung je Punkt mit ok, Warnung oder Fehler (unten) |
-| `mcp` | Claude Code (MCP-Registrierung) | nur lesender MCP-Server auf stdio (unten) |
-| `guard` | Claude Code (PreToolUse-Hook für `Agent`) | Bremse: Hinweis oder Rückfrage, wenn das Budget knapp ist (unten) |
+| `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
+| `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
+| `menu` | SwiftBar | menu for the menu bar |
+| `json` | Mac app | all data as JSON, fields and schema in the section `json` below; including `guard_stats` (guard) and `costs` (costs) |
+| `bootstrap [--force]` | installer, collector | initial history from the session logs |
+| `detail [--open]` | SwiftBar, by hand | HTML detail page |
+| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
+| `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
+| `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
+| `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
+| `costs [--json] [--days N] [--limit N] [--project PATH] [--branch BRANCH]` | by hand, agents via MCP | costs per project, branch and role, compact (below) |
+| `costs --baseline [--force]` | by hand, once before the steering | starting state of the model shares (below) |
+| `costs --compare-baseline [--days N] [--json]` | by hand, agents via MCP | model shares now next to the baseline (below) |
+| `guard-stats [--days N] [--json]` | by hand, agents via MCP | look back at the guard: starts per decision, family and level (below) |
+| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day to `benchmark.json` |
+| `doctor [--json]` | by hand, after setting up | checks the setup per item with ok, warning or error (below) |
+| `mcp` | Claude Code (MCP registration) | read-only MCP server on stdio (below) |
+| `guard` | Claude Code (PreToolUse hook for `Agent`) | guard: hint or question when the budget is tight (below) |
 
-## `json`: alle Daten für die Oberfläche
+## `json`: all data for the interface
 
-`tokentempo json` gibt ein JSON-Objekt auf stdout aus: alles, was die Mac-App anzeigt. Die Oberfläche liest nur dieses
-Objekt und ruft sonst nur `collect --force` und `config` auf. Ein Kern, der diese Felder liefert, ersetzt den
-Python-Kern, ohne dass die Oberfläche sich ändert. Ein unbekanntes Feld ignoriert die Oberfläche (tolerant lesen).
+`tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
+object and otherwise calls only `collect --force` and `config` (the fixed list below). A core that delivers these fields replaces the
+Python core without the interface changing. The interface ignores an unknown field (tolerant reading).
 
-Verschachtelte Felder stehen mit Punkt (`week.factor`). `snapshot`, `week`, `five` und `rhythm` sind `null`, solange
-es dafür keine Daten gibt; dann fehlen auch ihre Unterfelder. Zeiten sind Unix-Sekunden. Prozentwerte sind Punkte
-des Limits (0 bis 100, bei der Prognose auch darüber). Einzelwerte sind auf drei Nachkommastellen gerundet, Verläufe auf zwei; was nicht endlich ist
-(etwa ein Faktor ohne erwarteten Verbrauch), steht als `null`.
+Nested fields are written with a dot (`week.factor`). `snapshot`, `week`, `five` and `rhythm` are `null` as long as
+there is no data for them; their subfields are then missing too. Times are Unix seconds. Percentages are points
+of the limit (0 to 100, for the forecast also above). Single values are rounded to three decimals, curves to two; what is not finite
+(such as a factor without expected usage) is `null`.
 
-| Feld | Typ | Bedeutung |
+| Field | Type | Meaning |
 |---|---|---|
-| `version` | Zahl | Schema, 1 (Regel unten) |
-| `now` | Zahl | Zeitpunkt der Ausgabe |
-| `api_fallback` | Wahrheitswert | Einstellung `api_fallback` (inoffizieller Usage-Endpunkt an oder aus) |
-| `snapshot` | Objekt oder `null` | zuletzt gespeicherter Stand der Limits; `null` ohne Stand |
-| `snapshot.observed_at` | Zahl | Zeit der Messung |
-| `snapshot.source` | Text | Quelle: `statusline`, `shared-cache` oder `api` |
-| `snapshot.plan` | Text oder `null` | Tarifname, nur bekannt, wenn der Endpunkt ihn geliefert hat |
-| `snapshot.age_seconds` | Zahl | Alter der Messung in Sekunden |
-| `week` | Objekt oder `null` | Prognose des 7-Tage-Fensters; `null` ohne aktives Wochenfenster |
-| `five` | Objekt oder `null` | Prognose des 5-Stunden-Fensters; `null` ohne aktives Fenster |
-| `collector` | Objekt | Zustand des Sammlers aus `collector.json`; jedes Unterfeld `null`, solange es nie gesetzt wurde |
-| `collector.last_run` | Zahl oder `null` | Zeit des letzten Sammlerlaufs |
-| `collector.last_outcome` | Text oder `null` | Ergebnis des letzten Laufs, etwa `fresh`, `waiting`, `idle`, `changed`, `stale-no-fallback` |
-| `collector.next_poll_at` | Zahl oder `null` | frühester Zeitpunkt der nächsten Abfrage |
-| `rhythm` | Objekt oder `null` | Wochenrhythmus (Heatmap-Daten), auch ohne aktuellen Stand; `null` ohne Daten |
-| `rhythm.matrix` | Liste | 7 × 24 Zahlen, Felder siehe `rhythm`: Felder |
-| `rhythm.days` | Zahl | Tage mit Daten, siehe `rhythm`: Felder |
-| `rhythm.source` | Text | nur bei `"logs"` vorhanden, siehe `rhythm`: Felder |
-| `guard_stats` | Objekt | Rückblick auf die Bremse der letzten 7 Tage, Schema im Abschnitt `guard-stats` |
-| `costs` | Objekt oder `null` | kompakter Kostenbericht, Schema und Zwischenspeicher unter „Feld `costs` in `json`“ |
+| `version` | number | schema, 2 (rule below) |
+| `now` | number | time of the output |
+| `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
+| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
+| `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
+| `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |
+| `snapshot.observed_at` | number | time of the measurement |
+| `snapshot.source` | text | the source: `statusline`, `shared-cache` or `api` |
+| `snapshot.plan` | text or `null` | plan name, known only if the endpoint delivered it |
+| `snapshot.age_seconds` | number | age of the measurement in seconds |
+| `week` | object or `null` | forecast of the 7-day window; `null` without an active week window |
+| `five` | object or `null` | forecast of the 5-hour window; `null` without an active window |
+| `collector` | object | state of the collector from `collector.json`; every subfield `null` as long as it was never set |
+| `collector.last_run` | number or `null` | time of the last collector run |
+| `collector.last_outcome` | text or `null` | outcome of the last run, such as `fresh`, `waiting`, `idle`, `changed`, `stale-no-fallback` |
+| `collector.next_poll_at` | number or `null` | earliest time of the next query |
+| `rhythm` | object or `null` | weekly rhythm (heat map data), also without a current state; `null` without data |
+| `rhythm.matrix` | list | 7 × 24 numbers, fields see `rhythm`: fields |
+| `rhythm.days` | number | days with data, see `rhythm`: fields |
+| `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
+| `guard_stats` | object | look back at the guard of the last 7 days, schema in the section `guard-stats` |
+| `costs` | object or `null` | compact cost report, schema and caching under "Field `costs` in `json`" |
 
-### `week` und `five`: Felder der Prognose
+### `week` and `five`: fields of the forecast
 
-Beide Objekte haben dieselben Felder. `five` rechnet linear und füllt nur die ersten Felder; was für das
-5-Stunden-Fenster nicht gerechnet wird, ist `null` oder eine leere Liste. Stunden zählen ab Beginn des Fensters
-(`week`: 0 bis 168).
+Both objects have the same fields. `five` computes linearly and fills only the first fields; what is not computed for the
+5-hour window is `null` or an empty list. Hours count from the start of the window
+(`week`: 0 to 168).
 
-| Feld | Typ | Bedeutung |
+| Field | Type | Meaning |
 |---|---|---|
-| `week.window`, `five.window` | Text | Name des Fensters: `seven_day` oder `five_hour` |
-| `week.status`, `five.status` | Text | Lage: `early` (zu früh), `room` (Faktor ab 1,25), `onpace` (ab 1), `ease` (unter 1, das Limit wird vor dem Zurücksetzen erreicht), `limited` (Limit erreicht) |
-| `week.stage`, `five.stage` | Zahl | Güte der Prognose: 1 ohne Vorwissen, 2 mit gelernten Wochen, 3 mit geprüfter Treffsicherheit (`accuracy`) |
-| `week.used`, `five.used` | Zahl | verbrauchter Anteil des Limits in Prozent |
-| `week.elapsed`, `five.elapsed` | Zahl | vergangener Anteil des Fensters in Prozent |
-| `week.point`, `five.point` | Zahl | erwarteter Verbrauch zum Zurücksetzen in Prozent; `week`: Mischung aus Menge und Anteil, ohne Vergleichswochen der Anteil-Wert, sonst linear (siehe [prognose.md](prognose.md)) |
-| `week.low`, `five.low` | Zahl oder `null` | untere Grenze von `point`: `point` minus halbe Bandbreite (mindestens 2 Punkte), nicht unter dem Verbrauch; `null` ohne Prognose aus dem Rhythmus |
-| `week.high`, `five.high` | Zahl oder `null` | obere Grenze von `point`: `point` plus halbe Bandbreite, mindestens der Anteil-Wert; `null` ohne Prognose aus dem Rhythmus |
-| `week.factor`, `five.factor` | Zahl oder `null` | wie viel vom erwarteten Rest noch ins Limit passt: 1 landet genau auf 100 %, 0,5 verlangt halbes Tempo; `null`, wenn nichts mehr erwartet wird |
-| `week.target_now`, `five.target_now` | Zahl | fairer Stand jetzt (Prozent): was verbraucht sein dürfte, wenn das Fenster genau auf 100 % endet |
-| `week.limit_at`, `five.limit_at` | Zahl oder `null` | Zeit, zu der die Prognose 100 % erreicht; `null`, wenn das Limit nicht erwartet wird |
-| `week.daily_budget`, `five.daily_budget` | Zahl oder `null` | Prozentpunkte je verbleibendem Tag, bis das Limit erreicht ist; nur `week` |
-| `week.pace_24h`, `five.pace_24h` | Zahl oder `null` | Verbrauch der letzten 24 Stunden in Prozentpunkten; nur `week` |
-| `week.pace_avg_24h`, `five.pace_avg_24h` | Zahl oder `null` | mittlerer Verbrauch je 24 Stunden seit Beginn des Fensters; nur `week`, ab einer Stunde Fensterzeit |
-| `week.typical_now`, `five.typical_now` | Zahl oder `null` | typischer Stand jetzt (Prozent) aus jeder vergangenen Woche mit gemessenem Endstand, die diese Stunde gemessen hat (auch angebrochene); `null` ohne so eine Woche; nur `week` |
-| `week.accuracy`, `five.accuracy` | Zahl oder `null` | mittlerer Fehler der Mischung (`point`) in Prozentpunkten, geprüft an früheren Wochen, jede nur an der Wochenmitte und nur, wenn sie diese Stunde gemessen hat; `null`, solange weniger als drei Wochen prüfbar sind (mindestens fünf Wochen mit Messung); nur `week` |
-| `week.weeks_of_history`, `five.weeks_of_history` | Zahl | Zahl der abgeschlossenen, voll beobachteten Wochen (angebrochene Wochen fließen in `confidence`, `measured_days`, `typical_now` und `accuracy` ein, werden hier aber nicht gezählt) |
-| `week.confidence`, `five.confidence` | Zahl | Vertrauen von 0 bis 1, wächst mit jeder gelernten Woche; die Anzeige nennt es nicht, es steuert nur die Budget-Entscheidung (die Bandbreite hängt nicht davon ab) |
-| `week.measured_days`, `five.measured_days` | Zahl | gemessene Tage, aus denen die Prognose lernt: Summe der eigenen gemessenen Stunden aller vergangenen Wochen im Profil (ab erstem Messwert, volle Woche 7,0) geteilt durch 24, eine Nachkommastelle; die laufende Woche zählt nicht; `five` immer 0 |
-| `week.log_weeks`, `five.log_weeks` | Zahl | Zahl der Wochen, die aus den Session-Logs rekonstruiert sind |
-| `week.resets_at`, `five.resets_at` | Zahl | Zeit, zu der das Fenster zurückgesetzt wird |
-| `week.starts_at`, `five.starts_at` | Zahl | Beginn des Fensters |
-| `week.curve`, `five.curve` | Liste | erwarteter Verlauf als Paare `[Stunde, Prozent]` ab jetzt bis zum Ende; `five` leer |
-| `week.band`, `five.band` | Liste | Unsicherheitsband als Tripel `[Stunde, unten, oben]`, skaliert wie `curve` zwischen `low` und `high`; die Breite folgt den Tagen bis zum Reset (Tabelle und täglich gelernter Fehler, [prognose.md](prognose.md)); `five` leer |
-| `week.fair_curve`, `five.fair_curve` | Liste | gelernter fairer Verlauf als Paare `[Stunde, Prozent]`; leer, solange nichts gelernt ist, dann gilt gleichmäßiges Tempo |
-| `week.current_hourly`, `five.current_hourly` | Liste | Verbrauch des laufenden Fensters je Stunde (kumuliert, Prozent), Stunde 0 bis jetzt; `five` leer |
-| `week.reconstructed_until`, `five.reconstructed_until` | Zahl | Stunden vor diesem Wert in `current_hourly` sind geschätzt, nicht gemessen (die Messung begann mitten in der Woche); 0 ohne Schätzung |
-| `week.reconstructed_value`, `five.reconstructed_value` | Zahl | erster gemessener Wert, wenn `reconstructed_until` größer 0 ist, sonst 0 |
-| `week.pace_24h_estimated`, `five.pace_24h_estimated` | Wahrheitswert | `pace_24h` reicht in den geschätzten Teil hinein |
-| `week.past_weeks`, `five.past_weeks` | Liste | Endstände früherer Wochen mit mindestens einer Messung (Endstand = letzte Messung, auch bei spätem Messbeginn und egal wie lange vor dem Wechsel) als Paare `[Zeit des Zurücksetzens, Prozent]`, höchstens die letzten 8; `five` leer |
-| `week.estimated_weeks`, `five.estimated_weeks` | Liste | geschätzte Endstände früherer Wochen aus den Session-Logs (Aktivität mal `k`, dem Prozent je Aktivität aus den gemessenen Stunden fertiger Wochen), gleiche Form; nur für Wochen ganz ohne Messung, `five` leer |
+| `week.window`, `five.window` | text | name of the window: `seven_day` or `five_hour` |
+| `week.status`, `five.status` | text | the [level](../GLOSSARY.md#level): `early` (too early: no usage in the week yet, or without comparable weeks before 10 % of the time), `room` (factor from 1.25), `onpace` (from 1), `ease` (below 1, the limit is reached before the reset), `limited` (limit reached) |
+| `week.stage`, `five.stage` | number | the [stage](../GLOSSARY.md#stage) of the forecast: 1 without prior knowledge, 2 with learned weeks, 3 with verified accuracy (`accuracy`) |
+| `week.used`, `five.used` | number | used share of the limit in percent |
+| `week.elapsed`, `five.elapsed` | number | elapsed share of the window in percent |
+| `week.point`, `five.point` | number | expected usage at the reset in percent; `week`: blend of amount and share with a floor for `S̄` (from the first usage of the week), without comparable weeks the share value (only from 10 % of the time), otherwise linear (see [forecast.md](forecast.md)) |
+| `week.low`, `five.low` | number or `null` | lower bound of `point`: `point` minus the half band width (at least 2 points), not below the usage; `null` without a forecast from the rhythm |
+| `week.high`, `five.high` | number or `null` | upper bound of `point`: `point` plus the half band width, at least the share value; `null` without a forecast from the rhythm |
+| `week.factor`, `five.factor` | number or `null` | the [factor](../GLOSSARY.md#factor); `null` when nothing more is expected and as long as the status is `early` |
+| `week.target_now`, `five.target_now` | number | [fair pace](../GLOSSARY.md#fair-pace) now (percent) |
+| `week.limit_at`, `five.limit_at` | number or `null` | the [limit time](../GLOSSARY.md#limit-time); `null` if the limit is not expected |
+| `week.daily_budget`, `five.daily_budget` | number or `null` | percentage points per remaining day until the limit is reached; `week` only |
+| `week.pace_24h`, `five.pace_24h` | number or `null` | usage of the last 24 hours in percentage points; `week` only |
+| `week.pace_avg_24h`, `five.pace_avg_24h` | number or `null` | mean usage per 24 hours since the start of the window; `week` only, from one hour of window time |
+| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; `null` without earlier weeks; `week` only |
+| `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history or from before its measurement began); the display then puts "~" before the number; without `typical_now` `false` |
+| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
+| `week.weeks_of_history`, `five.weeks_of_history` | number | number of finished, fully observed [measured weeks](../GLOSSARY.md#measured-week) (weeks begun mid-week feed into `confidence`, `measured_days` and `accuracy` but are not counted here) |
+| `week.confidence`, `five.confidence` | number | the [confidence](../GLOSSARY.md#confidence) from 0 to 1; the display does not name it, it only controls the budget decision (the band width does not depend on it) |
+| `week.measured_days`, `five.measured_days` | number | measured days the forecast learns from: sum of the own measured hours of all past weeks in the profile (from the first measured value, a full week 7.0) divided by 24, one decimal; the current week does not count; `five` always 0 |
+| `week.log_weeks`, `five.log_weeks` | number | number of [log weeks](../GLOSSARY.md#log-week) |
+| `week.resets_at`, `five.resets_at` | number | time at which the window is reset |
+| `week.starts_at`, `five.starts_at` | number | start of the window |
+| `week.curve`, `five.curve` | list | expected course as pairs `[hour, percent]` from now to the end; `five` empty |
+| `week.band`, `five.band` | list | uncertainty band as triples `[hour, lower, upper]`, scaled like `curve` between `low` and `high`; the width follows the days until the reset (table and daily learned error, [forecast.md](forecast.md)); `five` empty |
+| `week.fair_curve`, `five.fair_curve` | list | learned fair course as pairs `[hour, percent]`; empty as long as nothing is learned, then an even pace applies |
+| `week.current_hourly`, `five.current_hourly` | list | usage of the running window per hour (cumulative, percent), hour 0 to now; `five` empty |
+| `week.reconstructed_until`, `five.reconstructed_until` | number | hours before this value in `current_hourly` are estimated, not measured (the measurement began in the middle of the week); 0 without an estimate |
+| `week.reconstructed_value`, `five.reconstructed_value` | number | first measured value if `reconstructed_until` is greater than 0, otherwise 0 |
+| `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
+| `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; `five` empty |
+| `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks), same form; only for weeks entirely without measurement, `five` empty |
 
-Die Tabelle nennt `week.…` und `five.…` in einer Zeile; die Oberfläche liest beide Objekte gleich.
+The table names `week.…` and `five.…` in one line; the interface reads both objects the same way.
 
-### Versionierung
+### Versioning
 
-`version` ist das Schema von `json` (heute 1). Wie bei `budget --json`: Ein Feld, das wegfällt, umbenannt wird oder
-Typ oder Bedeutung ändert, erhöht `version`. Ein neues Feld erhöht sie nicht; die Oberfläche ignoriert Felder, die
-sie nicht kennt. Ein Vertragstest (`tests/test_app.py`) vergleicht die Feldnamen dieser Tabellen mit der Ausgabe
-und fällt, sobald eine der beiden Seiten ein Feld mehr hat.
+`version` is the schema of `json` (2 today). As with `budget --json`: A field that is dropped, renamed or changes
+type or meaning raises `version`. A new field does not raise it; the interface ignores fields it
+does not know. A contract test (`tests/test_app.py`) compares the field names of these tables with the output
+and fails as soon as one of the two sides has one more field.
 
-## `budget --json`: Vertrag für Agenten
+## Calls of the Mac app
 
-Gibt den Inhalt von `budget.json` aus, wenn dessen Beobachtung frisch ist, sonst rechnet es aus dem gespeicherten
-Stand neu. Exit-Code immer 0. Felder ändern sich nur mit einer neuen `version`.
+The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, `collect --force` 100 s):
 
-Ohne Daten oder mit veralteter Beobachtung (älter als `stale_after_minutes`):
+| Call | Meaning |
+|---|---|
+| `json` | read all data |
+| `collect --force` | query the sources now |
+| `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
+| `config language auto`, `config language de`, `config language en` | set the language of the core, the statusline and the app |
+
+Any other argument list, also another value for `language`, is refused by the shell without starting a process.
+
+## `budget --json`: contract for agents
+
+Prints the contents of `budget.json` if its observation is fresh, otherwise recomputes from the stored
+state. Exit code always 0. Fields change only with a new `version`.
+
+Without data or with a stale observation (older than `stale_after_minutes`):
 
 ```json
-{"version": 1, "status": "unknown"}
+{"version": 2, "status": "unknown"}
 ```
 
-In diesem Fall kommen nur `version` und `status` (dazu `observed_at`, wenn bekannt); `decision_allowed` und `upgrade_allowed` fehlen. Fehlend heißt: keine Entscheidung. Wer liest, greift bei `unknown` nicht ein.
+In this case only `version` and `status` appear (plus `observed_at` if known); `decision_allowed` and `upgrade_allowed` are missing. Missing means: no decision. A reader does not intervene on `unknown`.
 
-Mit Daten:
+With data:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "written_at": 1796071800,
   "observed_at": 1796071626,
   "status": "ok",
@@ -133,280 +149,288 @@ Mit Daten:
   "decision_allowed": true,
   "upgrade_allowed": false,
   "windows": {
-    "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "lage": "onpace", "hint": true,
+    "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "level": "onpace", "hint": true,
              "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null, "limit_at": null},
     "five": null
   }
 }
 ```
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `version` | Schema-Version, derzeit 1 |
-| `written_at` | Zeit des letzten Schreibens (Unix-Sekunden); nur in der Datei und bei frisch gerechnetem Stand |
-| `observed_at` | Zeit der zugrunde liegenden Beobachtung; maßgeblich für die Frische |
-| `status` | `ok` oder `unknown` (auch, wenn das Wochenfenster fehlt) |
-| `plan` | Plan als Anzeigetext, etwa `Max 20x`, oder `null` |
-| `tightest` | `week` oder `five`: Fenster mit dem kleineren Faktor; ohne Fenster im Status `early` und ohne 5-h-Fenster unter 20 % Zeit; `null`, wenn keines zählt |
-| `decision_allowed` | Wochenfenster nicht `early` und Konfidenz ≥ `agent_min_confidence`; nur dann darf das Budget eine Modellwahl beeinflussen |
-| `upgrade_allowed` | `decision_allowed`, Wochenlage `room` und Backtest-Fehler (`accuracy`) vorhanden und ≤ `agent_max_accuracy_error` |
-| `windows.week`, `windows.five` | je Fenster die Werte unten oder `null` |
-| `used_pct` | Verbrauch in Prozent (eine Nachkommastelle) |
-| `forecast_pct` | Prognose zum Reset in Prozent |
-| `factor` | was noch ins Limit passt ÷ erwarteter Restverbrauch; `null`, wenn nichts mehr erwartet wird |
-| `lage` | `early`, `room`, `onpace`, `ease`, `limited`, mit Hysterese (siehe [prognose.md](prognose.md)) |
-| `hint` | Prognose ≥ 90 %, mit 2 Punkten Hysterese |
-| `reset_at` | Reset des Fensters (Unix-Sekunden) |
-| `elapsed_pct` | verstrichene Zeit des Fensters in Prozent |
-| `confidence` | Konfidenz der Prognose (0 bis 1); im 5-h-Fenster immer 0 |
-| `accuracy` | mittlerer Fehler der Mischung (Backtest) in Prozentpunkten, erst wenn mindestens drei Wochen prüfbar sind (insgesamt mindestens fünf Wochen mit Messung), sonst `null` |
-| `limit_at` | voraussichtlicher Zeitpunkt des Limits (Unix-Sekunden, Schätzung, Quelle wie `limit_at` in `json`); `null` bei `early`, bei `limited` (Limit schon erreicht) und wenn er nach `reset_at` läge |
+| `version` | schema version, currently 2 |
+| `written_at` | time of the last write (Unix seconds); only in the file and for a freshly computed state |
+| `observed_at` | time of the underlying observation; decisive for freshness |
+| `status` | `ok` or `unknown` (also if the week window is missing) |
+| `plan` | plan as display text, such as `Max 20x`, or `null` |
+| `tightest` | `week` or `five`: window with the smaller factor; windows with status `early` and the 5-hour window under 20 % of its time do not count; `null` if none counts |
+| `decision_allowed` | [`decision_allowed`](../GLOSSARY.md#decision-allowed): week window not `early` and confidence ≥ `agent_min_confidence`; only then may the budget influence a model choice |
+| `upgrade_allowed` | [`upgrade_allowed`](../GLOSSARY.md#upgrade-allowed): `decision_allowed`, week level `room` and backtest error (`accuracy`) present and ≤ `agent_max_accuracy_error` |
+| `windows.week`, `windows.five` | per window the values below or `null` |
+| `used_pct` | usage in percent (one decimal) |
+| `forecast_pct` | forecast at the reset in percent |
+| `factor` | the factor; `null` when nothing more is expected or as long as `level` is `early` |
+| `level` | `early`, `room`, `onpace`, `ease`, `limited`, with hysteresis (see [forecast.md](forecast.md)) |
+| `hint` | the hint: forecast ≥ 90 %, with 2 points of hysteresis |
+| `reset_at` | reset of the window (Unix seconds) |
+| `elapsed_pct` | elapsed time of the window in percent |
+| `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
+| `accuracy` | mean error of the blend (backtest) in percentage points, only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
+| `limit_at` | expected time of the limit (Unix seconds, estimate, source like `limit_at` in `json`); `null` for `early`, for `limited` (limit already reached) and if it would lie after `reset_at` |
 
-Geschrieben wird `budget.json` von `statusline`, `collect`, `json`, `budget` (auch mit `--reserve` und `--reserve-like`)
-und den MCP-Werkzeugen `budget_status` und `reserve`, unter einer Dateisperre und
-atomar, nur wenn sich `status`, `tightest`, eines der Flags, `lage`, `hint`, `used_pct` oder `forecast_pct`
-(ganze Prozent) ändert (`limit_at` löst kein Schreiben aus), sonst höchstens alle 5 Minuten. Die Statusline rechnet die Prognose nur neu, wenn sich der
-Stand geändert hat oder die Datei älter als 5 Minuten ist.
+`budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`)
+and the MCP tools `budget_status` and `reserve`, under a file lock and
+atomically, only if `status`, `tightest`, one of the flags, `level`, `hint`, `used_pct` or `forecast_pct`
+(whole percent) changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
+state has changed or the file is older than 5 minutes.
 
-## `budget --reserve` und `--reserve-like`: Faktor nach einem Verbrauch
+## `budget --reserve` and `--reserve-like`: factor after a planned use
 
-`--reserve PROZENT` nennt den Wochenfaktor, der bliebe, wenn `PROZENT` Prozentpunkte des Wochenlimits verbraucht
-wären (Zahl von 0 bis 100, sonst Parserfehler). Gerechnet wird wie beim Faktor der Budgetlage (`pace_factor`):
-Verbrauch und Prognose steigen um den Anteil, der erwartete Restverbrauch bleibt. Grundlage ist die Wochenzeile von
+`--reserve PERCENT` names the week factor that would remain if a [reserve](../GLOSSARY.md#reserve) of `PERCENT` percentage points of the weekly limit
+were used up (a number from 0 to 100, otherwise a parser error). It is computed like the factor of the budget state (`pace_factor`):
+usage and forecast rise by the share, the expected remaining usage stays. The basis is the week row of
 `budget.json`.
 
-`--reserve-like BRANCH` schätzt den Anteil aus den gewichteten Tokens des Branches im Kosten-Bericht (gleiche
-Gewichtung wie `costs`): Branch-Tokens ÷ Tokens einer typischen Woche × Prozent des Limits, das diese Woche
-verbrauchte (Kalibrierung wie bei der Prognose: dasselbe `k` aus den gemessenen Stunden fertiger Wochen, im Kaltstart aus der
-laufenden Woche, `forecast.estimate_log_weeks`, Median über die rekonstruierten Vorwochen). Die Ausgabe ist immer eine grobe Schätzung (`"estimate": true`, Satz „grobe Schätzung“). Gemessene
-Features sind Branch-Posten (`kind` `feature`) mit Tokens im Fenster, in allen Projekten; „ohne Feature“ und „ohne
-Branch“ zählen nicht. Unter 5 gibt es keinen Zahlenwert („keine Grundlage“). Kommt der Branch in mehreren Projekten
-vor, gilt das Projekt, das das Arbeitsverzeichnis enthält (oder darin liegt); mit `--project PFAD` ist es
-ausdrücklich. Ein Projekt umfasst seine Unterordner und Worktrees, deren Tokens werden summiert. Findet sich keins
-davon, steht `ambiguous`. Das Fenster ist 14 Tage (`--days N`); das Lesen der Logs braucht rund 6 s je 14 Tage.
+`--reserve-like BRANCH` estimates the share from the [weighted tokens](../GLOSSARY.md#weighted-tokens) of the branch in the cost report (same
+weighting as `costs`): branch tokens ÷ tokens of a typical week × percent of the limit that this week
+used up (calibration as in the forecast: the same [`k`](../GLOSSARY.md#k) from the measured hours of finished weeks, in the [cold start](../GLOSSARY.md#cold-start) from the
+current week, `forecast.estimate_log_weeks`, median over the reconstructed earlier weeks). The output is always a rough estimate (`"estimate": true`, text `rough estimate`). Measured
+features are branch items (`kind` `feature`) with tokens in the window, in all projects; `no_feature` and `no_branch`
+do not count. Under 5 there is no numeric value (`no basis`). If the branch occurs in several projects,
+the project that contains the working directory (or lies within it) applies; with `--project PATH` it is
+explicit. A project includes its subfolders and worktrees, whose tokens are summed. If none of these is found,
+`ambiguous` appears. The window is 14 days (`--days N`); reading the logs takes about 6 s per 14 days.
 
-Ohne `--json` kommt ein kurzer Text, mit `--json` ein Objekt: die gemeinsamen Felder immer, die Felder „nur mit
-Branch“ nur bei `--reserve-like`. `budget` allein gibt immer JSON aus. Das MCP-Werkzeug `reserve` liefert dasselbe
-Objekt. `project` und `days` gehören nur zu `--reserve-like`: Mit festem Anteil sind sie ein Fehler (Parserfehler
-bei der CLI, `isError` beim MCP-Werkzeug). Ohne gültiges Budget steht im Text „Budget unbekannt“. Der Text folgt der Einstellung `language`; `note` im JSON bleibt deutsch.
+Without `--json` a short text appears, with `--json` an object: the common fields always, the fields "branch only"
+only with `--reserve-like`. `budget` alone always prints JSON. The MCP tool `reserve` delivers the same
+object. `project` and `days` belong only to `--reserve-like`: With a fixed share they are an error (parser error
+on the CLI, `isError` for the MCP tool). Without a valid budget the text says `Budget unknown` (`Budget unbekannt` with `language` set to `de`). The text follows the setting `language`; `note` in the JSON is a fixed English text and stays so.
 
-`reserve_pct` kann bei `--reserve-like` über 100 liegen, wenn der Branch mehr verbraucht hat, als eine typische Woche
-hergibt. Der Wert wird nicht gekappt; der Faktor ist dann 0.
+`reserve_pct` can be above 100 with `--reserve-like` if the branch used more than a typical week
+yields. The value is not capped; the factor is then 0.
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `version` | Schemaversion, 1 |
-| `status` | `ok`; `unknown` (kein frisches Budget); nur mit Branch: `no_basis` (unter 5 gemessene Features), `no_calibration` (keine Vorwochen mit Aktivität in den Session-Logs), `branch_not_found` (im Fenster oder Projekt), `ambiguous` (mehrere Projekte, keins gewählt) |
-| `estimate` | `true` bei `--reserve-like`, sonst `false` |
-| `reserve_pct` | Anteil am Wochenlimit in Prozentpunkten, `null` ohne Wert |
-| `factor` | Wochenfaktor nach dem Verbrauch, `null` ohne Wert (kein Budget, kein Anteil, Lage `early`, kein erwarteter Restverbrauch) |
-| `factor_now` | aktueller Wochenfaktor, `lage` und `decision_allowed` der Wochenzeile (Lesart wie bei `budget`) |
-| `note` | nur mit Branch: „grobe Schätzung“, bei fehlendem Wert der Grund („keine Grundlage“ usw.) |
-| `branch`, `projects` | nur mit Branch: gesuchter Branch und die gefundenen Projekte |
-| `features_measured`, `min_features` | nur mit Branch: Zahl der gemessenen Features im Fenster und die Mindestzahl (5) |
-| `feature_tokens` | nur mit Branch: gewichtete Tokens des Branches |
-| `typical_week_tokens`, `typical_week_pct` | nur mit Branch: gewichtete Tokens und Limit-Prozent der typischen Woche |
-| `window_days` | nur mit Branch: Länge des Fensters |
+| `version` | schema version, 2 |
+| `status` | `ok`; `unknown` (no fresh budget); branch only: `no_basis` (under 5 measured features), `no_calibration` (no earlier weeks with activity in the session logs), `branch_not_found` (in the window or project), `ambiguous` (several projects, none chosen) |
+| `estimate` | `true` with `--reserve-like`, otherwise `false` |
+| `reserve_pct` | share of the weekly limit in percentage points, `null` without a value |
+| `factor` | week factor after the use, `null` without a value (no budget, no share, level `early`, no expected remaining usage) |
+| `factor_now` | current week factor, `level` and `decision_allowed` of the week row (read as in `budget`) |
+| `note` | branch only, fixed English text: `rough estimate`, and if a value is missing the reason (`no basis`, `branch not found in the window`, `branch in several projects, give the project`, `no calibration from the session logs`, `budget unknown`) |
+| `branch`, `projects` | branch only: the searched branch and the projects found |
+| `features_measured`, `min_features` | branch only: number of measured features in the window and the minimum number (5) |
+| `feature_tokens` | branch only: weighted tokens of the branch (whole number) |
+| `typical_week_tokens`, `typical_week_pct` | branch only: weighted tokens (whole number) and limit percent of the typical week |
+| `window_days` | branch only: length of the window |
 
-## `costs`: Kosten je Feature und Rolle
+## `costs`: costs per feature and role
 
-Summiert die Tokens der Session-Logs je Projekt (`cwd`) und Git-Branch, getrennt nach Modellfamilie und
-Hauptsitzung gegen Subagenten, dazu je Rolle und Modellfamilie. Ohne Option zwei Tabellen (Sprache nach der Einstellung `language`, Dezimalkomma im Deutschen), mit `--json` das Schema
-unten (feste Feldnamen und Werte, auch „ohne Feature“, in jeder Sprache). Zeitraum: die letzten `--days N` Tage (Standard 14, wie bei `--baseline`; Bruchteile erlaubt). Liest nur
-Zeitstempel, Token-Zahlen, Modell, Branch, Projektpfad und aus `meta.json` nur `agentType` und `toolUseId`, aus
-`guard-log.jsonl` nur `toolUseId`, `subagent_type`, `family`, `lage` und `factor`. Nachrichtentext und Auftragstext (`description`)
-werden nie gelesen oder ausgegeben. Gewichtung, Dedupe und Subagent-Erkennung wie bei `--baseline`.
+Sums the tokens of the session logs per project (`cwd`) and Git branch (a [feature](../GLOSSARY.md#feature)), split by [model family](../GLOSSARY.md#model-family) and
+main session versus subagents, plus per role and model family. Without options two tables (language by the setting `language`, decimal comma in German), with `--json` the schema
+below (fixed English field names and values in every language). Period: the last `--days N` days (default 14, as with `--baseline`; fractions allowed). Reads only
+timestamps, token counts, model, branch, project path and from `meta.json` only `agentType` and `toolUseId`, from
+`guard-log.jsonl` only `toolUseId`, `subagent_type`, `family`, `level` and `factor`. Message text and task text (`description`)
+are never read or printed. Weighting, dedupe and subagent detection as with `--baseline`.
 
-Branches `main`, `master` und `HEAD` laufen unter dem Posten „ohne Feature“, Einträge ohne Branch unter „ohne
-Branch“. Die Rolle eines Subagenten kommt aus `agentType` seiner `meta.json`, ersatzweise aus `subagent_type` des
-Starts im `guard-log` (Verbindung über `toolUseId`); ohne beides heißt sie `unbekannt`. Die Modellfamilie ist die
-tatsächlich gelaufene aus dem Transkript, nicht die angeforderte.
+Branches `main`, `master` and `HEAD` run under the item with `kind` `no_feature`, entries without a branch under
+`no_branch`; both carry `feature: null`, and per project there are both as items of their own. A subagent's role comes from `agentType` of its `meta.json`, failing that from `subagent_type` of the
+start in the `guard-log` (linked through `toolUseId`); without either it is `unknown`. The model family is the
+one that actually ran according to the transcript, not the requested one.
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `generated_at`, `since`, `window_days`, `files` | wie bei `--baseline` |
-| `total_weighted`, `raw` | Summen über alles: gewichtet und roh je Token-Art |
-| `families.<familie>` | Summe je Modellfamilie (`weighted`, `raw`), über alle Posten |
-| `main`, `subagent` | Summe je Hauptsitzung und Subagenten (`weighted`, `raw`), über alle Posten; darin `families` mit denselben Summen je Modellfamilie |
-| `limit`, `filter` | die angewendete Kürzung und die Filter (`project`, `branch`, je `null` ohne Filter) |
-| `features_total`, `features_omitted` | Zahl aller Feature-Posten und wie viele wegen `limit` fehlen |
-| `roles_total`, `roles_omitted` | dasselbe für `roles[]` |
-| `features[]` | je Projekt und Branch, absteigend nach `weighted` |
-| `features[].project` | Arbeitsverzeichnis der Sitzung (`cwd`), `null` wenn unbekannt |
-| `features[].feature` | Branchname, „ohne Feature“ oder „ohne Branch“ |
-| `features[].kind` | `feature`, `no_feature` oder `no_branch` (stabil, anders als `feature`) |
-| `features[].weighted`, `raw` | Summe des Postens |
-| `features[].main`, `.subagent` | `weighted`, `raw` und `families.<familie>` mit `weighted` und `raw` |
-| `roles[]` | je Rolle und Modellfamilie (nur Subagenten), absteigend nach `weighted` |
-| `roles[].role`, `.family` | `agentType` (oder `unbekannt`) und `opus`, `sonnet`, `haiku`, `fable`, `other`, `unknown` |
-| `roles[].agents` | Zahl der Subagenten-Transkripte |
-| `roles[].weighted`, `raw` | Summe der Rolle in dieser Familie |
-| `roles[].lagen` | Zahl der Läufe je Lage beim Start (`lage` aus dem `guard-log`), leer ohne Eintrag |
-| `roles[].requested` | Zahl der Läufe je angeforderter Modellfamilie (`family` aus dem `guard-log`), zum Vergleich mit `family` (gelaufen); leer ohne Eintrag |
-| `roles[].factor_median` | Median von `factor` (Verbrauchsfaktor der engsten Grenze beim Start) über die Starts mit Zahl, `null` ohne Wert |
+| `generated_at`, `since`, `window_days`, `files` | as with `--baseline` |
+| `total_weighted`, `raw` | sums over everything: weighted (whole number) and raw per token kind |
+| `families.<family>` | sum per model family (`weighted`, `raw`), over all items |
+| `main`, `subagent` | sum per main session and subagents (`weighted`, `raw`), over all items; inside it `families` with the same sums per model family |
+| `limit`, `filter` | the cut applied and the filters (`project`, `branch`, each `null` without a filter) |
+| `features_total`, `features_omitted` | number of all feature items and how many are missing because of `limit` |
+| `roles_total`, `roles_omitted` | the same for `roles[]` |
+| `features[]` | per project and branch, descending by `weighted` |
+| `features[].project` | working directory of the session (`cwd`), `null` if unknown |
+| `features[].feature` | branch name, `null` for `no_feature` and `no_branch` |
+| `features[].kind` | `feature`, `no_feature` or `no_branch` (says why `feature` is missing) |
+| `features[].weighted`, `raw` | sum of the item |
+| `features[].main`, `.subagent` | `weighted`, `raw` and `families.<family>` with `weighted` and `raw` |
+| `roles[]` | per role and model family (subagents only), descending by `weighted` |
+| `roles[].role`, `.family` | `agentType` (or `unknown`) and `opus`, `sonnet`, `haiku`, `fable`, `other`, `unknown` |
+| `roles[].agents` | number of subagent transcripts |
+| `roles[].weighted`, `raw` | sum of the role in this family |
+| `roles[].levels` | number of runs per level at the start (`level` from the `guard-log`), empty without an entry |
+| `roles[].requested` | number of runs per requested model family (`family` from the `guard-log`), for comparison with `family` (ran); empty without an entry |
+| `roles[].factor_median` | median of `factor` (usage factor of the tightest limit at the start) over the starts with a number, `null` without a value |
 
-### Kompakte Ausgabe
+Weighted tokens appear as a whole number. Rounding happens only at output, the sums compute with the unrounded
+values: The sum of rounded items may therefore differ from `total_weighted` by a few units.
 
-Ohne Angabe zeigt `costs` die größten `--limit` (Standard 10, `0` = alle) Posten je Liste (`features[]` und
-`roles[]`, nach `weighted`). Die Summen (`total_weighted`, `raw`, `families`, `main`, `subagent`) bleiben die über
-alle Posten; `features_omitted` und `roles_omitted` sagen, wie viele fehlen. Die Tabelle schreibt dann
-„+N weitere“ unter die Liste. Anlass: Mit 263 Features und 29 Rollen waren es 217.594 Zeichen, mehr als Claude
-Code von einem MCP-Werkzeug anhängt. Mit Standardwerten gegen echte Logs sind es jetzt rund 16.000 Zeichen.
+### Compact output
 
-- `--project PFAD`: nur Posten dieses Projekts. Der Abgleich trifft in beide Richtungen: Posten in Unterordnern und
-  Worktrees des Pfads, aber auch in Elternordnern (derselbe Abgleich wie bei `--reserve-like`). `~` wird
-  aufgelöst, ein relativer Pfad (`.`) gilt ab dem Arbeitsverzeichnis. Summen und `roles[]` gelten dann nur für diese
-  Posten. Die Tabelle nennt einen aktiven Filter in einer Zeile unter dem Titel.
-- `--branch BRANCH`: nur Posten dieses Branches (der echte Branchname, auch `main`).
-- Ungültige Werte (`limit` keine ganze Zahl von 0 bis 100000, leeres `project` oder `branch`) lehnt eine zentrale
-  Prüfung ab: Parserfehler mit Exit 2, im MCP-Werkzeug eine Fehlerantwort. `--baseline` kennt die Optionen nicht.
+By default `costs` shows the largest `--limit` (default 10, `0` = all) items per list (`features[]` and
+`roles[]`, by `weighted`). The sums (`total_weighted`, `raw`, `families`, `main`, `subagent`) stay those over
+all items; `features_omitted` and `roles_omitted` say how many are missing. The table then writes
+"+N more" under the list. Reason: With 263 features and 29 roles it came to 217,594 characters, more than Claude
+Code appends from an MCP tool. A compact default output was chosen instead of a second output form, so that
+command and tool keep the same JSON. Measured against a copy of the real data (read only): before 218,519
+characters, with 20 items per list 28,184 (too much for the target under 20,000), with 10 items 15,937 characters (the
+MCP answer including the envelope 17,465). That is why the default is 10. The report itself stays complete, `reserve-like` reads
+it uncut; the cut happens only at output.
 
-`budget --reserve-like` rechnet mit dem vollen Bericht, nicht mit der gekürzten Ausgabe.
+- `--project PATH`: only items of this project. The match works in both directions: items in subfolders and
+  worktrees of the path, but also in parent folders (the same match as with `--reserve-like`). `~` is
+  resolved, a relative path (`.`) applies from the working directory. Sums and `roles[]` then apply only to these
+  items. The table names an active filter in one line under the title.
+- `--branch BRANCH`: only items of this branch (the real branch name, also `main`).
+- Invalid values (`limit` not a whole number from 0 to 100000, empty `project` or `branch`) are rejected by one central
+  check: parser error with exit 2, in the MCP tool an error answer. `--baseline` does not know the options.
 
-Der Spielraum steht nicht im `guard-log` und fehlt deshalb im Bericht. Die Tabelle zeigt `requested` (Spalte
-„angefordert“) und `factor_median` (Spalte „Faktor“).
+`budget --reserve-like` computes with the full report, not with the cut output.
 
-Grenzen der Felder aus dem `guard-log`:
+The latitude is not in the `guard-log` and is therefore missing from the report. The table shows `requested` (column
+"requested") and `factor_median` (column "Factor").
 
-- Das Log hält 35 Tage (`LOG_KEEP_SECONDS` im Wächter). Bei einem größeren Fenster als `--days 35` decken
-  `lagen`, `requested` und `factor_median` nur die letzten 35 Tage ab; ältere Läufe haben dort keinen Eintrag, die
-  Rolle kommt dann allein aus `meta.json`.
-- Ein Subagent, dessen Transkript Antworten zweier Modellfamilien enthält, wird in beiden Zeilen von `roles[]`
-  gezählt (`agents`, `lagen`, `requested`, `factor_median`); die Tokens sind dabei auf die Zeilen verteilt.
+Limits of the fields from the `guard-log`:
 
-## `costs --baseline`: Ausgangsstand vor der Steuerung
+- The log keeps 35 days (`LOG_KEEP_SECONDS` in the guard). With a window larger than `--days 35`,
+  `levels`, `requested` and `factor_median` cover only the last 35 days; older runs have no entry there, the
+  role then comes from `meta.json` alone.
+- A subagent whose transcript contains answers of two model families is counted in both rows of `roles[]`
+  (`agents`, `levels`, `requested`, `factor_median`); the tokens are distributed over the rows.
 
-Hält einmal fest, wie sich die gewichteten Tokens der letzten 14 Tage auf Hauptsitzung und Subagenten und darin
-auf die Modellfamilien verteilen, und schreibt das nach `baseline.json` im Datenordner. Nach 4 Wochen Steuerung
-wird derselbe Wert erneut erhoben und mit diesem verglichen. Ein zweiter Aufruf überschreibt die Datei nicht
-(Exit 1); `--force` erhebt neu.
+## `costs --baseline`: starting state before the steering
 
-Gewichtet wie der Kaltstart: Eingabe, Ausgabe und Cache-Schreiben voll, Cache-Lesen mit 0,1. Doppelte Einträge
-(gleiche `message.id` und `requestId`) zählen einmal, Antworten mit Modell `<synthetic>` gar nicht. Subagent ist
-ein Eintrag mit `isSidechain` oder aus einer Datei unter `subagents/`.
+Records once the [baseline](../GLOSSARY.md#baseline): how the weighted tokens of the last 14 days are distributed over main session and subagents and within them
+over the model families, and writes that to `baseline.json` in the data folder. After 4 weeks of steering
+the same value is collected again and compared with this one. A second call does not overwrite the file
+(exit 1); `--force` collects anew.
 
-| Feld | Bedeutung |
+Tokens are weighted as in `costs`. Duplicate entries
+(same `message.id` and `requestId`) count once, answers with the model `<synthetic>` not at all. A subagent is
+an entry with `isSidechain` or from a file under `subagents/`.
+
+| Field | Meaning |
 |---|---|
-| `generated_at`, `since` | Ende und Anfang des Zeitraums (Unix-Sekunden) |
-| `window_days` | Länge des Zeitraums, 14 |
-| `files` | gelesene Session-Logs |
-| `total_weighted` | gewichtete Tokens insgesamt |
-| `roles.main`, `roles.subagent` | `weighted`, `share` (Anteil an allen gewichteten Tokens, 0 bis 1) und `families` |
-| `roles.<rolle>.families.<familie>` | `weighted` und `share` je `opus`, `sonnet`, `haiku`, `fable`, `other` (unbekannte ID) oder `unknown` (ohne Modell) |
-| `raw` | rohe Summen je Token-Art (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
+| `generated_at`, `since` | end and start of the period (Unix seconds) |
+| `window_days` | length of the period, 14 |
+| `files` | session logs read |
+| `total_weighted` | weighted tokens in total |
+| `roles.main`, `roles.subagent` | `weighted`, `share` (share of all weighted tokens, 0 to 1) and `families` |
+| `roles.<role>.families.<family>` | `weighted` and `share` per `opus`, `sonnet`, `haiku`, `fable`, `other` (unknown ID) or `unknown` (without a model) |
+| `raw` | raw sums per token kind (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) |
 
-## `costs --compare-baseline`: Vergleich mit der Baseline
+## `costs --compare-baseline`: comparison with the baseline
 
-Stellt die Modellanteile des aktuellen Fensters neben `baseline.json`. Die Rechnung ist dieselbe Funktion wie bei
-`--baseline`, also gleiche Gewichtung, Dedupe und Subagent-Erkennung. Das Fenster ist standardmäßig so lang wie das der
-Baseline (`window_days`, 14), damit gleich lange Zeiträume verglichen werden; `--days N` ändert das (gleiche Prüfung
-wie bei den anderen Kommandos). `--limit`, `--project`, `--branch`, `--baseline` und `--force` gehen nicht dazu
-(Parserfehler, Exit 2): Die Baseline umfasst alle Projekte, ein gefilterter Vergleich wäre schief.
+Puts the model shares of the current window next to `baseline.json`. The computation is the same function as with
+`--baseline`, so the same weighting, dedupe and subagent detection. The window is by default as long as that of the
+baseline (`window_days`, 14), so that periods of equal length are compared; `--days N` changes that (same check
+as with the other commands). `--limit`, `--project`, `--branch`, `--baseline` and `--force` do not go with it
+(parser error, exit 2): The baseline covers all projects, a filtered comparison would be skewed.
 
-Ohne `--json` eine Tabelle je Rolle (Hauptsitzung, Subagenten) mit einer Zeile „gesamt“ und einer je Modellfamilie.
-JSON, dasselbe liefert das MCP-Werkzeug `baseline_compare` (Eingabe `days`):
+Without `--json` a table per role (main session, subagents) with a row "total" and one per model family.
+JSON, the MCP tool `baseline_compare` delivers the same (input `days`):
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `status` | `ok`, `no_baseline` (keine `baseline.json`) oder `invalid_baseline` (Datei unlesbar oder unvollständig); dann steht nur dieses Feld da, das Kommando endet mit Exit 1 |
-| `baseline`, `current` | `generated_at`, `since`, `window_days` der beiden Fenster |
-| `roles.main`, `roles.subagent` | `before`, `now` (Anteil an allen gewichteten Tokens, 0 bis 1, wie in der Baseline), `diff_pp` (Differenz in Prozentpunkten, auf 2 Stellen gerundet) und `families` |
-| `roles.<rolle>.families.<familie>` | `before`, `now`, `diff_pp` je Familie; eine Familie, die nur auf einer Seite vorkommt, steht auf der anderen mit 0 |
+| `status` | `ok`, `no_baseline` (no `baseline.json`) or `invalid_baseline` (file unreadable or incomplete); then only this field is there, the command ends with exit 1 |
+| `baseline`, `current` | `generated_at`, `since`, `window_days` of the two windows |
+| `roles.main`, `roles.subagent` | `before`, `now` (share of all weighted tokens, 0 to 1, as in the baseline), `diff_pp` (difference in percentage points, rounded to 2 places) and `families` |
+| `roles.<role>.families.<family>` | `before`, `now`, `diff_pp` per family; a family that occurs on one side only appears on the other with 0 |
 
-## `mcp`: Server für Agenten
+## `mcp`: server for agents
 
-Nur lesender MCP-Server auf stdio, JSON-RPC 2.0 je Zeile, handgeschrieben mit der Standardbibliothek (ein MCP-SDK
-bräuchte Python 3.10, der Installer sichert nur 3.9 zu). Jedes Werkzeug liefert dasselbe JSON wie das passende
-Kommando:
+Read-only MCP server on stdio, JSON-RPC 2.0 per line, handwritten with the standard library (an MCP SDK
+would need Python 3.10, the installer guarantees only 3.9). Every tool delivers the same JSON as the matching
+command:
 
-| Werkzeug | wie |
+| Tool | how |
 |---|---|
 | `budget_status` | `budget --json` |
-| `rhythm` | Feld `rhythm` von `json` |
-| `costs` | `costs --json [--limit N] [--project PFAD] [--branch BRANCH]` |
+| `rhythm` | field `rhythm` of `json` |
+| `costs` | `costs --json [--limit N] [--project PATH] [--branch BRANCH]` |
 | `baseline_compare` | `costs --compare-baseline --json [--days N]` |
 | `guard_stats` | `guard-stats --json [--days N]` |
-| `reserve` | `budget --reserve N --json` bzw. `--reserve-like BRANCH --json` |
+| `reserve` | `budget --reserve N --json` or `--reserve-like BRANCH --json` |
 
-`reserve` verlangt genau eines von `reserve` und `branch`; ungültige Eingaben kommen als Fehler (`isError`) zurück. `guard_stats` liefert ohne Starts überall 0, `rhythm` kommt auch ohne aktuellen Stand.
-`budget_status` und `reserve` erneuern
-wie `budget --json` den Cache `budget.json`, wenn er veraltet ist; sonst ändert der Server nichts. Die Lesart für Agenten
-steht im Skill `skills/tokentempo/SKILL.md`, eine Kurzfassung schickt der Server bei `initialize` mit
-(`instructions`). Wozu jedes Werkzeug dient, seine Eingaben und Beispiele: [mcp.md](mcp.md). Registrierung: [installation.md](installation.md).
+`reserve` requires exactly one of `reserve` and `branch`; invalid input comes back as an error (`isError`). `guard_stats` delivers 0 everywhere without starts, `rhythm` also comes without a current state.
+`budget_status` and `reserve` renew
+the cache `budget.json` like `budget --json` if it is stale; otherwise the server changes nothing. How agents should read it
+is in the skill `skills/tokentempo/SKILL.md`, a short version is sent by the server on `initialize`
+(`instructions`). What each tool is for, its inputs and examples: [mcp.md](mcp.md). Registration: [installation.md](installation.md).
 
-### `rhythm`: Felder
+### `rhythm`: fields
 
-`null`, solange es weder eigene Messwerte noch Session-Logs gibt. Sonst ein Objekt:
+`null` as long as there are neither own measurements nor session logs. Otherwise an object (the rhythm):
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `matrix` | 7 × 24 Zahlen, `matrix[wochentag][stunde]`, Montag = 0, Stunden in Ortszeit |
-| `days` | Zahl der Kalendertage mit Daten, auf denen die Matrix beruht |
-| `source` | fehlt bei eigenen Messwerten; `"logs"`, wenn der Rhythmus aus den Session-Logs geschätzt ist |
+| `matrix` | 7 × 24 numbers, `matrix[weekday][hour]`, Monday = 0, hours in local time |
+| `days` | number of calendar days with data the matrix rests on |
+| `source` | missing for own measurements; `"logs"` if the rhythm is estimated from the session logs |
 
-Ohne `source` ist eine Zelle der mittlere Anstieg des Wochenverbrauchs in Prozentpunkten in dieser Stunde, je
-Woche gemittelt über die gespeicherten Messwerte (bis zu 70 Tage). Diese Quelle gilt, sobald sie 14 Tage
-abdeckt; vorher nimmt tokentempo die Schätzung aus den Logs, falls es welche gibt. Mit `source: "logs"` ist eine
-Zelle die summierte Aktivität dieser Stunde in relativen Einheiten. Dann sind nur Zellen untereinander
-vergleichbar, nicht mit Prozentpunkten.
+Without `source` a cell is the mean rise of the weekly usage in percentage points in that hour (rounded to two decimals), averaged
+per week over the stored measurements (up to 70 days). This source applies as soon as it covers 14 days;
+before that tokentempo takes the estimate from the logs, if there is one. With `source: "logs"` a
+cell is the summed activity of that hour in relative units (whole number). Then only cells can be compared with each other,
+not with percentage points.
 
-### Feld `costs` in `json`
+### Field `costs` in `json`
 
-`json` enthält unter `costs` den kompakten Kostenbericht der letzten 7 Tage mit höchstens 5 Einträgen je Liste, also
-dasselbe Objekt wie `costs --json --days 7 --limit 5` (Schema oben, mit `features_total`/`features_omitted` und
-`roles_total`/`roles_omitted` für das, was die Kappung weglässt). Es ist derselbe Bericht wie im Abschnitt „Kosten“ der
-Detailansicht, mit denselben Summen (Projektpfad, Branch, Rolle, Modellfamilie, Tokens, kein Nachrichtentext). Der
-Bericht liegt 15 Minuten in `costs-cache.json`; innerhalb dieser Zeit liest `json` die Verläufe nicht neu, die Kosten
-hinken dann bis zu 15 Minuten nach. Scheitert der Bericht (Verläufe oder Cache nicht les- oder schreibbar), steht
-`"costs": null`. Gemessen auf einer Kopie der echten Daten: kalter Cache 3,4 bis 6,2 s, warmer Cache 0,06 s je Aufruf.
+`json` contains under `costs` the compact cost report of the last 7 days with at most 5 entries per list, so
+the same object as `costs --json --days 7 --limit 5` (schema above, with `features_total`/`features_omitted` and
+`roles_total`/`roles_omitted` for what the cut leaves out). It is the same report as in the section "Costs" of the
+detail view, with the same sums (project path, branch, role, model family, tokens, no message text). The
+report lives for 15 minutes in `costs-cache.json`; within that time `json` does not reread the histories, the costs
+then lag by up to 15 minutes. If the report fails (histories or cache not readable or writable),
+`"costs": null` appears. Measured on a copy of the real data: cold cache 3.4 to 6.2 s, warm cache 0.06 s per call.
 
-## `guard-stats`: Rückblick auf die Bremse
+## `guard-stats`: looking back at the guard
 
-Zählt aus `guard-log.jsonl`, wie oft die Bremse bei Subagent-Starts nichts tat, einen Hinweis gab oder nachfragte,
-je angeforderter Modellfamilie und je Lage beim Start. Fenster: `--days N` (Standard 7, höchstens 35, so lange hält
-das Log; Bruchteile erlaubt, ungültige Werte sind ein Parserfehler). Ohne `--json` eine kurze Tabelle (Sprache nach
-der Einstellung `language`), mit `--json` das Schema unten. Liest nur `ts`, `decision`, `family` und `lage` jeder
-Zeile, nie Auftragstext, Sitzung oder Typ. Dasselbe Objekt liefern das MCP-Werkzeug `guard_stats` (Eingabe `days`),
-das Feld `guard_stats` von `json` (Fenster 7 Tage) und der Abschnitt „Bremse“ der Detailansicht.
+Counts from `guard-log.jsonl` how often the guard did nothing, gave a hint or asked at subagent starts,
+per requested model family and per level (`level`) at the start. Window: `--days N` (default 7, at most 35, as long as the
+log is kept; fractions allowed, invalid values are a parser error). Without `--json` a short table (language by
+the setting `language`), with `--json` the schema below. Reads only `ts`, `decision`, `family` and `level` of every
+line, never task text, session or type. The same object is delivered by the MCP tool `guard_stats` (input `days`),
+the field `guard_stats` of `json` (window 7 days) and the section "Guard" of the detail view.
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `version` | Schema, 1 |
-| `window_days`, `max_days` | Länge des Fensters und größtes erlaubtes Fenster (35) |
-| `oldest_ts` | Zeit des ältesten gezählten Starts im Fenster (Unix-Sekunden); `null` ohne Start |
-| `starts` | Zahl der Starts im Fenster |
-| `decisions` | Starts je Entscheidung, immer alle fünf Schlüssel: `none` (nichts), `hint` (Hinweis), `ask` (Rückfrage), `ask_unattended` (Rückfrage ohne Dialog, die als Hinweis ausging), `unbekannt` |
-| `families` | Starts je angeforderter Modellfamilie (`family`; `unknown` heißt: Modell nicht ermittelbar) |
-| `lagen` | Starts je Lage im engsten Fenster beim Start (`lage`; auch `unknown` für ein unbekanntes Budget) |
-| `decision_by_family` | Entscheidung × Familie; nur Entscheidungen mit mindestens einem Start |
+| `version` | schema, 2 |
+| `window_days`, `max_days` | length of the window and largest allowed window (35) |
+| `oldest_ts` | time of the oldest counted start in the window (Unix seconds); `null` without a start |
+| `starts` | number of starts in the window |
+| `decisions` | starts per decision, always all five keys: `none` (nothing), `hint` (hint), `ask` (question), `ask_unattended` (question without a dialog, which went out as a hint), `missing` (field missing in the line) |
+| `families` | starts per requested model family (`family`; `unknown` means: model not determinable) |
+| `levels` | starts per level in the tightest window at the start (`level`; `unknown` means: budget unknown, `missing`: field missing in the line) |
+| `decision_by_family` | decision × family; only decisions with at least one start |
 
-Zeilen aus der Zeit vor dem Feld `decision` zählen unter `unbekannt`, ebenso ein fehlender Wert für `family` oder
-`lage`. Zählt `decisions.unbekannt` noch, stammt es aus Zeilen vor der Umstellung; nach 35 Tagen ist es verschwunden.
-`family` ist die angeforderte Familie (was die Bremse sah), nicht die, in der der Subagent lief.
+Lines from the time before the field `decision` count under `missing`, as does a missing value for `family` or
+`level`. `missing` and the real `unknown` stay separate. If `decisions.missing` still counts, it comes from lines before the change; after 35 days it is gone.
+`family` is the requested family (what the guard saw), not the one the subagent ran in.
 
-Die Zahlen decken nur die Zeit seit dem ältesten Eintrag ab: Das Log hielt bis zur Umstellung nur 7 Tage und führt die
-Entscheidung erst seit ihrer Einführung. `window_days` ist das angefragte Fenster, nicht die Abdeckung; die Abdeckung
-beginnt bei `oldest_ts`.
+The numbers cover only the time since the oldest entry: Until the change the log kept only 7 days and has recorded the
+decision only since its introduction. `window_days` is the requested window, not the coverage; the coverage
+begins at `oldest_ts`.
 
-## `pruefstand`: wie genau hätte jede Regel getroffen
+## `benchmark`: how well would each rule have hit
 
-Rechnet auf den gemessenen Wochen und den Session-Logs nach, wie gut jede Regel der Wochenprognose zu den Stunden 24
-bis 156 getroffen hätte, ohne Blick nach vorn (Verfahren: [prognose.md](prognose.md)). Ohne `--json` eine Tabelle
-(Sprache nach der Einstellung `language`) mit Fehler je Kandidat und Tag der Prognose, Abdeckung des oberen Rands je
-Starttag (Tag 0 bis 6), Fehler nach Abstand, Hinweis und Sprunganteil; mit `--json` das Objekt unten. Keine
-Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe Objekt einmal am Tag nach
-`pruefstand.json` im Datenordner, nur Zahlen. Neue Felder sind optional, ein Leser ignoriert Unbekanntes.
+The [benchmark](../GLOSSARY.md#benchmark) recomputes on the measured weeks and the session logs how well each rule of the week forecast would have hit at hours 24
+to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--json` a table
+(language by the setting `language`) with the error per candidate and forecast day, coverage of the upper edge per
+start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
+time limit, under a second on real data. The collector writes the same object once a day to
+`benchmark.json` in the data folder, numbers only. New fields are optional, a reader ignores the unknown.
 
-| Feld | Bedeutung |
+| Field | Meaning |
 |---|---|
-| `bench_version` | Version von Fallbildung und Fehlermaß, 1; die Prognose liest nur diese Version |
-| `generated_at` | Zeit der Rechnung (Unix-Sekunden); die Prognose verwirft Dateien, die mehr als 48 Stunden zurückliegen |
-| `by_distance` | je Abstand `"1"` bis `"7"` (ganze Tage zwischen Start- und Zielstunde, nur Abstände mit Fällen): `e` mittlerer Fehler in Punkten, `n` Zahl der Starttage; nur diese beiden Felder liest `error_for_day`, ein fehlender Abstand heißt `n` = 0 |
-| `candidates` | je Kandidat `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 Werte, Tag 1 bis 6 = Stunde ÷ 24, mittlerer Fehler in Prozent des Endstands), `by_week` (Reset-Zeit als Text, mittlerer Fehler der Woche) und bei `blend`, `share`, `amount`, `linear` zusätzlich `by_day_log` (nur Log-Wochen) |
-| `coverage_by_day` | 7 Werte für Starttag 0 bis 6: Anteil der Fälle, deren gemessener Wert unter dem oberen Rand lag; `null` ohne Fälle |
-| `skipped` | Fälle ohne Vergleichswochen (Mischung nicht berechenbar) |
-| `hint` | `null` oder `{beta, gain, weeks}`: ein anderes β senkt den mittleren Fehler zum Wochenende über mindestens 4 gemessene Wochen um mehr als 2 Punkte |
-| `jump_share` | `total` und `by_week`: Anteil des Verbrauchs, der in Sprüngen von mindestens 2 Punkten zwischen zwei Messungen kam (obere Schätzung für Verbrauch außerhalb von Claude Code) |
+| `bench_version` | version of the case formation and error measure, 1; the forecast reads only this version |
+| `generated_at` | time of the computation (Unix seconds); the forecast discards files that are more than 48 hours old |
+| `by_distance` | per distance `"1"` to `"7"` (whole days between start and target hour, only distances with cases): `e` mean error in points, `n` number of start days; `error_for_day` reads only these two fields, a missing distance means `n` = 0 |
+| `candidates` | per candidate `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 values, day 1 to 6 = hour ÷ 24, mean error in percent of the end value), `by_week` (reset time as text, mean error of the week) and for `blend`, `share`, `amount`, `linear` additionally `by_day_log` (log weeks only) |
+| `coverage_by_day` | 7 values for start day 0 to 6: share of the cases whose measured value was below the upper edge; `null` without cases |
+| `skipped` | cases without comparison weeks (blend not computable) |
+| `hint` | `null` or `{beta, gain, weeks}`: another β lowers the mean error at the week end over at least 4 measured weeks by more than 2 points |
+| `jump_share` | `total` and `by_week`: share of the usage that came in jumps of at least 2 points between two measurements (upper estimate for usage outside Claude Code) |
+| `first_day_by_hour` | 24 entries for hour 1 to 24 of the week: `h`, `e` (mean error of the forecast in percent of the end value, `null` without a value), `n` (weeks with a value), `of` (scored weeks); the value of a week is the blend with a floor as in the forecast (without usage no value); the share value applies only without comparable weeks and from 10 % of the week's time (from hour 17). The forecast does not read the field |
 
 ```json
 {"bench_version": 1, "generated_at": 1796835600,
@@ -416,59 +440,72 @@ Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe 
  "jump_share": {"total": 0.0, "by_week": {"1796230800": 0.0}}}
 ```
 
-Das Beispiel kürzt die Listen. Der Sammler schreibt außerdem `bench_day` (lokaler Tag des letzten Versuchs, vor dem
-Lauf gesetzt), bei einem Fehler `bench_error` und bei mehr als 5 Sekunden Laufzeit `bench_slow` (das Ergebnis wird
-dann verworfen) in `collector.json`.
+The example shortens the lists. The collector also writes `bench_day` (local day of the last attempt, set before the
+run), on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
+discarded) to `collector.json`.
 
-## `doctor`: Einrichtung prüfen
+## `doctor`: checking the setup
 
-Prüft, ob alles verdrahtet ist, was das Budget für Agenten braucht, und schreibt nichts (höchstens legt es, wie jedes Kommando, den leeren Datenordner an). Je Punkt steht ok, Warnung oder
-Fehler, bei Warnung und Fehler dazu ein Satz, was zu tun ist. Exit-Code 0 bei ok und Warnungen, 1 bei mindestens einem
-Fehler. Ohne `--json` eine Tabelle (Sprache nach der Einstellung `language`), mit `--json` ein Objekt mit `version`,
-`status` (der schlechteste Wert) und `checks` (je Punkt `id`, `status`, `code`, `message`, bei Warnung und Fehler `fix`). Kann ein Punkt seine Dateien nicht lesen (Rechte, unbrauchbarer Inhalt), steht er auf Fehler mit `code` `unreadable` und einem allgemeinen Text ohne Inhalt der Datei; die anderen Punkte laufen weiter.
+Checks whether everything is wired up that the budget for agents needs, and writes nothing (at most it creates, like every command, the empty data folder). Per item it shows ok, warning or
+error, and for warning and error a sentence on what to do. Exit code 0 for ok and warnings, 1 for at least one
+error. Without `--json` a table (language by the setting `language`), with `--json` an object with `version`,
+`status` (the worst value) and `checks` (per item `id`, `status`, `code`, `message`, for warning and error `fix`). If an item cannot read its files (permissions, unusable content), it is on error with `code` `unreadable` and a general text without the file's contents; the other items continue.
 
-| `id` | Geprüft | Fehler | Warnung |
+| `id` | Checked | Error | Warning |
 |---|---|---|---|
-| `hook` | `hooks.PreToolUse` in `settings.json` hat einen Eintrag mit Matcher `Agent`, der `tokentempo guard` mit dem Pfad des installierten Programms aufruft (ein Matcher `*` zählt nicht) | `settings.json` fehlt oder ist unlesbar, kein solcher Hook, Programm fehlt oder ist nicht ausführbar | Hook ruft einen anderen Pfad auf |
-| `permission` | `permissions.allow` enthält `budget --json` des Programms | | fehlt |
-| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (Bereich `user` oder `project`) | | nicht registriert |
-| `guard` | `agent_guard_enabled` | | aus (Absicht, deshalb keine Fehlermeldung) |
-| `budget` | `budget.json` vorhanden und frisch (`stale_after_minutes`) | | fehlt oder veraltet |
-| `statusline` | `statusLine.command` ruft tokentempo auf (eine verkettete frühere Statusline steht in `config.json`) | | ruft es nicht auf |
-| `skill` | `skills/tokentempo` im Claude-Ordner ist ein gültiger Link | | fehlt oder zeigt ins Leere |
-| `log` | Zeitpunkt des letzten Eintrags in `guard-log.jsonl` | | Hook eingetragen und Bremse an, aber kein Eintrag seit der letzten Änderung von `settings.json` |
+| `hook` | `hooks.PreToolUse` in `settings.json` has an entry with the matcher `Agent` that calls `tokentempo guard` with the path of the installed program (a matcher `*` does not count) | `settings.json` missing or unreadable, hook entered but program missing or not executable | no such hook (the guard is optional), hook calls another path |
+| `permission` | `permissions.allow` contains `budget --json` of the program | | missing |
+| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (scope `user` or `project`) | | not registered |
+| `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |
+| `budget` | `budget.json` present and fresh (`stale_after_minutes`) | | missing or stale |
+| `statusline` | `statusLine.command` calls tokentempo (a chained earlier statusline is in `config.json`) | | does not call it |
+| `skill` | `skills/tokentempo` in the Claude folder is a valid link | | missing or points nowhere |
+| `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 
-Ordner `~/.claude` und `~/.claude.json` folgen `CLAUDE_CONFIG_DIR`. Die Warnung beim Log heißt: Ein neu eingetragener
-Hook wirkt erst in neu gestarteten Claude-Code-Sitzungen; eine Sitzung, die vorher lief, startet Subagenten ohne Bremse.
+The folder `~/.claude` and `~/.claude.json` follow `CLAUDE_CONFIG_DIR`. The warning for the log means: A newly entered
+hook takes effect only in newly started Claude Code sessions; a session that ran before starts subagents without the guard.
 
-## `guard`: Bremse für Subagenten
+## `guard`: guard for subagents
 
-Liest das Hook-JSON von Claude Code (PreToolUse, Werkzeug `Agent`) von stdin und gibt nichts, einen Hinweis
-(`additionalContext`) oder eine Rückfrage (`permissionDecision: ask`) aus. Es setzt nie ein Modell und verbietet
-nie. Jeder Fehler endet still mit Exit 0, auch eine kaputte Installation.
+Reads the hook JSON from Claude Code (PreToolUse, tool `Agent`) from stdin and prints nothing, a hint
+(`additionalContext`) or a question (`permissionDecision: ask`). It never sets a model and never
+forbids. Every error ends silently with exit 0, also a broken installation.
 
-| Lage im engsten Fenster | Wirkung |
+| Level in the tightest window | Effect |
 |---|---|
-| unbekannt, Woche noch zu früh, oder `agent_guard_enabled` aus | nichts (in einer frühen Woche zählt nur ein erreichtes Limit) |
-| Prognose ≥ 90 %, nicht knapp | Hinweis |
-| knapp und (teures Modell oder schon `agent_parallel_threshold` Subagenten laufen) | Rückfrage |
-| knapp, sonst | Hinweis |
-| ein Fenster am Limit | Rückfrage mit Begründung |
+| unknown, week still too early, or `agent_guard_enabled` off | nothing (in an early week only a reached limit counts) |
+| forecast ≥ 90 %, not tight | hint |
+| tight and (expensive model or `agent_parallel_threshold` subagents already running) | question |
+| tight, otherwise | hint |
+| a window at the limit | question with a reason |
 
-**Teures Modell:** jede ermittelte Familie außer `haiku` und `sonnet`, also `opus`, `fable` und `other` (eine fremde
-oder neue Modell-ID). Ist das Modell nicht ermittelbar (`unknown`), wirken nur Limit und Zahl paralleler Läufe.
-Die Bremse hängt bewusst nicht von `decision_allowed` ab: Sie richtet sich nach dem knapperen Fenster, und ein
-erreichtes Limit oder eine knappe Lage fragt auch bei geringer Konfidenz.
+**Expensive model:** every determined family except `haiku` and `sonnet`, so `opus`, `fable` and `other` (a foreign
+or new model ID). If the model cannot be determined (`unknown`), only the limit and the number of parallel runs take effect.
+The guard deliberately does not depend on `decision_allowed`: It follows the tighter window, and a
+reached limit or a tight level asks even with low confidence.
 
-Ohne Dialog (`claude -p`) wird aus der Rückfrage ein Hinweis mit der Aufforderung, vor dem Start nachzufragen.
+Without a dialog (`claude -p`) the question becomes a hint with the request to ask before the start.
 
-**Modell des Starts:** `model` im Aufruf, sonst `model:` aus der Rollendatei (erst `.claude/agents/<typ>.md` im
-Projektordner aus `CLAUDE_PROJECT_DIR`, dann `~/.claude/agents/<typ>.md`), sonst eingebaute Typen (`Explore` = Haiku; `general-purpose`, `Plan`,
-`claude-code-guide` erben). Erben heißt: Modell der Hauptsitzung, letzter Eintrag im Transkript außer
-`<synthetic>`. Bleibt es offen (etwa Plugin-Typen), wirken nur Limit und parallele Läufe.
+**Model of the start:** `model` in the call, otherwise `model:` from the role file (first `.claude/agents/<type>.md` in the
+project folder from `CLAUDE_PROJECT_DIR`, then `~/.claude/agents/<type>.md`), otherwise built-in types (`Explore` = Haiku; `general-purpose`, `Plan`,
+`claude-code-guide` inherit). Inheriting means: model of the main session, last entry in the transcript except
+`<synthetic>`. If it stays open (such as plugin types), only the limit and parallel runs take effect.
 
-**Laufende Subagenten:** `subagents/agent-*.meta.json` der Sitzung ohne `finished: true`, deren Transkript in den
-letzten 10 Minuten geschrieben wurde, plus Starts aus `guard-log.jsonl` der letzten 60 Sekunden ohne
-`meta.json`. Zählen, Entscheiden und Anhängen laufen in einem Abschnitt unter einer Dateisperre, damit parallele Starts
-einer Nachricht einander sehen; die Zeile eines Starts entsteht erst mit der Entscheidung und trägt sie als `decision`.
-`guard-log.jsonl` hält 35 Tage (Zeit, Sitzung, `toolUseId`, Typ, Modell, Familie, Lage, Faktor, Entscheidung).
+**Running subagents:** `subagents/agent-*.meta.json` of the session without `finished: true` whose transcript was written in the
+last 10 minutes, plus starts from `guard-log.jsonl` of the last 60 seconds without
+`meta.json`. Counting, deciding and appending run in one section under a file lock, so that parallel starts
+in one message see each other; the line of a start comes into being only with the decision and carries it as `decision`.
+`guard-log.jsonl` keeps 35 days (time, session, `toolUseId`, type, model, family, `level`, factor, decision).
+
+### Measured for the guard
+
+Claude Code 2.1.333, 30 Nov 2026, one run per row with a test hook in a throwaway directory.
+
+| Question | Result |
+|---|---|
+| `ask` with `bypassPermissions`, interactive | dialog appears with the reason ("Hook PreToolUse:Agent requires confirmation …"), options Yes / Yes and don't ask again / No |
+| `ask` in `claude -p` (also with `bypassPermissions`) | no dialog, the start is rejected; the model sees the reason |
+| Detectable without a dialog? | hook environment: `CLAUDE_CODE_SESSION_ATTENDED=0` and `CLAUDE_CODE_ENTRYPOINT=sdk-cli` in `claude -p`, interactive `1` and `cli`. The guard checks `CLAUDE_CODE_SESSION_ATTENDED` |
+| `additionalContext` from PreToolUse | reaches the model, the agent starts normally |
+| Project role file before user role file | the project file wins: `.claude/agents/locate.md` in the project covered `~/.claude/agents/locate.md` (answer and model from the project file) |
+| OMP through the bridge | the bridge passes only Bash, eval, Write and Edit on to fixed hooks, no Agent event: under OMP the guard does not run. If the bridge gets a mapping, the model counts as unknown: Then only the limit and the number of parallel runs take effect |

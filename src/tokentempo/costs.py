@@ -4,7 +4,7 @@ feature (branch) and per agent role.
 Uses the same reader as the session scan (``sessionlogs.unique_usage``): weighted tokens
 with cache reads at 0.1, plus raw sums per token kind. The role of a subagent comes from its
 ``meta.json`` (``agentType``, ``toolUseId``) and the budget guard log (type, requested family,
-``lage``, ``factor``). Message contents and task texts are never read.
+``level``, ``factor``). Message contents and task texts are never read.
 """
 
 from __future__ import annotations
@@ -28,9 +28,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 100000
 # Branches that carry no feature work; their costs go to one line.
 NO_FEATURE_BRANCHES = ("main", "master", "HEAD")
-NO_FEATURE = "ohne Feature"
-NO_BRANCH = "ohne Branch"
-UNKNOWN_ROLE = "unbekannt"
+UNKNOWN_ROLE = "unknown"
 FAMILIES = ("opus", "sonnet", "haiku", "fable")
 # Fewer measured features are no basis for estimating the share of another one.
 MIN_FEATURES = 5
@@ -193,21 +191,31 @@ def _bucket() -> Dict[str, Any]:
     return {"weighted": 0.0, "raw": _zero_raw()}
 
 
-def _feature_label(branch: Optional[str]) -> Tuple[str, str]:
-    """(kind, label): a feature branch, shared branches as 'ohne Feature', no branch as 'ohne Branch'."""
+def _feature_label(branch: Optional[str]) -> Tuple[str, Optional[str]]:
+    """(kind, branch): the branch of a feature item; shared branches and no branch carry none, only their kind."""
     if not branch:
-        return "no_branch", NO_BRANCH
+        return "no_branch", None
     if branch in NO_FEATURE_BRANCHES:
-        return "no_feature", NO_FEATURE
+        return "no_feature", None
     return "feature", branch
 
 
 def _families(buckets: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    return {fam: _rounded(b) for fam, b in sorted(buckets.items())}
+    return {fam: _totals(b) for fam, b in sorted(buckets.items())}
 
 
-def _rounded(bucket: Dict[str, Any]) -> Dict[str, Any]:
-    return {"weighted": round(bucket["weighted"], 1), "raw": bucket["raw"]}
+def _totals(bucket: Dict[str, Any]) -> Dict[str, Any]:
+    return {"weighted": bucket["weighted"], "raw": bucket["raw"]}
+
+
+def _whole(value: Any) -> Any:
+    """``value`` with every ``weighted`` and ``total_weighted`` rounded to a whole number."""
+    if isinstance(value, dict):
+        return {key: round(item) if key in ("weighted", "total_weighted") else _whole(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_whole(item) for item in value]
+    return value
 
 
 def _guard_log() -> Dict[str, Dict[str, Any]]:
@@ -219,7 +227,7 @@ def _agent_role(path: Optional[Path], log: Dict[str, Dict[str, Any]],
                 cache: Dict[Path, Tuple[str, Dict[str, Any]]]) -> Tuple[str, Dict[str, Any]]:
     """(role, start) of a subagent transcript from its meta.json (agentType, toolUseId) and the guard-log.
 
-    ``start`` holds ``lage``, requested ``family`` and ``factor`` of the logged start (empty without one).
+    ``start`` holds ``level``, requested ``family`` and ``factor`` of the logged start (empty without one).
     The description in meta.json is the task text and is never read.
     """
     if path is None or "subagents" not in path.parts:
@@ -233,7 +241,7 @@ def _agent_role(path: Optional[Path], log: Dict[str, Dict[str, Any]],
     start: Dict[str, Any] = {}
     if started:
         factor = started.get("factor")
-        start = {"lage": nonempty_str(started.get("lage")), "family": nonempty_str(started.get("family")),
+        start = {"level": nonempty_str(started.get("level")), "family": nonempty_str(started.get("family")),
                  "factor": factor if isinstance(factor, (int, float)) and not isinstance(factor, bool) else None}
     cache[path] = (role or UNKNOWN_ROLE, start)
     return cache[path]
@@ -261,8 +269,11 @@ def resolve_project(project: str) -> str:
 
 def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
            days: float = REPORT_DAYS, project: Optional[str] = None,
-           branch: Optional[str] = None) -> Dict[str, Any]:
+           branch: Optional[str] = None, rounded: bool = True) -> Dict[str, Any]:
     """Weighted and raw tokens per project and branch (split by main/subagent and model family) and per role.
+
+    Weighted tokens come out as whole numbers; with ``rounded=False`` they stay exact, for callers that sum
+    them and round once.
 
     ``project`` (the directory or anything inside or around it, as for the estimate) and ``branch`` keep only
     the matching entries; every sum, including the totals, is over those.
@@ -271,7 +282,7 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     since = current - days * 86400
     log = _guard_log()
     cache: Dict[Path, Tuple[str, Dict[str, Any]]] = {}
-    features: Dict[Tuple[Optional[str], str], Dict[str, Any]] = {}
+    features: Dict[Tuple[Optional[str], str, Optional[str]], Dict[str, Any]] = {}
     roles: Dict[Tuple[str, str], Dict[str, Any]] = {}
     whole = _bucket()
     by_family: Dict[str, Dict[str, Any]] = {}
@@ -286,7 +297,8 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
             continue
         family = model_family(entry.model)
         kind, label = _feature_label(entry.branch)
-        feature = features.setdefault((entry.project, label), {
+        # Keyed by kind as well: with no branch name, no_feature and no_branch would fall together.
+        feature = features.setdefault((entry.project, kind, label), {
             "project": entry.project, "feature": label, "kind": kind, "total": _bucket(),
             "main": {"total": _bucket(), "families": {}}, "subagent": {"total": _bucket(), "families": {}}})
         part = feature["subagent" if entry.sidechain else "main"]
@@ -296,12 +308,12 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
         if entry.sidechain:
             role, start = _agent_role(entry.path, log, cache)
             slot = roles.setdefault((role, family), {"role": role, "family": family, **_bucket(), "agents": set(),
-                                                       "lagen": {}, "requested": {}, "factors": []})
+                                                       "levels": {}, "requested": {}, "factors": []})
             _add(slot, entry)
             first_line = entry.path is not None and entry.path not in slot["agents"]
             slot["agents"].add(entry.path)
             if first_line:  # the start is counted once per transcript, not per response
-                for field, counts in (("lage", slot["lagen"]), ("family", slot["requested"])):
+                for field, counts in (("level", slot["levels"]), ("family", slot["requested"])):
                     if start.get(field):
                         counts[start[field]] = counts.get(start[field], 0) + 1
                 if start.get("factor") is not None:
@@ -314,24 +326,25 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
     feature_list = []
     for feature in sorted(features.values(), key=lambda f: -f["total"]["weighted"]):
         item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
-                **_rounded(feature["total"])}
+                **_totals(feature["total"])}
         for name in ("main", "subagent"):
             part = feature[name]
-            item[name] = {**_rounded(part["total"]),
-                          "families": {fam: _rounded(b) for fam, b in sorted(part["families"].items())}}
+            item[name] = {**_totals(part["total"]),
+                          "families": {fam: _totals(b) for fam, b in sorted(part["families"].items())}}
         feature_list.append(item)
     role_list = []
     for slot in sorted(roles.values(), key=lambda slot: -slot["weighted"]):
         role_list.append({"role": slot["role"], "family": slot["family"], "agents": len(slot["agents"]),
-                          **_rounded(slot), "lagen": dict(sorted(slot["lagen"].items())),
+                          **_totals(slot), "levels": dict(sorted(slot["levels"].items())),
                           "requested": dict(sorted(slot["requested"].items())),
                           "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
-    return {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
-            "files": len(log_files), "total_weighted": round(whole["weighted"], 1), "raw": whole["raw"],
-            "families": _families(by_family),
-            "main": {**_rounded(by_part["main"]), "families": _families(part_families["main"])},
-            "subagent": {**_rounded(by_part["subagent"]), "families": _families(part_families["subagent"])},
-            "features": feature_list, "roles": role_list}
+    result = {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
+              "files": len(log_files), "total_weighted": whole["weighted"], "raw": whole["raw"],
+              "families": _families(by_family),
+              "main": {**_totals(by_part["main"]), "families": _families(part_families["main"])},
+              "subagent": {**_totals(by_part["subagent"]), "families": _families(part_families["subagent"])},
+              "features": feature_list, "roles": role_list}
+    return _whole(result) if rounded else result
 
 
 def limited(data: Dict[str, Any], limit: int = DEFAULT_LIMIT, project: Optional[str] = None,
@@ -364,7 +377,7 @@ def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = No
                   cwd: Optional[str] = None) -> Dict[str, Any]:
     """Weighted tokens of one feature branch from a ``report``, and how many features were measured.
 
-    A feature counts as measured if it is a branch item (kind ``feature``, not "ohne Feature"/"ohne Branch")
+    A feature counts as measured if it is a branch item (kind ``feature``, not ``no_feature``/``no_branch``)
     with tokens in the window, in any project. ``status``: ``no_basis`` below ``MIN_FEATURES``,
     ``branch_not_found`` (also: not in the given project), ``ambiguous`` (branch in several projects, none given
     and none contains the working directory), else ``ok`` with the sum over the matching projects.
@@ -387,7 +400,7 @@ def feature_basis(data: Dict[str, Any], branch: str, project: Optional[str] = No
     if not found:
         result["status"] = "branch_not_found"
         return result
-    result["weighted"] = round(sum(f["weighted"] for f in found), 1)
+    result["weighted"] = round(sum(f["weighted"] for f in found))
     result["projects"] = sorted({f["project"] for f in found if f["project"]})
     return result
 
@@ -415,11 +428,11 @@ def format_table(data: Dict[str, Any], t: Translator) -> str:
     lines += ["", t("costs.roles_title")]
     rows = [[t("costs.unknown_role") if r["role"] == UNKNOWN_ROLE else r["role"], r["family"], str(r["agents"]),
              t.integer(r["weighted"]),
-             ", ".join(f"{k} {v}" for k, v in r["lagen"].items()) or "-",
+             ", ".join(f"{k} {v}" for k, v in r["levels"].items()) or "-",
              ", ".join(f"{k} {v}" for k, v in r["requested"].items()) or "-",
              t.number(r["factor_median"], 4, trim=True)]
             for r in data["roles"]]
-    header = [t(key) for key in ("costs.role", "costs.model", "costs.runs", "costs.weighted", "costs.lage",
+    header = [t(key) for key in ("costs.role", "costs.model", "costs.runs", "costs.weighted", "costs.level",
                                  "costs.requested", "costs.factor")]
     lines += table_lines(header, rows, t)
     lines += _more(data.get("roles_omitted", 0), t)
@@ -431,7 +444,7 @@ def _more(omitted: int, t: Translator) -> List[str]:
 
 
 def feature_name(feature: Dict[str, Any], t: Translator) -> str:
-    """The branch, or a translated name for the lines that carry no feature (JSON keeps the German labels)."""
+    """The branch, or a translated name for the lines that carry no feature (JSON carries only the kind)."""
     return {"no_feature": t("costs.no_feature"), "no_branch": t("costs.no_branch")}.get(feature["kind"],
                                                                                          feature["feature"])
 

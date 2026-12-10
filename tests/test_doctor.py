@@ -280,7 +280,7 @@ class ReportTests(DoctorTestCase):
         paths.guard_log_file().write_text(json.dumps({"ts": 1e300}) + "\n", encoding="utf-8")
         data = json.loads(app.doctor(as_json=True, home=self.home, now=self.now)[1])
         self.assert_unreadable(data, "log")
-        self.assertNotIn("1e", json.dumps(data))
+        self.assertNotIn("e+300", json.dumps(data))  # the number itself; temp paths can hold "1e"
         paths.config_file().write_text(json.dumps({"language": "de"}), encoding="utf-8")
         self.assertIn("Nicht lesbar", app.doctor(home=self.home, now=self.now)[1])
 

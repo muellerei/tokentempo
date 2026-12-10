@@ -93,3 +93,17 @@ test("sample data follows the contract: new names, whole weighted tokens, no fea
   assert.ok(sample.costs.roles.every(r => r.role !== "unbekannt"));
   assert.doesNotThrow(() => { guardSection(sample.guard_stats); costsSection(sample.costs); });
 });
+
+// The sample rhythm matrix is synthetic: hour profile times weekday factor, two decimals.
+// Night is quiet, the day busy, Saturday and Sunday lighter. Rows are Monday to Sunday.
+const HOUR_PROFILE = [0.1, 0.05, 0, 0, 0, 0, 0.1, 0.3, 0.7, 1.0, 1.2, 1.1, 0.8, 1.0, 1.3, 1.4, 1.2, 1.0, 0.7, 0.5, 0.4, 0.3, 0.2, 0.1];
+const WEEKDAY_FACTOR = [1.0, 1.0, 1.0, 1.0, 0.9, 0.4, 0.3];
+
+test("sample-data: rhythm matrix is the synthetic formula, not real usage", () => {
+  const m = html.match(/<script type="application\/json" id="sample-data">(.*?)<\/script>/s);
+  assert.ok(m, "sample-data not found in index.html");
+  const rhythm = JSON.parse(m[1]).rhythm;
+  const expected = WEEKDAY_FACTOR.map(f => HOUR_PROFILE.map(h => Math.round(h * f * 100) / 100));
+  assert.deepEqual(rhythm.matrix, expected);
+  assert.ok(rhythm.days >= 14, "the chart needs at least 14 days to draw");
+});

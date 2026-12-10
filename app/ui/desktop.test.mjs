@@ -333,7 +333,9 @@ test("index.html: the removed /usage probe has no call, checkbox or source label
 });
 
 test("index.html: setup hint is the terminal command without a button", () => {
-  assert.ok(html.includes("bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar"));
+  assert.ok(html.includes("./install.sh --no-swiftbar"));
+  assert.ok(html.includes("<pre>./install.sh --no-swiftbar</pre>"), "the command runs in the cloned folder, without a path");
+  assert.ok(html.includes("docs/installation.md"), "points to the installation doc");
   assert.ok(!html.includes('id="installBtn"'));
 });
 

@@ -5,6 +5,7 @@ Every hit of `git grep -n TokenTempo` must match an entry of ALLOWED
 each entry with the reason it is allowed.
 """
 
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -70,6 +71,19 @@ class NamingTest(unittest.TestCase):
                   if f != "tests/test_naming.py" and not any(p == f and s in r for p, r in hits)]
         self.assertEqual(unused, [], "remove entries that no longer match")
 
+
+class FixedPathTest(unittest.TestCase):
+    # A home folder other than the placeholder /Users/x/, or a folder below ~/Documents, names a developer machine.
+    PATTERN = r"/Users/[A-Za-z0-9._-]+/|(~|\$HOME)/Documents/"
+    PLACEHOLDERS = {"/Users/x/"}
+
+    def test_no_machine_specific_paths_in_tracked_files(self):
+        if shutil.which("git") is None or not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        done = subprocess.run(["git", "grep", "-n", "-o", "-E", self.PATTERN], cwd=ROOT, capture_output=True, text=True)
+        self.assertIn(done.returncode, (0, 1), done.stderr)
+        hits = [line for line in done.stdout.splitlines() if line.split(":", 2)[2] not in self.PLACEHOLDERS]
+        self.assertEqual(hits, [], "no path of a developer machine in tracked files; say what to run in the cloned folder")
 
 if __name__ == "__main__":
     unittest.main()

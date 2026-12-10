@@ -8,10 +8,10 @@
 
 ## Kern installieren oder aktualisieren
 
-Im Terminal (nicht aus der App heraus, macOS schützt den Dokumente-Ordner):
+Im Terminal, im geklonten Ordner (nicht aus der App heraus, macOS schützt den Dokumente-Ordner):
 
 ```bash
-bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar
+./install.sh --no-swiftbar
 ```
 
 Das Skript kopiert den Kern nach `~/Library/Application Support/tokentempo/app`, legt `bin/tokentempo` an, baut den Kaltstart aus den Session-Logs, plant den Sammler (launchd) ein und trägt die Statusline in `~/.claude/settings.json` ein (mit Sicherung `.bak-tokentempo`, bestehende Statusline wird verkettet). Nach jeder Änderung am Kern erneut ausführen.
@@ -92,9 +92,11 @@ doppelte Mitteilungen und doppelte Abfragen.
 
 ## Deinstallation
 
+Im geklonten Ordner:
+
 ```bash
-bash ~/Documents/muellerei/tokentempo/uninstall.sh          # Daten bleiben
-bash ~/Documents/muellerei/tokentempo/uninstall.sh --purge  # alles löschen
+./uninstall.sh          # Daten bleiben
+./uninstall.sh --purge  # alles löschen
 ```
 
 `uninstall.sh` beendet eine laufende Mac-App, entfernt, was `install.sh` angelegt hat, und immer das Login-Item der Mac-App

@@ -470,7 +470,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const BADGE_MODES = { off: "Aus", alert: "Nur bei Handlungsbedarf", arrow: "Nur Pfeil", full: "Pfeil und Prozent" };
   const TRAY_PARTS = { arrow: "Richtungspfeil", used: "Verbrauch", forecast: "Prognose beim Reset", five: "5-Stunden-Wert (wenn vorhanden)" };
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "21";
+  const APP_VERSION = "22";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";
@@ -762,8 +762,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   async function start() {
     if (!(await desktop.coreInstalled())) {
-      showSetup(`<h1>Einrichtung</h1><p class="note">TokenTempo braucht einmal den kleinen Datenkern auf deinem Mac. Führe im Terminal diesen Befehl aus: Er kopiert den Kern nach „Application Support“, plant den Hintergrund-Sammler ein und trägt die Statusline in <span class="num">~/.claude/settings.json</span> ein (vorher mit Sicherung). Eine vorhandene Statusline bleibt erhalten. Öffne die App danach neu.</p>
-        <pre>bash ~/Documents/muellerei/tokentempo/install.sh --no-swiftbar</pre>`);
+      showSetup(`<h1>Einrichtung</h1><p class="note">TokenTempo braucht einmal den kleinen Datenkern auf deinem Mac. Führe im Terminal diesen Befehl aus: Er kopiert den Kern nach „Application Support“, plant den Hintergrund-Sammler ein und trägt die Statusline in <span class="num">~/.claude/settings.json</span> ein (vorher mit Sicherung). Eine vorhandene Statusline bleibt erhalten. Öffne die App danach neu. Den Befehl führst du im geklonten Ordner aus; Einzelheiten stehen in <span class="num">docs/installation.md</span>.</p>
+        <pre>./install.sh --no-swiftbar</pre>`);
       render(SAMPLE, { banner: "Beispieldaten. Nach der Einrichtung und einem Neustart der App erscheinen hier deine echten Werte." });
       return;
     }

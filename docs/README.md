@@ -2,7 +2,7 @@
 
 tokentempo zeigt auf dem Mac, wie viel von deinem Claude-Wochenlimit (und, falls vorhanden, vom 5-Stunden-Fenster) verbraucht ist, im Verhältnis zur verstrichenen Zeit. Es sagt voraus, wo du beim Reset landest, und gibt eine Richtung vor: Luft nach oben, im Plan oder bremsen.
 
-Stand: 10.12.2026 · App-Version 18 (Mac-App mit Tauri 2.13.0, Anzeige in den Einstellungen) · Kern in Python (nur Standardbibliothek)
+Mac-App mit Tauri 2.13.0 (die App-Version steht in den Einstellungen der App, im Code `APP_VERSION` in `app/ui/index.html`) · Kern in Python (nur Standardbibliothek)
 
 ## Inhalt
 

@@ -84,6 +84,15 @@ for (const lang of ["de", "en"]) {
     assert.deepEqual([edit.role, edit.label, window.role, window.label, window.closeLabel],
       lang === "de" ? ["editMenu", "Bearbeiten", "windowMenu", "Fenster", "Fenster schließen"]
         : ["editMenu", "Edit", "windowMenu", "Window", "Close window"]);
+    // The entries the system would name by its own language are named by the page.
+    const [app] = page.log.menus.at(-1);
+    const expected = lang === "de"
+      ? { app: ["TokenTempo ausblenden", "Andere ausblenden", "TokenTempo beenden"],
+          edit: ["Widerrufen", "Wiederholen", "Ausschneiden", "Kopieren", "Einsetzen", "Alles auswählen"] }
+      : { app: ["Hide TokenTempo", "Hide Others", "Quit TokenTempo"],
+          edit: ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"] };
+    assert.deepEqual([app.labels.hide, app.labels.hideOthers, app.labels.quit], expected.app);
+    assert.deepEqual(["undo", "redo", "cut", "copy", "paste", "selectAll"].map(k => edit.labels[k]), expected.edit);
   });
 
   test(`${lang}: the notification and the setup hint are in that language`, async () => {

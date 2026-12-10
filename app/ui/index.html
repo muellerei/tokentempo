@@ -802,11 +802,13 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   // macOS menu bar of the app window: settings and refresh, plus the standard Edit and Window menus.
   function setAppMenu() {
     desktop.Menu?.setApplicationMenu([
-      { label: "TokenTempo", submenu: [
+      { label: "TokenTempo", labels: { hide: txt("app.menu.hide"), hideOthers: txt("app.menu.hide_others"), quit: txt("app.menu.quit") }, submenu: [
         { label: txt("app.settings.menu"), click: () => openSettings() },
         { label: txt("refresh"), click: () => refresh(true) },
       ] },
-      { role: "editMenu", label: txt("app.menu.edit") },
+      { role: "editMenu", label: txt("app.menu.edit"), labels: {
+        undo: txt("app.menu.undo"), redo: txt("app.menu.redo"), cut: txt("app.menu.cut"), copy: txt("app.menu.copy"),
+        paste: txt("app.menu.paste"), selectAll: txt("app.menu.select_all") } },
       { role: "windowMenu", label: txt("app.menu.window"), closeLabel: txt("app.menu.close") },
     ]).catch((e) => console.warn("menu", e));
   }

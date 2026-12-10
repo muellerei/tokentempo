@@ -160,6 +160,18 @@ test("Menu.setApplicationMenu passes the titles of the edit and window menu on",
   ]);
 });
 
+test("Menu.setApplicationMenu passes the names of the predefined entries on", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.Menu.setApplicationMenu([
+    { label: "TokenTempo", labels: { hide: "H", quit: "Q" }, submenu: [{ label: "A" }] },
+    { role: "editMenu", label: "E", labels: { undo: "u" } },
+  ]);
+  const items = env.calls[0][1].items;
+  assert.deepEqual(items[0].labels, { hide: "H", quit: "Q" });
+  assert.deepEqual(items[1].labels, { undo: "u" });
+});
+
 test("a rejected Menu.setApplicationMenu keeps the old click targets", async () => {
   let fail = false;
   const env = load(async () => { if (fail) throw "bad"; return null; });

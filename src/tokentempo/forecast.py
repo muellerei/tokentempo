@@ -99,6 +99,7 @@ class Forecast:
     pace_24h: Optional[float] = None
     pace_avg_24h: Optional[float] = None
     typical_now: Optional[float] = None
+    typical_now_estimated: bool = False  # a week behind typical_now has no measurement at this hour
     accuracy: Optional[float] = None
     weeks_of_history: int = 0
     confidence: float = 0.0  # 0..1, grows with every learned week
@@ -204,6 +205,21 @@ BENCH_PRIOR_N = 7   # set, not measured: weight of the table against the measure
 ERROR_BY_DAY = (0.41, 0.17, 0.09, 0.09, 0.09, 0.08)
 
 
+def typical_level(past_levels: Sequence[Sequence[float]], now_h: float) -> Optional[float]:
+    """Mean height of the past weeks at hour `now_h` (S̄), None without past weeks.
+
+    The blend scales by this value and the "usual at this time" tile shows it, so both read one number.
+    """
+    if not past_levels:
+        return None
+    return statistics.mean(_interp(w, now_h) for w in past_levels)
+
+
+def typical_estimated(levels: Sequence[Tuple[int, List[float], int]], now_h: float) -> bool:
+    """Whether a week behind `typical_level` has no measurement at hour `now_h` (the last weeks, like `recent_levels`)."""
+    return any(now_h < entry[2] for entry in levels[-MAX_BLEND_WEEKS:])
+
+
 def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, beta: float = BLEND_BETA,
           target_h: Optional[float] = None) -> Optional[float]:
     """Forecast for `target_h` (default the reset): used plus the typical rest, scaled by the pace so far.
@@ -212,11 +228,11 @@ def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, bet
     one, pure amount ignores how this week runs. The exponent blends both. None without weeks to
     compare or when the typical level so far is too small to scale by.
     """
-    if not past_levels:
+    typical = typical_level(past_levels, now_h)
+    if typical is None:
         return None
     so_far = [_interp(w, now_h) for w in past_levels]
     at_target = [w[-1] if target_h is None else _interp(w, target_h) for w in past_levels]
-    typical = statistics.mean(so_far)
     if typical <= 0 or typical < MIN_SHARE * statistics.mean(w[-1] for w in past_levels):
         return None
     # A week with an early reset ends below where it stood at `now_h`; nothing can end below the present value.
@@ -277,8 +293,9 @@ def lower_edge(used: float, point: float, error: float) -> float:
     return max(used, point - max(MIN_HALF_WIDTH, error))
 
 
-def recent_levels(levels: Sequence[Tuple[int, List[float]]]) -> List[List[float]]:
-    return [level for _, level in levels][-MAX_BLEND_WEEKS:]
+def recent_levels(levels: Sequence[Tuple]) -> List[List[float]]:
+    """The heights of the last weeks; entries are `(resets_at, hourly, ...)`."""
+    return [entry[1] for entry in levels][-MAX_BLEND_WEEKS:]
 
 
 class KnownPast:
@@ -513,7 +530,16 @@ def estimate_log_weeks(log_hours: Optional[Dict[str, object]], window_start: int
 
 def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]], k: Optional[float],
                 start: int) -> List[Tuple[int, List[float]]]:
-    """Height in percent of every past week and hour (169 values, oldest week first).
+    """Height in percent of every past week and hour (169 values, oldest week first)."""
+    return [(resets_at, hourly) for resets_at, hourly, _ in week_levels_sourced(measured, log_hours, k, start)]
+
+
+def week_levels_sourced(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]],
+                        k: Optional[float], start: int) -> List[Tuple[int, List[float], int]]:
+    """`week_levels` with a third value per week: the first hour index its height comes from a measurement.
+
+    0 for a fully measured week, `first_idx` for a late-started one, `WEEK_HOURS + 1` for a week known only
+    from the session logs. Earlier hours are estimated.
 
     Measured hours keep their value. Hours before a late first measurement are scaled to it by the
     week's log activity, else by the learned rhythm. A week without measurement is its log activity
@@ -521,7 +547,7 @@ def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, o
     """
     first_hour, values = log_values(log_hours)
     profile: Optional[List[float]] = None
-    levels: List[Tuple[int, List[float]]] = []
+    levels: List[Tuple[int, List[float], int]] = []
     for week in measured:
         hourly = list(week.hourly)
         if week.first_idx > 0:
@@ -534,10 +560,10 @@ def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, o
             anchor = shape[week.first_idx]
             for h in range(week.first_idx):
                 hourly[h] = week.hourly[week.first_idx] * shape[h] / anchor
-        levels.append((week.resets_at, hourly))
+        levels.append((week.resets_at, hourly, week.first_idx))
     for resets_at, _ in estimate_log_weeks(log_hours, start, k, [w.resets_at for w in measured]):
         offset = (resets_at - WEEK_HOURS * 3600) // 3600 - first_hour
-        levels.append((resets_at, [c * (k or 0.0) for c in cumulative_activity(values, offset)]))
+        levels.append((resets_at, [c * (k or 0.0) for c in cumulative_activity(values, offset)], WEEK_HOURS + 1))
     return sorted(levels)
 
 
@@ -619,10 +645,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if evidence > 0:
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
-    # Every past week with a measured end that also measured this hour speaks for "now".
-    at_now = [w for w in measured if w.end_value > 0 and w.measured_at(now_h)]
     share_value = used / share_now if share_now >= MIN_SHARE else None
-    past_levels = recent_levels(week_levels(measured, log_hours, result.k, start))
+    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
+    past_levels = recent_levels(sourced_levels)
     point: Optional[float] = blend(used, past_levels, now_h)
     if point is None:
         point = share_value
@@ -643,8 +668,8 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.curve = [(h, used + rate * (h - now_h)) for h in grid]
         result.point = result.curve[-1][1]
 
-    if at_now:
-        result.typical_now = share_now * statistics.mean(w.end_value for w in at_now)
+    result.typical_now = typical_level(past_levels, now_h)
+    result.typical_now_estimated = result.typical_now is not None and typical_estimated(sourced_levels, now_h)
     result.accuracy = _backtest(known)
     if result.accuracy is not None:
         result.stage = 3

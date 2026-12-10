@@ -407,7 +407,7 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
         if week.typical_now is not None:
             diff = round(week.used - week.typical_now)
             diff_text = t("compare.same") if diff == 0 else f"{'▲ +' if diff > 0 else '▼ '}{diff} {t('points')}"
-            compare, compare_note = t.pct(week.typical_now), t("compare.diff", diff=diff_text)
+            compare, compare_note = ('~' if week.typical_now_estimated else '') + t.pct(week.typical_now), t("compare.diff", diff=diff_text)
         else:
             compare, compare_note = "-", t("compare.later")
         kpis = [

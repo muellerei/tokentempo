@@ -413,7 +413,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       let cmp = "–", cmpS = "nach der ersten gemessenen Woche";
       if (fc.typical_now != null) {
         const d = Math.round(fc.used - fc.typical_now);
-        cmp = pct(fc.typical_now);
+        cmp = (fc.typical_now_estimated ? "~" : "") + pct(fc.typical_now);
         cmpS = `du: ${d === 0 ? "wie üblich" : `${d > 0 ? "▲ +" : "▼ "}${d} Punkte`}`;
       }
       const kpis = [
@@ -470,7 +470,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const BADGE_MODES = { off: "Aus", alert: "Nur bei Handlungsbedarf", arrow: "Nur Pfeil", full: "Pfeil und Prozent" };
   const TRAY_PARTS = { arrow: "Richtungspfeil", used: "Verbrauch", forecast: "Prognose beim Reset", five: "5-Stunden-Wert (wenn vorhanden)" };
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true };
-  const APP_VERSION = "18";
+  const APP_VERSION = "19";
   let settings = loadSettings();
   // Menu bar item: "active", "prompt", "denied", "unavailable" or "error: ...".
   let trayState = "unknown";

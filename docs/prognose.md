@@ -35,7 +35,7 @@ dem Teil, den sie gemessen hat, und ihr Endstand ist ihre letzte Messung:
 - **Rhythmus:** ab der Stunde ihrer ersten Messung trägt sie bei, mit dem Anteil dieser Stunden als Gewicht (eine
   Woche, die bei Stunde 120 beginnt, zählt etwa 0,29). Für die Stunden davor gilt ihre eigene Claude-Code-Kurve mit
   halbem Gewicht, falls es sie gibt, sonst nichts.
-- **Üblich um diese Zeit:** jede vergangene Woche mit Endstand, die die aktuelle Stunde gemessen hat.
+- **Üblich um diese Zeit:** Mittel der Höhen früherer Wochen zur aktuellen Stunde, gemessen oder aus dem Verlauf geschätzt. Das ist dieselbe Größe `S̄`, mit der die Mischung rechnet (Abschnitt unten).
 - **Mischung:** jede frühere Woche, gemessen oder geschätzt, geht mit ihrer Höhe je Stunde ein. Bei einer spät
   gestarteten Woche gilt vor dem Messbeginn der erste Messwert mal der Log-Anteil dieser Stunden, ohne Log der Anteil
   des Profils.
@@ -48,7 +48,7 @@ und erscheint nirgends. Was die Anzeige ab wann zeigt, gezählt in Wochen, die d
 | Wochen mit Messung | Was erscheint |
 |---|---|
 | 0 | Rhythmus nur aus dem Claude-Code-Verlauf; Band aus Tabelle B (an Log-Wochen gemessen, nicht an deinen Messungen) |
-| 1 | „Üblich um diese Zeit“, sobald diese Woche die aktuelle Stunde gemessen hat; die Woche prägt den Rhythmus, und `k` kommt aus ihren gemessenen Stunden |
+| 1 | „Üblich um diese Zeit“, sobald es frühere Wochen gibt; die Woche prägt den Rhythmus, und `k` kommt aus ihren gemessenen Stunden |
 | ab dem ersten gemessenen Tag | das Band lernt täglich aus deinen Messungen (Prüfstand, siehe unten), ohne Mindestzahl an Wochen |
 | 5 | Treffergenauigkeit `accuracy`, sobald drei dieser Wochen prüfbar sind (gemessen zur Wochenmitte); Stufe 3. Sie steuert das Hochstufen für Agenten und steht nicht in der Anzeige |
 | 8 | keine Woche aus dem Verlauf mehr, nur noch echte Wochen |
@@ -171,7 +171,7 @@ Alles Geschätzte ist sichtbar gekennzeichnet und wird durch echte Messungen ers
    oder Ende der Messung (nicht schraffiert). Gespeichert wird nur bei Änderung, eine Lücke danach heißt also „keine
    Änderung gesehen“. Nur Wochen ganz ohne Messung bleiben geschätzt. Nach etwa 8 Wochen ist nichts mehr geschätzt.
 
-„Üblich um diese Zeit“ zeigt bewusst keine Schätzung, sondern nur echte Werte aus Wochen, die die aktuelle Stunde gemessen haben.
+Die Kachel „Üblich um diese Zeit“ zeigt `S̄`, also denselben Wert, an dem die Mischung die Prognose zu früh sperrt. Kachel und Sperre können so nicht voneinander abweichen. Steckt in dem Mittel eine geschätzte Woche (nur aus dem Verlauf oder vor ihrem Messbeginn rekonstruiert), steht „~“ vor der Zahl, wie bei den früheren Wochen im Verlauf.
 
 ## 5-Stunden-Fenster
 

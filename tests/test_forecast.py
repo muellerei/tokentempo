@@ -7,7 +7,9 @@ from unittest import mock
 from helpers import TempHomeTestCase, WEEK, shaped_week, synthetic_week
 from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM,
                                    WeekHistory, blend, error_for_day, forecast_linear, forecast_week, pace_factor,
-                                   status_for, week_levels)
+                                   status_for, typical_estimated, typical_level, week_levels,
+                                   week_levels_sourced)
+from tokentempo.forecast import _interp, measured_weeks
 from tokentempo.forecast import KnownPast, _backtest_errors
 from tokentempo import forecast as forecast_module, forecasts, paths
 from tokentempo.jsonio import write_json_atomic
@@ -276,11 +278,34 @@ class WeekForecastTests(unittest.TestCase):
             history += self._tail_week(RESET - k * WEEK, from_h, mid if from_h < 84 else None)
         return history
 
-    def test_typical_now_counts_a_late_started_week_that_measured_this_hour(self) -> None:
+    def test_typical_now_is_the_level_the_blend_scales_by(self) -> None:
         now = RESET - WEEK / 2
         window = Window("seven_day", 45.0, RESET)
-        self.assertIsNotNone(forecast_week(window, self._history(60, (40.0,)), now).typical_now)
-        self.assertIsNone(forecast_week(window, self._history(100, (40.0,)), now).typical_now)
+        for from_h in (60, 100):  # the second week only started measuring after this hour: estimated level
+            with self.subTest(from_h=from_h):
+                history = self._history(from_h, (40.0, 60.0))
+                fc = forecast_week(window, history, now)
+                measured = measured_weeks([s for s in history if s[2] < RESET - 1], now)
+                levels = [w for _, w in week_levels(measured, None, None, RESET - WEEK)]
+                expected = typical_level(levels, (now - (RESET - WEEK)) / 3600)
+                self.assertIsNotNone(expected)
+                self.assertAlmostEqual(fc.typical_now, expected, places=6)
+                self.assertAlmostEqual(fc.typical_now, sum(_interp(w, 84) for w in levels) / len(levels), places=6)
+
+    def test_typical_now_is_marked_estimated_only_when_a_week_did_not_measure_this_hour(self) -> None:
+        now = RESET - WEEK / 2
+        window = Window("seven_day", 45.0, RESET)
+        measured = forecast_week(window, self._history(0, (40.0, 60.0)), now)
+        self.assertIsNotNone(measured.typical_now)
+        self.assertFalse(measured.typical_now_estimated)
+        late = forecast_week(window, self._history(100, (40.0, 60.0)), now)
+        self.assertTrue(late.typical_now_estimated)
+        self.assertFalse(forecast_week(window, [], now).typical_now_estimated)
+
+    def test_typical_now_is_none_without_earlier_weeks(self) -> None:
+        now = RESET - WEEK / 2
+        self.assertIsNone(forecast_week(Window("seven_day", 45.0, RESET), [], now).typical_now)
+        self.assertIsNone(typical_level([], 84.0))
 
     def test_band_width_does_not_depend_on_how_much_the_past_weeks_spread(self) -> None:
         now = RESET - WEEK / 2
@@ -384,6 +409,19 @@ class WeekLevelsTests(unittest.TestCase):
         log = _log(self.PAST, 3, lambda h: 1.0)
         measured = [_measured(self.PAST + WEEK, 0.25)]
         self.assertEqual([r for r, _ in week_levels(measured, log, None, RESET - WEEK)], [self.PAST + WEEK])
+
+    def test_sources_tell_which_hours_are_measured(self) -> None:
+        log = _log(self.PAST, 3, lambda h: 1.0)
+        measured = [_measured(self.PAST + WEEK, 0.25), _measured(self.PAST + 2 * WEEK, 0.5, first_idx=100)]
+        sourced = week_levels_sourced(measured, log, 0.5, RESET - WEEK)
+        by_week = {resets_at: known_from for resets_at, _, known_from in sourced}
+        self.assertEqual(by_week[self.PAST + WEEK], 0)
+        self.assertEqual(by_week[self.PAST + 2 * WEEK], 100)
+        self.assertEqual(by_week[self.PAST], 169)   # only from the session log
+        self.assertFalse(typical_estimated(sourced[1:2], 84.0))
+        self.assertTrue(typical_estimated(sourced, 84.0))
+        self.assertFalse(typical_estimated([(1, [0.0], 100)], 100.0))
+        self.assertTrue(typical_estimated([(1, [0.0], 100)], 99.0))
 
     def test_hours_before_the_first_measurement_follow_the_log_share(self) -> None:
         # Activity is 1/h up to hour 50, then nothing until hour 100: share at 50 is half of that at 100.

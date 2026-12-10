@@ -497,6 +497,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "target_now": _json_number(fc.target_now), "limit_at": fc.limit_at,
         "daily_budget": _json_number(fc.daily_budget), "pace_24h": _json_number(fc.pace_24h),
         "pace_avg_24h": _json_number(fc.pace_avg_24h), "typical_now": _json_number(fc.typical_now),
+        "typical_now_estimated": fc.typical_now_estimated,
         "accuracy": _json_number(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
         "confidence": _json_number(fc.confidence), "log_weeks": fc.log_weeks,
         "measured_days": _json_number(fc.measured_days),

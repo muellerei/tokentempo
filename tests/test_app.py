@@ -367,6 +367,29 @@ class OutputTests(TempHomeTestCase):
         self.assertIsNone(week["factor"])
         self.assertIsNotNone(week["point"])
 
+    def test_json_carries_typical_now_estimated(self) -> None:
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK / 2))}), None)
+        week = json.loads(app.export_json(Config(), now))["week"]
+        self.assertIs(week["typical_now_estimated"], False)
+
+    def test_detail_tile_marks_an_estimated_typical_value(self) -> None:
+        from dataclasses import replace
+        from tokentempo.forecast import forecast_week
+        from tokentempo.i18n import Translator
+        from tokentempo.render import render_detail
+        now = time.time()
+        window = Window("seven_day", 40, int(now + WEEK / 2))
+        week = forecast_week(window, [], now)
+        week = replace(week, typical_now=51.0, typical_now_estimated=False)
+        snapshot = Snapshot(int(now), "statusline", {"seven_day": window})
+        t = Translator("de")
+        plain = render_detail(t, snapshot, week, None, None, now)
+        marked = render_detail(t, snapshot, replace(week, typical_now_estimated=True), None, None, now)
+        self.assertIn("51", plain)
+        self.assertNotIn("~51", plain)
+        self.assertIn("~51", marked)
+
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
 

@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TokenTempo",
-  "version": "0.1.0",
   "identifier": "io.github.muellerei.tokentempo",
   "build": { "frontendDist": "../ui" },
   "app": {

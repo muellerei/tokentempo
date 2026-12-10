@@ -1,7 +1,7 @@
 """What ``setup`` owns and how to recognize it: the places, the copy's hashes, the install record, the quoting of
 paths in commands and the three levels at which an entry of a foreign file is "ours".
 
-A leaf module: ``installer`` (which writes all this) and ``doctor`` (which only reads it) both build on it.
+A leaf module: ``installer`` and ``claude_config`` (which write all this) and ``doctor`` (which only reads it) build on it.
 """
 
 from __future__ import annotations
@@ -115,6 +115,11 @@ def copy_matches(origin: Path, copy: Path) -> bool:
 def read_record(lay: Layout) -> Optional[Dict[str, Any]]:
     data = read_json(lay.record, default=None)
     return data if isinstance(data, dict) else None
+
+
+def wrote_of(record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    wrote = record.get("wrote") if record else None
+    return dict(wrote) if isinstance(wrote, dict) else {}
 
 
 # ---------------------------------------------------------------- quoting

@@ -10,23 +10,23 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import json
 import os
 import plistlib
 import re
 import shutil
 import stat
-import subprocess
-import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from . import locking
-from .jsonio import read_json, safe_text, write_atomic, write_json_atomic
-from .ownership import (APP_ID, COPY_PARTS, LABEL, Layout, hashes_of, hook_level, is_guard_command, layout,  # noqa: F401
-                        mcp_level, own_level, quote, read_record, skipped, squote, tree_hashes)
+from .claude_config import (step_guard, step_guard_teardown, step_mcp, step_mcp_teardown, step_skill_link,
+                            step_skill_link_teardown, step_statusline, step_statusline_teardown)
+from .jsonio import safe_text, write_atomic, write_json_atomic
+from .ownership import (APP_ID, COPY_PARTS, LABEL, Layout, hashes_of, layout,  # noqa: F401
+                        quote, read_record, skipped, tree_hashes, wrote_of)
+from .steps import Line, Result, Runner, info, run_command
 
 ADMIN_GID = 80  # macOS group "admin": Homebrew's own folders are group writable for it
 RECORD_VERSION = 1
@@ -35,60 +35,9 @@ UNREGISTER_HINT = ("could not unregister the login item; remove TokenTempo under
                    "Login Items")
 UNREGISTER_SECONDS = 5.0
 
-Runner = Callable[..., Tuple[int, str]]
-
-
-# ---------------------------------------------------------------- output
-
-@dataclass
-class Line:
-    """One output line: ``label: status (detail)``, or ``label: detail status`` for a path (``detail_first``)."""
-
-    label: str
-    status: str
-    detail: str = ""
-    detail_first: bool = False
-
-    @property
-    def text(self) -> str:
-        if not self.label:
-            return self.detail
-        if self.detail_first:
-            return f"{self.label}: {self.detail} {self.status}"
-        return f"{self.label}: {self.status} ({self.detail})" if self.detail else f"{self.label}: {self.status}"
-
-    @property
-    def err(self) -> bool:
-        return self.status in ("warning", "failed")
-
-
-@dataclass
-class Result:
-    lines: List[Line] = field(default_factory=list)
-
-    @property
-    def code(self) -> int:
-        return 1 if any(line.status == "failed" for line in self.lines) else 0
-
-
-def _info(text: str) -> Line:
-    return Line("", "", text)
-
 
 def _done(dry_run: bool, verb: str) -> str:
     return f"would {verb}" if dry_run else "ok"
-
-
-def run_command(cmd: Sequence[str], timeout: float = 30.0) -> Tuple[int, str]:
-    """Run a command and return (exit code, stdout); a missing program is 127, a timeout 124."""
-    try:
-        done = subprocess.run(list(cmd), capture_output=True, text=True, errors="replace", timeout=timeout,
-                              check=False)
-        return done.returncode, done.stdout
-    except subprocess.TimeoutExpired:
-        return 124, ""
-    except OSError:
-        return 127, ""
 
 
 def python_ok(path: str) -> bool:
@@ -218,11 +167,6 @@ def clean_interrupted(target: Path) -> Optional[str]:
 
 # ---------------------------------------------------------------- install record and wrapper
 
-def _wrote(record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    wrote = record.get("wrote") if record else None
-    return dict(wrote) if isinstance(wrote, dict) else {}
-
-
 def _without_time(record: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in record.items() if key != "installed_at"}
 
@@ -270,299 +214,6 @@ def write_executable_atomic(path: Path, text: str) -> bool:
         pass
     write_atomic(path, text, mode=0o755)
     return True
-
-
-# ---------------------------------------------------------------- JSON files of foreign tools (settings, config)
-
-def load_json_file(path: Path) -> Dict[str, Any]:
-    """The object in ``path``; a missing or empty file is ``{}``. Raises ValueError when it is no JSON object."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return {}
-    if not text.strip():
-        return {}
-    data = json.loads(text)
-    if not isinstance(data, dict):
-        raise ValueError("not a JSON object")
-    return data
-
-
-def save_json_file(path: Path, data: Dict[str, Any]) -> bool:
-    """Write atomically, keeping the key order and the file mode; False (file untouched) when nothing changes."""
-    try:
-        if load_json_file(path) == data:
-            return False
-    except (OSError, ValueError):
-        pass
-    try:
-        mode = stat.S_IMODE(path.stat().st_mode)
-    except OSError:
-        mode = 0o644
-    write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", mode=mode)
-    return True
-
-
-def _load_settings(lay: Layout, label: str) -> Tuple[Optional[Dict[str, Any]], Optional[Line]]:
-    """(settings, None), or (None, the failed line) when the file is no JSON object; the caller leaves it alone."""
-    try:
-        return load_json_file(lay.settings), None
-    except (OSError, ValueError):
-        return None, Line(label, "failed", f"{lay.settings} is not a valid JSON object, left unchanged")
-
-
-def _statusline_command(settings: Dict[str, Any]) -> str:
-    line = settings.get("statusLine")
-    command = line.get("command") if isinstance(line, dict) else None
-    return command if isinstance(command, str) else ""
-
-
-def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """Returns the output line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
-    settings, failed = _load_settings(lay, "statusline")
-    if settings is None:
-        return failed, None
-    command = f"{squote(str(lay.wrapper))} statusline"
-    existing = _statusline_command(settings)
-    level = own_level(existing, lay, wrote.get("statusline")) if existing else None
-    if level in (1, 2):
-        return Line("statusline", "unchanged"), (existing if takeover and level == 1 else None)
-    chained = ""
-    verb = "write"
-    if level == 3:
-        verb = "replace"
-    elif existing:
-        chained = existing
-    note = f"chained: {safe_text(chained)}" if chained else ""
-    if dry_run:
-        return Line("statusline", f"would {verb}", note), None
-    try:
-        if chained:
-            config = load_json_file(lay.config)
-            config["chain_statusline_command"] = chained
-            save_json_file(lay.config, config)
-        original = copy.deepcopy(settings)
-        settings["statusLine"] = {"type": "command", "command": command, "padding": 0}
-        if settings != original:
-            if lay.settings.exists():
-                shutil.copy2(lay.settings, lay.settings.with_name(lay.settings.name + ".bak-tokentempo"))
-            save_json_file(lay.settings, settings)
-    except (OSError, ValueError) as exc:
-        return Line("statusline", "failed", safe_text(exc)), None
-    return Line("statusline", "ok", note), command
-
-
-# ---------------------------------------------------------------- hook, MCP server, skill link
-
-HOOK_TIMEOUT = 3
-MCP_NOTE = ("note: the MCP server gives every connected agent the project paths and branch names of your projects "
-            "with token sums (no message content); register with --scope project or local if you do not want that "
-            "for every session")
-
-
-def guard_command(lay: Layout) -> str:
-    """The hook command of ``docs/installation.md``."""
-    return f'B={squote(str(lay.wrapper))}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'
-
-
-def _agent_hooks(settings: Dict[str, Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
-    """(entry, hook) of every command hook in a PreToolUse entry whose matcher names Agent."""
-    hooks = settings.get("hooks")
-    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
-    found = []
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict) or not isinstance(entry.get("matcher"), str):
-            continue
-        if "Agent" not in entry["matcher"].split("|") or not isinstance(entry.get("hooks"), list):
-            continue
-        found += [(entry, hook) for hook in entry["hooks"]
-                  if isinstance(hook, dict) and isinstance(hook.get("command"), str)]
-    return found
-
-
-def _hooks_shape_ok(settings: Dict[str, Any]) -> bool:
-    hooks = settings.get("hooks")
-    return hooks is None or (isinstance(hooks, dict) and isinstance(hooks.get("PreToolUse", []), list))
-
-
-def _backup_settings(lay: Layout) -> None:
-    backup = lay.settings.with_name(lay.settings.name + ".bak-tokentempo")
-    if lay.settings.exists() and not backup.exists():
-        shutil.copy2(lay.settings, backup)
-
-
-def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """Returns the line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
-    settings, failed = _load_settings(lay, "hook")
-    if settings is None:
-        return failed, None
-    if not _hooks_shape_ok(settings):
-        return Line("hook", "failed", f"hooks in {lay.settings} has an unexpected shape, left unchanged"), None
-    found = [(hook, hook_level(hook["command"], lay, wrote.get("hook"))) for _, hook in _agent_hooks(settings)]
-    if any(level in (1, 2) for _, level in found):
-        return Line("hook", "unchanged"), None
-    moved = next((hook for hook, level in found if level == 3), None)
-    verb = "replace" if moved is not None else "write"
-    if dry_run:
-        return Line("hook", f"would {verb}"), None
-    command = guard_command(lay)
-    if moved is not None:
-        moved["command"] = command
-    else:
-        hooks = settings.setdefault("hooks", {})
-        hooks.setdefault("PreToolUse", []).append(
-            {"matcher": "Agent", "hooks": [{"type": "command", "timeout": HOOK_TIMEOUT, "command": command}]})
-    try:
-        _backup_settings(lay)
-        save_json_file(lay.settings, settings)
-    except OSError as exc:
-        return Line("hook", "failed", safe_text(exc)), None
-    return Line("hook", "ok"), command
-
-
-def step_guard_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
-    settings, failed = _load_settings(lay, "hook")
-    if settings is None:
-        return failed
-    wrote = _wrote(record).get("hook")
-    found = [(entry, hook, hook_level(hook["command"], lay, wrote)) for entry, hook in _agent_hooks(settings)]
-    ours = [(entry, hook) for entry, hook, level in found if level in (1, 2)]
-    if not ours:
-        # Nothing equivalent is left; a foreign guard hook that replaced ours is still not ours to touch.
-        changed = bool(wrote) and any(is_guard_command(hook["command"]) for _, hook, _ in found)
-        return Line("hook", "kept", "not ours") if changed else Line("hook", "unchanged")
-    if not wrote:
-        return Line("hook", "kept", "not ours")
-    if dry_run:
-        return Line("hook", "would remove")
-    hooks = settings["hooks"]
-    for entry, hook in ours:
-        entry["hooks"].remove(hook)
-        if not entry["hooks"]:
-            hooks["PreToolUse"].remove(entry)
-    if not hooks["PreToolUse"]:
-        del hooks["PreToolUse"]
-    if not hooks:
-        del settings["hooks"]
-    try:
-        save_json_file(lay.settings, settings)
-    except OSError as exc:
-        return Line("hook", "failed", safe_text(exc))
-    return Line("hook", "ok")
-
-
-def _claude_json_candidates(lay: Layout) -> List[Path]:
-    """Where ``claude mcp add --scope user`` keeps the servers: next to the config dir, else in the home."""
-    home_file = lay.home / ".claude.json"
-    return [lay.claude / ".claude.json", home_file] if lay.claude != lay.home / ".claude" else [home_file]
-
-
-def _mcp_entry(lay: Layout) -> Any:
-    """The user-scope entry ``tokentempo`` of ``mcpServers`` (anything else of the file is never looked at)."""
-    for candidate in _claude_json_candidates(lay):
-        data = read_json(candidate, default=None)
-        servers = data.get("mcpServers") if isinstance(data, dict) else None
-        if isinstance(servers, dict) and "tokentempo" in servers:
-            return servers["tokentempo"]
-    return None
-
-
-def _mcp_add(lay: Layout) -> List[str]:
-    return ["claude", "mcp", "add", "--scope", "user", "tokentempo", "--", str(lay.wrapper), "mcp"]
-
-
-MCP_REMOVE = ["claude", "mcp", "remove", "--scope", "user", "tokentempo"]
-
-
-def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bool]:
-    """Returns the lines and whether setup wrote the entry (for ``wrote``)."""
-    entry = _mcp_entry(lay)
-    level = mcp_level(entry, lay) if entry is not None else None
-    if entry is not None and level is None:
-        return [Line("mcp", "kept", "not ours")], False
-    if level == 1:
-        return [Line("mcp", "unchanged"), _info(MCP_NOTE)], False
-    if runner(["claude", "--version"])[0] == 127:
-        hint = " ".join(_mcp_add(lay))
-        return [Line("mcp", "skipped", f"claude not found in PATH; run: {hint}")], False
-    if dry_run:
-        return [Line("mcp", "would replace" if level == 3 else "would write"), _info(MCP_NOTE)], False
-    if level == 3 and runner(MCP_REMOVE)[0] != 0:
-        return [Line("mcp", "failed", "claude mcp remove failed for the entry at the old place")], False
-    code = runner(_mcp_add(lay))[0]
-    if code != 0:
-        return [Line("mcp", "failed", f"claude mcp add exited with {code}")], False
-    return [Line("mcp", "ok"), _info(MCP_NOTE)], True
-
-
-def step_mcp_teardown(lay: Layout, dry_run: bool, runner: Runner, record: Optional[Dict[str, Any]]) -> Line:
-    entry = _mcp_entry(lay)
-    if entry is None:
-        return Line("mcp", "unchanged")
-    if _wrote(record).get("mcp") is not True or mcp_level(entry, lay) != 1:
-        return Line("mcp", "kept", "not ours")
-    if dry_run:
-        return Line("mcp", "would remove")
-    code = runner(MCP_REMOVE)[0]
-    if code == 127:
-        return Line("mcp", "warning", f"claude not found in PATH; run: {' '.join(MCP_REMOVE)}")
-    return Line("mcp", "ok") if code == 0 else Line("mcp", "failed", f"claude mcp remove exited with {code}")
-
-
-def skill_link_path(lay: Layout) -> Path:
-    return lay.claude / "skills" / "tokentempo"
-
-
-def _link_target(link: Path) -> Optional[str]:
-    try:
-        return os.readlink(link)
-    except OSError:
-        return None
-
-
-def step_skill_link(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """``~/.claude/skills/tokentempo`` is a link to the skill in the copy. Returns the line and the target."""
-    link = skill_link_path(lay)
-    target = str(lay.app / "skills" / "tokentempo")
-    current = _link_target(link)
-    replace = False
-    if current is not None:
-        if current == target:
-            return Line("skill link", "unchanged"), None
-        if current != wrote.get("skill_link"):
-            return Line("skill link", "kept", "not ours"), None
-        replace = True  # ours, from an earlier data folder
-    elif os.path.lexists(link):
-        return Line("skill link", "kept", "not ours"), None
-    if dry_run:
-        return Line("skill link", "would replace" if replace else "would write"), None
-    try:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(link.parent))
-        os.close(fd)
-        os.unlink(tmp)
-        os.symlink(target, tmp)
-        os.replace(tmp, link)
-    except OSError as exc:
-        return Line("skill link", "failed", safe_text(exc)), None
-    return Line("skill link", "ok"), target
-
-
-def step_skill_link_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
-    link = skill_link_path(lay)
-    current = _link_target(link)
-    if current is None:
-        return Line("skill link", "kept", "not ours") if os.path.lexists(link) else Line("skill link", "unchanged")
-    wrote = _wrote(record).get("skill_link")
-    if not wrote or current != wrote:
-        return Line("skill link", "kept", "not ours")
-    if dry_run:
-        return Line("skill link", "would remove")
-    try:
-        link.unlink()
-    except OSError as exc:
-        return Line("skill link", "failed", safe_text(exc))
-    return Line("skill link", "ok")
 
 
 # ---------------------------------------------------------------- the collector
@@ -630,7 +281,7 @@ def _where(lay: Layout, job: Job) -> str:
 
 
 def _not_ours_lines(path: str, hint: str) -> List[Line]:
-    return [Line("collector", "kept", "not ours"), _info(f"the collector loaded under this label comes from {path}; {hint}")]
+    return [Line("collector", "kept", "not ours"), info(f"the collector loaded under this label comes from {path}; {hint}")]
 
 
 def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace: bool = False) -> List[Line]:
@@ -748,7 +399,7 @@ def setup(lay: Layout, *, options: Options = Options(), origin: Optional[Path] =
     before = record.get("origin") if record else None
     after = origin_kind(found.stable)
     if before in ("clone", "homebrew") and before != after:
-        lines.insert(0, _info(f"origin changed: {before} \u2192 {after}"))
+        lines.insert(0, info(f"origin changed: {before} \u2192 {after}"))
     try:
         if not options.dry_run:
             lay.data.mkdir(parents=True, exist_ok=True)
@@ -810,7 +461,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     except OSError as exc:
         return [Line("copy", "failed", safe_text(exc))]
     previous = read_record(lay)
-    wrote = _wrote(previous)
+    wrote = wrote_of(previous)
 
     # the copy
     wanted = tree_hashes(origin, COPY_PARTS)
@@ -887,9 +538,9 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     lines += step_app(lay, origin, dry_run)
 
     if not dry_run and not any(line.status == "failed" for line in lines):
-        lines.append(_info(""))
-        lines.append(_info("Done. Use Claude Code once; the statusline shows your usage after the first answer."))
-        lines.append(_info(f'Optional fallback via the undocumented usage endpoint: "{lay.wrapper}" '
+        lines.append(info(""))
+        lines.append(info("Done. Use Claude Code once; the statusline shows your usage after the first answer."))
+        lines.append(info(f'Optional fallback via the undocumented usage endpoint: "{lay.wrapper}" '
                            "config api_fallback on"))
     return lines
 
@@ -978,38 +629,6 @@ def _login_item_lines(lay: Layout, dry_run: bool, runner: Runner, sleep: Callabl
         # settings with nobody left to remove it. Must be seen before a purge deletes the marker.
         return lines + [Line("login item", "warning", UNREGISTER_HINT)]
     return lines + [Line("login item", "unchanged")]
-
-
-def step_statusline_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, Any]]) -> Line:
-    settings, failed = _load_settings(lay, "statusline")
-    if settings is None:
-        return failed
-    existing = _statusline_command(settings)
-    if not existing:
-        return Line("statusline", "unchanged")
-    wrote = _wrote(record).get("statusline")
-    level = own_level(existing, lay, wrote)
-    # With a record only what setup wrote counts; without one (before 0.2.0) install.sh wrote it.
-    if level not in (1, 2) or (record is not None and not wrote):
-        return Line("statusline", "kept", "not ours")
-    try:
-        chained = load_json_file(lay.config).get("chain_statusline_command", "")
-    except (OSError, ValueError):
-        chained = ""
-    if not (isinstance(chained, str) and chained):
-        chained = ""
-    note = f"restored: {safe_text(chained)}" if chained else ""
-    if dry_run:
-        return Line("statusline", "would remove", note)
-    if chained:
-        settings["statusLine"] = {"type": "command", "command": chained, "padding": 0}
-    else:
-        settings.pop("statusLine", None)
-    try:
-        save_json_file(lay.settings, settings)
-    except OSError as exc:
-        return Line("statusline", "failed", safe_text(exc))
-    return Line("statusline", "ok", note)
 
 
 def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> List[Line]:

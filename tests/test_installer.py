@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from tokentempo import installer, locking  # noqa: E402
+from tokentempo import claude_config, installer, locking, ownership  # noqa: E402
 
 OLD = 1_000_000_000
 LABEL = "io.github.muellerei.tokentempo.collector"
@@ -622,13 +622,13 @@ class StatuslineTest(InstallerTestCase):
         lay.wrapper.parent.mkdir(parents=True)
         lay.wrapper.write_text('#!/bin/sh\necho "ran $*"\n')
         lay.wrapper.chmod(0o755)
-        line, command = installer.step_statusline(lay, False, True, {})
+        line, command = claude_config.step_statusline(lay, False, True, {})
         self.assertEqual(line.status, "ok")
         done = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran statusline"), done.stderr)
-        self.assertEqual(installer.own_level(command, lay, None), 1)
-        self.assertEqual(installer.own_level(f"'{lay.wrapper}' statusline", lay, None), 1)
-        self.assertEqual(installer.step_statusline(lay, False, False, {})[0].status, "unchanged")
+        self.assertEqual(ownership.own_level(command, lay, None), 1)
+        self.assertEqual(ownership.own_level(f"'{lay.wrapper}' statusline", lay, None), 1)
+        self.assertEqual(claude_config.step_statusline(lay, False, False, {})[0].status, "unchanged")
 
     def test_an_own_statusline_at_another_place_is_replaced_never_chained(self) -> None:
         self.settings({"statusLine": {"type": "command",

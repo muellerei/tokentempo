@@ -16,7 +16,11 @@ jobs:
     # Pinned image, not the floating latest label, like the CI workflow.
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v7
+      # The job holds contents: write, so the checkout must not leave the token in .git/config.
+      # git archive reads local objects, and gh authenticates through GH_TOKEN.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Tag matches the version of the core
         # A tag that disagrees with the program would ship a mislabeled release.
         run: |

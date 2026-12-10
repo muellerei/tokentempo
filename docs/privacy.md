@@ -53,3 +53,6 @@ Deleting: `./uninstall.sh` removes the login item, `./uninstall.sh --purge` also
   logs and would have the same limit.
 - `detail.html` is readable by all users of the Mac (0644) and, since the "Costs" section, contains project folders,
   branch and role names. `costs-cache.json` with the full paths is readable by the owner only (0600).
+- The cache files listed in `shared_caches` are read without checking owner or permissions. If one of them lies in a
+  folder every account can write to, such as `/tmp`, another account on the same Mac can create it while it is
+  missing and feed wrong values into the display, the history and `budget.json`. List only files in your own folders.

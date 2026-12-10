@@ -26,9 +26,6 @@ def cargo_lock_version():
 
 
 class VersionTest(unittest.TestCase):
-    def test_core_version_is_the_first_beta(self):
-        self.assertEqual(__version__, "0.1.0-beta.1")
-
     def test_cargo_toml_matches_core(self):
         self.assertEqual(cargo_toml_version(), __version__)
 

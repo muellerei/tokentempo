@@ -300,7 +300,7 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
         # Keyed by kind as well: with no branch name, no_feature and no_branch would fall together.
         feature = features.setdefault((entry.project, kind, label), {
             "project": entry.project, "feature": label, "kind": kind, "total": _bucket(),
-              "main": {"total": _bucket(), "families": {}}, "subagent": {"total": _bucket(), "families": {}}})
+            "main": {"total": _bucket(), "families": {}}, "subagent": {"total": _bucket(), "families": {}}})
         part = feature["subagent" if entry.sidechain else "main"]
         _add(feature["total"], entry)
         _add(part["total"], entry)

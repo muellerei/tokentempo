@@ -87,8 +87,9 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     "costs": {
         "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
                         "tokens per project and branch (main and shared branches have kind "
-                        "no_feature, no branch kind no_branch, both feature null), split by model family and main session vs. subagent, plus per role and "
-                        "model family. No message content. Compact by default: sums over everything, the biggest "
+                        "no_feature, no branch kind no_branch, both feature null), split by model "
+                        "family and main session vs. subagent, plus per role and model family. "
+                        "No message content. Compact by default: sums over everything, the biggest "
                         "10 features and roles (features_total / features_omitted say what is left out); use "
                         "project, branch and limit for details."),
         "schema": _COSTS_ARGS,

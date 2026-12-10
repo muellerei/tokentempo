@@ -9,7 +9,7 @@ use objc2_service_management::{kSMErrorAlreadyRegistered, SMAppService, SMAppSer
 use std::fs;
 use std::path::Path;
 
-/// Command line switch that unregisters the login item and exits, for `uninstall.sh`.
+/// Command line switch that unregisters the login item and exits, for `tokentempo teardown`.
 pub const UNREGISTER_ARG: &str = "--unregister-login-item";
 
 /// True when the first real argument (after the program name) asks to unregister the login item.

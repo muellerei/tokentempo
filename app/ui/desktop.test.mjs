@@ -332,6 +332,9 @@ test("index.html: setup hint is the terminal command without a button", () => {
   assert.ok(html.includes("./install.sh"));
   assert.ok(html.includes("<pre>./install.sh</pre>"), "the command runs in the cloned folder, without a path");
   assert.ok(html.includes("docs/installation.md"), "points to the installation doc");
+  const setupTexts = texts.match(/"app\.setup\.text": "[^"]*"/g) || [];
+  assert.equal(setupTexts.length, 2, "German and English");
+  for (const t of setupTexts) assert.ok(t.includes("tokentempo setup"), "names the command next to ./install.sh");
   assert.ok(!html.includes('id="installBtn"'));
 });
 

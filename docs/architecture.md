@@ -64,7 +64,7 @@ The core gets its numbers in three ways, stores them locally and computes the fo
 ### Statusline hook (main input)
 
 After every answer Claude Code calls the statusline command and hands over a JSON with the current limits.
-The installer enters `tokentempo statusline` as that command (`scripts/settings_tool.py`). If there was already
+`tokentempo setup` enters `tokentempo statusline` as that command (`src/tokentempo/installer.py`). If there was already
 a statusline script of its own, it is not replaced but chained (`chain_statusline_command`):
 tokentempo reads the numbers along and then returns the output of the old script. Without chaining,
 tokentempo shows a short display of its own such as `↗ 42 % ▸ 78 %`.
@@ -152,25 +152,33 @@ the statusline, only once a day in `collect`.
 |---|---|
 | `src/tokentempo/` | core (modules see below) |
 | `src/cli.py` | command line, entry point for all calls |
-| `scripts/settings_tool.py` | enters or removes the statusline in `~/.claude/settings.json` |
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
 | `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
-| `install.sh`, `uninstall.sh` | installation for the current macOS user |
+| `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, sentence text `weektext.js`, tests), `src-tauri/` (shell in Rust), `build.sh` |
 | `docs/` | this documentation |
 
 ### After the installation
 
-`install.sh` copies the core to `~/Library/Application Support/tokentempo/app/` and creates `bin/tokentempo`
-there, a small shell script that starts `cli.py` with the Python it found. Changes in the repo take effect only after
-running `./install.sh` again.
+`tokentempo setup` (from the clone: `./install.sh`) copies the core to `~/Library/Application Support/tokentempo/app/`
+(`src/cli.py`, `src/tokentempo/`, `skills/`) and writes `bin/tokentempo` there, a small shell script that starts
+`app/src/cli.py` with the Python it found. It also writes `install.json` (the [origin](../GLOSSARY.md#origin), the
+Python and what `setup` itself wrote, so that `teardown` takes back no more than that). The wrapper starts the copy
+only; it never reads the clone, which usually lies in Documents, closed to background processes. Changes in the repo
+take effect only after `tokentempo setup` (or `./install.sh`) again, which compares the files by hash and writes
+only what changed. If the origin is Homebrew's `opt/tokentempo/libexec`, the wrapper starts the core from there
+while the folder exists and falls back to the copy otherwise; `collect` keeps the copy current. Fields and
+switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: [ADR 0023](adr/0023-setup-is-a-command-of-the-core.md).
 
 | File in the data folder | Contents |
 |---|---|
 | `state.json` | last known state of the limits |
 | `history.sqlite3` | history, changes only |
 | `session_history.json` | hourly rhythm from the session logs |
+| `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
+| `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
+| `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
 | `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_error`, `bench_slow` of the benchmark run |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
@@ -187,12 +195,12 @@ Outside the data folder the Mac app creates only:
 
 | Place | Contents |
 |---|---|
-| `~/Applications/TokenTempo.app` | the built app (`app/build.sh`) |
+| `~/Applications/TokenTempo.app` | the built app (`app/build.sh`, or copied by `tokentempo setup` from an origin that holds a bundle) |
 | Login item (no path: registered with the system through `SMAppService`) | setting "Launch at login"; state and switching come from the system |
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | marker of the first start: Without it the app switches the login on once |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification) and caches |
 
-`uninstall.sh` always removes the login item, with `--purge` also the other places of the table.
+`tokentempo teardown` (`uninstall.sh`) always removes the login item, with `--purge` also the other places of the table.
 
 ## Modules (`src/tokentempo`)
 
@@ -213,24 +221,25 @@ Outside the data folder the Mac app creates only:
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
+| `installer.py` | `setup` and `teardown`: one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the install record |
 | `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
 | `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
 | `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
 | `app.py` | statusline hook, collector, bootstrap, JSON export, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
 
-Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `mcp`, `guard`.
+Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
 
 ## Technology stack
 
 | Area | Technology | Remark |
 |---|---|---|
-| Core | Python ≥ 3.9, standard library only | no packages to install; the installer looks for a Homebrew or system Python |
+| Core | Python ≥ 3.9, standard library only | no packages to install; `setup` looks for a Homebrew or system Python |
 | Storage | SQLite (`sqlite3` from the standard library), JSON files | everything local in the data folder, JSON written atomically |
 | Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
 | Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
 | Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`), signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
-| Installation | Bash (`install.sh`, `uninstall.sh`) | macOS only |
+| Installation | `tokentempo setup` and `tokentempo teardown` in the core; thin Bash shells (`install.sh`, `uninstall.sh`) for the clone | macOS only |
 | Tests | `unittest` | without network, without real Claude data |
 
 The Mac app needs neither the Claude desktop app nor Python in the shell: It talks to the core only through the

@@ -13,24 +13,33 @@ An agent can follow [agent-install.md](agent-install.md) step by step instead.
 In the terminal, in the cloned folder (not from the app, macOS protects the Documents folder):
 
 ```bash
-./install.sh
+./install.sh        # runs tokentempo setup from the clone
 ```
 
-The script copies the core to `~/Library/Application Support/tokentempo/app`, creates `bin/tokentempo`, builds the cold start from the session logs, schedules the collector (launchd) and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core.
+`./install.sh` finds a Python and runs `tokentempo setup` from the clone, so the two are the same thing: with the core installed you can also run `"$TT" setup` (`TT` as in [Checking](#checking)), which takes the core from the origin it recorded. `setup` copies the core to `~/Library/Application Support/tokentempo/app`, writes `bin/tokentempo` and `install.json`, builds the cold start from the session logs if there is none yet, schedules the collector (launchd) and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core: it compares the files and writes only what changed, and says so line by line (`ok`, `unchanged`, `skipped`, `warning`, `failed`; exit code 1 on a `failed`). `--dry-run` shows the plan and writes nothing; every line and switch is in [cli.md](cli.md#setup-and-teardown-install-and-remove).
 
-The collector appears in System Settings under "General > Login Items > Allow in the Background" as "tokentempo" (without a signature as an item of an unknown developer). Older installations show "python3" until `install.sh` runs again. The collector starts through the wrapper `bin/tokentempo` instead of directly through Python, because System Settings would otherwise show "python3". A bundle ID in the plist does not help without a team ID (measured on the app's login item), and collecting inside the app would not work without a running app.
+The [origin](../GLOSSARY.md#origin) is the folder `setup` copies from; here it is the clone. `install.json` in the data folder remembers it. The wrapper always starts the copy, never the clone: the clone usually lies in Documents, which macOS closes to background processes.
 
-Option: `--no-statusline`.
+The collector appears in System Settings under "General > Login Items > Allow in the Background" as "tokentempo" (without a signature as an item of an unknown developer). Older installations show "python3" until `tokentempo setup` (or `install.sh`) runs again. The collector starts through the wrapper `bin/tokentempo` instead of directly through Python, because System Settings would otherwise show "python3". A bundle ID in the plist does not help without a team ID (measured on the app's login item), and collecting inside the app would not work without a running app.
+
+Switches: `--no-statusline` leaves `settings.json` alone; `--guard`, `--mcp` and `--skill-link` add the guard hook, the MCP server and the skill link (next sections); `--core-only` replaces only the program files; `--dry-run` writes nothing.
 
 ## MCP server and skill for agents
 
-After installing the core, register the server once for the user and make the skill available. If you distribute
-`~/.claude` with a rollout tool, enter both steps there:
+After installing the core, register the server once for the user and make the skill available. `setup` does both on request, and `teardown` takes back what it wrote:
+
+```bash
+./install.sh --mcp --skill-link        # or: tokentempo setup --mcp --skill-link
+```
+
+`--mcp` runs `claude mcp add --scope user tokentempo -- <wrapper> mcp` (without `claude` on the `PATH` the step is skipped and the command is printed), `--skill-link` links `~/.claude/skills/tokentempo` to the skill in the copy. They are switches and not the default because the MCP server gives every session the project paths (see the note below). By hand the same is:
 
 ```bash
 claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tokentempo/bin/tokentempo" mcp
 ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # run in the repo folder
 ```
+
+If you distribute `~/.claude` with a rollout tool, enter both steps there. The skill goes through the link or `npx skills add muellerei/tokentempo`: the MCP server could deliver it too, but Claude Code 2.1.341 asks the server for tools and resources only, never for skills (measured), so today the link is the way.
 
 In a new Claude Code session `/mcp` then shows `tokentempo` with six tools. Purpose, tools and examples are in [mcp.md](mcp.md).
 Note: `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). With `--scope user` this applies to every session; if you do not want that, register with `--scope project` or `local` (see [privacy.md](privacy.md)).
@@ -46,7 +55,7 @@ the program is there (if it is missing, the hook ends with exit 0):
   "command": "B='/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo'; [ -x \"$B\" ] || exit 0; \"$B\" guard || exit 0"}]}]}}
 ```
 
-If you distribute `~/.claude` with a rollout tool, enter the entry there. Switch off without `settings.json`:
+`tokentempo setup --guard` writes this entry (an equivalent one that is already there stays) and `teardown` removes it again; it does not write the permission for `budget --json` (see [agent-install.md](agent-install.md#5-optional-the-guard-and-the-permission)). If you distribute `~/.claude` with a rollout tool, enter the entry there instead. Switch off without `settings.json`:
 `tokentempo config agent_guard_enabled false`. The question also appears in `bypassPermissions` mode; in
 `claude -p` there is no dialog, so a hint goes to the model instead. Under OMP the guard does not run,
 because the bridge passes on no Agent event.
@@ -60,7 +69,7 @@ TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 ```
 
 `doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,
-the guard, `budget.json`, the statusline, the skill link and the guard log. It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
+the guard, `budget.json`, the statusline, the skill link, the guard log and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
 entering the hook it shows a warning until a subagent has been started in a newly started session: A session that
 is already running does not know the new hook. Details: [cli.md](cli.md).
 
@@ -78,13 +87,15 @@ app/build.sh     # run in the repo folder
 double-click or `open ~/Applications/TokenTempo.app`; the version is in the settings. After a
 change to `app/ui/index.html` running `app/build.sh` again is enough.
 
-If the core is already installed, `app/build.sh` also replaces its program files (`./install.sh --core-only`), so the app never calls an older core. Data, settings, the collector and the statusline stay as they are. Without an installed core nothing is installed; use the installer above. `./install.sh --core-only` can also be run by hand.
+If the core is already installed, `app/build.sh` also replaces its program files (`./install.sh --core-only`, the same as `tokentempo setup --core-only`), so the app never calls an older core. Data, settings, the collector and the statusline stay as they are. Without an installed core nothing is installed; use the installer above. `./install.sh --core-only` can also be run by hand.
+
+The app is a copy in `~/Applications`; `tokentempo setup` renews it when the origin holds a built bundle. If the app's version differs from the core's, the app's settings and `doctor` say: run `tokentempo setup` to update the app. The app also compares the schema version of `json` with the one it knows and asks for the same when the core is newer.
 
 - **Start only from `~/Applications`.** From another folder (such as `/private/tmp`) macOS rejects notifications without
   asking (measured with Tauri and with a Swift counter-check, both the same). So test notifications only from the app in `~/Applications`.
 - **Dock badge:** If it is missing, switch on "Badge app icon" under System Settings > Notifications > TokenTempo.
 - **Login:** At the first start the app switches "Launch at login" on; switching it off is possible in the settings. The entry appears in System Settings under "General > Login Items" as "TokenTempo".
-- **If the core is missing,** the app shows sample data and the terminal command for the installer. It sets nothing up
+- **If the core is missing,** the app shows sample data and the terminal commands for the installer (`./install.sh` in the clone, or `tokentempo setup`). It sets nothing up
   from inside the app (macOS protects the Documents folder).
 
 The interface used to be a Claude artifact in the Claude desktop app. That route has been replaced. If you still have the artifact
@@ -94,19 +105,18 @@ double notifications and double queries.
 
 ## Uninstalling
 
-In the cloned folder:
+In the cloned folder, or from anywhere with the installed program (`"$TT"` as in [Checking](#checking)):
 
 ```bash
-./uninstall.sh          # data stays
-./uninstall.sh --purge  # delete everything
+./uninstall.sh          # data stays; same as: tokentempo teardown
+./uninstall.sh --purge  # delete everything; same as: tokentempo teardown --purge
 ```
 
-`uninstall.sh` quits a running Mac app, removes what `install.sh` created, and always the Mac app's login item
-(it is registered with the system; the app unregisters itself with `--unregister-login-item`). With `--purge` it also deletes `~/Applications/TokenTempo.app` and the
+`uninstall.sh` runs `tokentempo teardown` from the installed copy (so it works without the clone). `teardown` quits a running Mac app, removes what `setup` created and wrote down in `install.json`, and always the Mac app's login item
+(it is registered with the system; the app unregisters itself with `--unregister-login-item`). `--dry-run` shows what it would remove. With `--purge` it also deletes `~/Applications/TokenTempo.app` and the
 app's own data (`io.github.muellerei.tokentempo` under `Application Support`, `WebKit` and `Caches`, and
 `~/Library/Preferences/io.github.muellerei.tokentempo.plist`: marker for the first start, display settings and the position
-of the menu bar item). The closing message names both. You set up the MCP server, the skill link and the guard by hand
-(see above), so you also take them back by hand:
+of the menu bar item). The closing lines name both. The MCP entry, the skill link and the guard hook that `setup` wrote (`--mcp`, `--skill-link`, `--guard`) go with it; an entry you made by hand, or one a rollout tool wrote, stays (`kept (not ours)`) and you take it back yourself:
 
 ```bash
 claude mcp remove --scope user tokentempo
@@ -122,7 +132,7 @@ program is missing, the hook ends with exit 0. Without removing it from the sett
 
 | Problem | Cause and solution |
 |---|---|
-| App shows sample data and a terminal command | The core is not installed or `bin/tokentempo` is missing. Run the installer in the terminal (see above). |
+| App shows sample data and a terminal command | The core is not installed or `bin/tokentempo` is missing. Run `tokentempo setup` or `./install.sh` in the terminal (see above). |
 | No badge on the Dock icon | Switch on System Settings > Notifications > TokenTempo > "Badge app icon"; in the app's settings the badge must not be set to "Off". |
 | No notification on a change to "ease off" | The app must run from `~/Applications`; under `/private/tmp` macOS rejects notifications. |
 | A second open starts nothing new | Intended: The app runs only once, a second start brings the window of the running instance to the front. |

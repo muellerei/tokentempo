@@ -8,7 +8,9 @@ command shows its options with `--help`.
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`); including `guard_stats` (guard) and `costs` (costs) |
-| `bootstrap [--force]` | installer, collector | initial history from the session logs |
+| `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
+| `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
+| `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
 | `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
@@ -447,6 +449,67 @@ The example shortens the lists. The collector also writes `bench_day` (local day
 run), on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
 discarded) to `collector.json`.
 
+## `setup` and `teardown`: install and remove
+
+`tokentempo setup` installs for the logged-in user, `tokentempo teardown` takes it back. `install.sh` and `uninstall.sh` in the clone call them. Both print one line per step and write only inside the user's account. Every step looks at the state first and writes only on a real change, so a second run with the same switches writes nothing.
+
+`setup` takes its core from an [origin](../GLOSSARY.md#origin): `--origin PATH` (a folder with `src/cli.py`), otherwise the place the running core lives in, otherwise the origin recorded in `install.json`. Under Homebrew that is `<prefix>/opt/tokentempo/libexec`; a path inside the Cellar is mapped to `opt/` so that `brew upgrade` does not invalidate it. An origin and a Python are taken only if they belong to the user or to root and no one else can write them; otherwise the line reads `failed (origin not trusted: <path>)`.
+
+| Switch of `setup` | Effect |
+|---|---|
+| `--origin PATH` | copy the core from this folder; a change from the recorded origin first prints `origin changed: clone → homebrew` (or the reverse) |
+| `--no-statusline` | leave `~/.claude/settings.json` alone |
+| `--guard` | add the PreToolUse hook for `Agent` (the [guard](../GLOSSARY.md#guard)); an equivalent hook that is already there stays. The permission for `budget --json` is not written ([installation.md](installation.md)) |
+| `--mcp` | register the MCP server with `claude mcp add --scope user`; it gives every connected agent the project paths of your projects, and `setup` says so. Without `claude` on the `PATH` the step is skipped with the command as a hint |
+| `--skill-link` | link `~/.claude/skills/tokentempo` to the skill in the copy |
+| `--core-only` | only replace the program files and `install.json` (what `app/build.sh` runs) |
+| `--dry-run` | show what would change; writes nothing, takes no lock, creates no folder |
+
+The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the start history (only if `session_history.json` is missing), the LaunchAgent of the collector, the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+
+`teardown` takes back, in this order: the app and its login item (the app unregisters itself, 5 s limit, otherwise a hint that names "System Settings"), the MCP entry, the hook, the skill link, the statusline (an earlier statusline comes back), the LaunchAgent, and last `app/`, `bin/` and `install.json`. It removes only what `install.json` lists under `wrote` and what still looks like it; an equivalent entry someone else wrote stays (`kept (not ours)`). The usage history stays. `--purge` also deletes the data folder, `~/Applications/TokenTempo.app` and the app's own data, and refuses when the data folder is the home folder, a parent of it or `/`. `teardown` runs from the copy, so it works after `brew uninstall`.
+
+Output: one line per step, `label: status` or `label: status (reason)`; where the line names a path, the path comes before the status. Example of `setup --dry-run` in an empty home:
+
+```text
+python: /opt/homebrew/bin/python3 ok
+origin: <clone> ok
+copy: <data folder>/app would write
+wrapper: <data folder>/bin/tokentempo would write
+record: <data folder>/install.json would write
+history: would write
+collector: would write
+statusline: would write
+app: skipped (no app built)
+```
+
+| Status | Meaning |
+|---|---|
+| `ok` | done |
+| `unchanged` | already as wanted, nothing written |
+| `skipped (<reason>)` | not done on purpose, for example `skipped (--no-statusline)` or `skipped (no app built)` |
+| `warning (<reason>)` | done without effect on the exit code; goes to stderr |
+| `kept (not ours)` | `teardown` only: an entry that `setup` did not write |
+| `failed (<reason>)` | not done; goes to stderr |
+| `would write`, `would replace`, `would remove` | `--dry-run` instead of `ok` |
+
+Exit code 0 when no line is `failed` (also with `skipped`, `warning` and `kept`), otherwise 1. An unknown option ends with 2.
+
+### `install.json`
+
+`setup` writes it in the data folder, atomically and only when its content changes (`installed_at` is the time of the last real change):
+
+| Field | Content |
+|---|---|
+| `version` | version of the file, `1` |
+| `origin` | `clone` or `homebrew` (`homebrew` when `origin_path` lies under `<prefix>/opt/tokentempo/`) |
+| `origin_path` | the origin folder |
+| `python` | the Python the wrapper starts first |
+| `installed_at` | epoch seconds |
+| `wrote` | what `setup` itself created or replaced, so that `teardown` takes back no more than that: `statusline` and `hook` (the exact command), `mcp` (`true`), `skill_link` (the target of the link) |
+
+The wrapper starts the core from the Homebrew origin while its folder exists, otherwise the copy in the data folder; for an origin `clone` it starts only the copy. The field `core_version` in `json` is the version of the core that runs.
+
 ## `doctor`: checking the setup
 
 Checks whether everything is wired up that the budget for agents needs, and writes nothing (at most it creates, like every command, the empty data folder). Per item it shows ok, warning or
@@ -462,7 +525,8 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |
 | `budget` | `budget.json` present and fresh (`stale_after_minutes`) | | missing or stale |
 | `statusline` | `statusLine.command` calls tokentempo (a chained earlier statusline is in `config.json`) | | does not call it |
-| `skill` | `skills/tokentempo` in the Claude folder is a valid link | | missing or points nowhere |
+| `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
+| `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | | `missing` (no record, run `tokentempo setup` once), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's) |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 
 The folder `~/.claude` and `~/.claude.json` follow `CLAUDE_CONFIG_DIR`. The warning for the log means: A newly entered

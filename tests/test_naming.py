@@ -20,6 +20,8 @@ ALLOWED = [
     ("app/build.sh", "TokenTempo.app"),
     ("app/build.sh", ".TokenTempo-XXXXXX"),
     ("docs/architecture.md", "TokenTempo.app"),
+    ("docs/cli.md", "TokenTempo.app"),
+    ("CHANGELOG.md", "TokenTempo.app"),
     ("docs/installation.md", "TokenTempo.app"),
     ("tests/test_uninstall.py", "TokenTempo.app"),
     ("tests/test_installer.py", "TokenTempo.app"),

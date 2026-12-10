@@ -2,7 +2,7 @@
 
 This guide is for an agent that installs tokentempo on a Mac for a user and starts with no knowledge of the project. Work through the steps in order. Every step gives the command and what you should see. If something is missing or a step fails, say so to the user and stop at that point. Do not install missing tools or change settings on your own, except where a step says so.
 
-Everything happens in the user's account. The installer writes to `~/Library/Application Support/tokentempo`, `~/Library/LaunchAgents` and `~/.claude/settings.json` (the statusline entry, with a backup). Terms such as [guard](../GLOSSARY.md#guard) and factor are defined in the [glossary](../GLOSSARY.md). Background and options: [installation.md](installation.md).
+Everything happens in the user's account. `tokentempo setup` (which `install.sh` runs) writes to `~/Library/Application Support/tokentempo`, `~/Library/LaunchAgents`, `~/Applications` (only if a built app is at hand) and `~/.claude/settings.json` (the statusline entry, with a backup). The MCP server, the guard hook and the skill link are written only when you pass `--mcp`, `--guard` and `--skill-link`; the user decides on those. Terms such as [guard](../GLOSSARY.md#guard) and factor are defined in the [glossary](../GLOSSARY.md). Background and options: [installation.md](installation.md).
 
 The program is not on `PATH`. In every command below `TT` stands for the installed program:
 
@@ -20,7 +20,7 @@ claude --version             # for example 2.1.341 (Claude Code)
 git --version                # for example git version 2.56.1
 ```
 
-You also need Python 3.9 or newer. `install.sh` looks for it in `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` and `/usr/bin/python3` (the Xcode Command Line Tools provide the last one) and stops with a message if none fits.
+You also need Python 3.9 or newer. `tokentempo setup` (through `install.sh`) looks for it in `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` and `/usr/bin/python3` (the Xcode Command Line Tools provide the last one) and stops with a message if none fits.
 
 A Claude Code subscription (Pro, Max or Ultra) cannot be checked by a command. Ask the user if you do not know.
 
@@ -41,24 +41,37 @@ Expected: every command prints a version. Report anything missing before you go 
 ```bash
 git clone https://github.com/muellerei/tokentempo.git
 cd tokentempo
-./install.sh
 ```
 
-Run `install.sh` in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). It copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever the installer changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`.
+`./install.sh` runs `tokentempo setup` from the clone. Run it in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). Look first at what it would do; this writes nothing:
 
-Expected output, in this order:
+```bash
+./install.sh --dry-run     # tokentempo setup --dry-run
+```
+
+Then install. `setup` copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever it changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`. Use `--no-statusline` to leave `settings.json` alone.
+
+```bash
+./install.sh               # tokentempo setup
+```
+
+Expected output, one line per step, in this order (paths shortened):
 
 ```text
-Using Python: /opt/homebrew/bin/python3
-Installed to /Users/<user>/Library/Application Support/tokentempo/app
-Start history from Claude Code session logs: <result of the first rebuild>
-Collector scheduled (launchd: io.github.muellerei.tokentempo.collector)
-Statusline configured in /Users/<user>/.claude/settings.json
-...
-Done. Use Claude Code once; the menu bar shows your usage after the first answer.
+python: /opt/homebrew/bin/python3 ok
+origin: /Users/<user>/<clone> ok
+copy: /Users/<user>/Library/Application Support/tokentempo/app ok
+wrapper: /Users/<user>/Library/Application Support/tokentempo/bin/tokentempo ok
+record: /Users/<user>/Library/Application Support/tokentempo/install.json ok
+history: ok
+collector: ok
+statusline: ok
+app: skipped (no app built)
+
+Done. Use Claude Code once; the statusline shows your usage after the first answer.
 ```
 
-If the line "Warning: could not schedule the collector" appears, run `./install.sh` once more from a terminal window. Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
+A second run of `tokentempo setup` says `unchanged` on every line and writes nothing. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `./install.sh` once more from a terminal window. Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
 
 For the Mac app (only on request):
 
@@ -66,11 +79,17 @@ For the Mac app (only on request):
 app/build.sh
 ```
 
-It builds the app, replaces the program files of the installed core and copies the app bundle to `~/Applications`. The last line starts with `Installed:` and names the app's path. The build takes a while. On an error the script stops and the installed app stays as it was.
+It builds the app, replaces the program files of the installed core (`tokentempo setup --core-only`) and copies the app bundle to `~/Applications`. The last line starts with `Installed:` and names the app's path. The build takes a while. On an error the script stops and the installed app stays as it was.
 
 ## 3. Register the MCP server and link the skill
 
-Both are recommended, and `doctor` warns without them. Ask the user once whether to do both. If you cannot ask, do not register anything and say in your report that the MCP server and the skill link are still open: they are the user's decision. Run the second command in the clone.
+Both are recommended, and `doctor` warns without them. Ask the user once whether to do both. If you cannot ask, do not register anything and say in your report that the MCP server and the skill link are still open: they are the user's decision. Two switches of `setup` do it; run them in the clone:
+
+```bash
+./install.sh --mcp --skill-link      # same as: tokentempo setup --mcp --skill-link
+```
+
+The skill needs the link: Claude Code 2.1.341 does not ask MCP servers for skills (measured), so the server alone does not deliver it. By hand the same is:
 
 ```bash
 claude mcp add --scope user tokentempo -- "$TT" mcp
@@ -118,13 +137,14 @@ What each check means and what to do:
 
 | Check | What it looks at | If it is not `ok` |
 |---|---|---|
-| `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `./install.sh` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `./install.sh`. `no_settings` (error): `settings.json` is missing or unreadable; `./install.sh` creates it with the statusline entry |
+| `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `tokentempo setup` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `tokentempo setup`. `no_settings` (error): `settings.json` is missing or unreadable; `tokentempo setup` creates it with the statusline entry |
 | `permission` | `permissions.allow` has an entry for `budget --json` of the program | Warning. Without it Claude Code asks on every call. Optional, see step 5 |
-| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` | Warning. Run the `claude mcp add` command from step 3 |
+| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` | Warning. Run `tokentempo setup --mcp` (step 3) |
 | `guard` | the setting `agent_guard_enabled` is on | Warning when off. It is the user's choice; `"$TT" config agent_guard_enabled true` turns it on |
 | `budget` | `budget.json` exists and is fresh (observation less than 30 minutes old) | Warning, normal after an install. Right after it the finding is `budget.json is missing.`; once a first call has produced the file without a fresh observation it reads `The last observation is older than 30 minutes, the budget counts as unknown.` Either way the numbers arrive after the first answer in a Claude Code session, or run `"$TT" collect --force` |
-| `statusline` | the statusline entry calls tokentempo | Warning. Run `./install.sh` |
-| `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run the `ln -s` command from step 3 |
+| `statusline` | the statusline entry calls tokentempo | Warning. Run `tokentempo setup` |
+| `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run `tokentempo setup --skill-link` (step 3) |
+| `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `origin_removed`, `copy_stale`, `app_outdated` (warnings): follow the hint in the finding |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
 
 Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.
@@ -135,7 +155,7 @@ The target state for a finished install without step 5: exit code 0, no error. W
 
 Do this step only if the user asks for it. The guard is a hook that asks before an expensive subagent starts when the budget is tight; it never refuses a start. The permission lets agents read the budget through `budget --json` without a prompt each time.
 
-Both go into `~/.claude/settings.json`. Make a backup first and tell the user where it is:
+The hook is the switch `--guard` (`tokentempo setup --guard`, which also backs up `settings.json`; it leaves an equivalent hook alone). The permission `setup` does not write. If you add by hand, both go into `~/.claude/settings.json`. Make a backup first and tell the user where it is:
 
 ```bash
 cp ~/.claude/settings.json ~/.claude/settings.json.bak-agent-install
@@ -181,13 +201,18 @@ Finish with `"$TT" doctor` once more and give the user the result in your own wo
 
 ## 7. Uninstall
 
-In the clone:
+In the clone, or with `tokentempo teardown` from the installed program (add `--dry-run` to see first):
 
 ```bash
-./uninstall.sh            # keeps the usage history
-./uninstall.sh --purge    # also deletes the history, the app and the app's own data
+./uninstall.sh            # same as: tokentempo teardown; keeps the usage history
+./uninstall.sh --purge    # same as: tokentempo teardown --purge; also deletes the history, the app and the app's own data
+```
+
+`teardown` unregisters the app's login item, removes the MCP entry, the hook, the skill link and the statusline entry (or restores the statusline that was chained) that `setup` wrote, stops the collector and removes the program files. An entry you made by hand stays (`kept (not ours)`); take it back yourself:
+
+```bash
 claude mcp remove --scope user tokentempo
 rm ~/.claude/skills/tokentempo
 ```
 
-`uninstall.sh` stops the collector, removes the statusline entry (or restores the statusline that was chained) and the program files, and unregisters the app's login item. Without `--purge` these stay: the data folder `~/Library/Application Support/tokentempo` with the history, `config.json`, `budget.json` and `logs/`, the app in `~/Applications`, an empty `~/.claude/skills/` if the link was its only content, and `settings.json` without the statusline entry. `--purge` deletes the data folder and the app's own data too. `rm` removes only the link, written without a trailing slash, not the folder in the clone. If step 5 was done, remove the `Agent` hook entry and the permission string from `~/.claude/settings.json` by hand (or restore the backup if nothing else changed in the file since). A leftover hook does no harm: if the program is gone, it exits with 0. Delete the clone last.
+Without `--purge` these stay: the data folder `~/Library/Application Support/tokentempo` with the history, `config.json`, `budget.json` and `logs/`, the app in `~/Applications`, an empty `~/.claude/skills/` if the link was its only content, and `settings.json` without the statusline entry. `--purge` deletes the data folder and the app's own data too. `rm` removes only the link, written without a trailing slash, not the folder in the clone. If step 5 was done by hand, remove the `Agent` hook entry and the permission string from `~/.claude/settings.json` by hand (or restore the backup if nothing else changed in the file since). A leftover hook does no harm: if the program is gone, it exits with 0. Delete the clone last.

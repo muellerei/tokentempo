@@ -25,7 +25,7 @@ scripts/check.sh              # core under python3 and /usr/bin/python3, interfa
 scripts/check.sh python       # only the core
 ```
 
-Each part prints one line, and a failing part prints its whole output. The core's tests live in `tests/`; a single file runs with `cd tests && python3 -m unittest test_budget -v`. `./install.sh` installs the core from the clone, and `app/build.sh` builds and installs the app (see [app/README.md](app/README.md)). Stuck on a step? Tell me. I'd rather fix this page than have you struggle.
+Each part prints one line, and a failing part prints its whole output. The core's tests live in `tests/`; a single file runs with `cd tests && python3 -m unittest test_budget -v`. `./install.sh` (that is, `tokentempo setup`) installs the core from the clone, and `app/build.sh` builds and installs the app (see [app/README.md](app/README.md)). Stuck on a step? Tell me. I'd rather fix this page than have you struggle.
 
 ## What makes a change easy to merge
 

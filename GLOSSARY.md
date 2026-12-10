@@ -42,6 +42,9 @@ _Avoid_: reading, measurement (a measured sample is one value of the history, no
 <a id="source"></a>**source**:
 Where a snapshot came from: `statusline` (Claude Code's statusline JSON, the main source), `shared-cache` (a file another script already filled with the usage endpoint's response) or `api` (the opt-in usage endpoint).
 
+<a id="origin"></a>**origin**:
+The folder `setup` takes the installed core from: the clone, or Homebrew's `opt/tokentempo/libexec`. It is recorded in `install.json` (`origin` and `origin_path`). Not the **source** of a snapshot, which says where a measured value came from.
+
 <a id="statusline"></a>**statusline**:
 The command Claude Code runs after each answer. tokentempo registers itself there, receives the limits in its input, and may append a warning segment to the line.
 

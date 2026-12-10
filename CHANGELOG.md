@@ -4,6 +4,31 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.0] - unreleased
+
+Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands.
+
+### Added
+
+- `tokentempo setup` installs for the current user: the copy of the core, the wrapper, the install record `install.json`, the start history, the collector (launchd) and the statusline. It prints one line per step (`ok`, `unchanged`, `skipped`, `warning`, `failed`), writes only what changed, so a second run writes nothing, and `--dry-run` shows the plan without a trace on disk. `--no-statusline` and `--core-only` behave as they did on `install.sh`. Reference: [docs/cli.md](docs/cli.md#setup-and-teardown-install-and-remove), the decision: [ADR 0023](docs/adr/0023-setup-is-a-command-of-the-core.md).
+- `tokentempo teardown` takes back what `setup` installed, quits the app and unregisters its login item first, and keeps the usage history unless `--purge` is given. It removes only what `install.json` lists as written by `setup` and what is still unchanged; an equivalent entry someone else wrote (a statusline, a hook) stays and is reported as `kept (not ours)`. It runs from the copy, so it also works after the clone is gone.
+- The switches `--guard`, `--mcp` and `--skill-link` of `setup` add the guard hook, register the MCP server (`claude mcp add --scope user`) and link the skill. They are off by default: the MCP server gives every connected agent the project paths of your projects, and `setup` says so when you switch it on. `teardown` takes each back.
+- With a Homebrew origin (`<prefix>/opt/tokentempo/libexec`) the wrapper starts the core straight from there, so `brew upgrade` takes effect on the next call. After `brew uninstall` it falls back to the copy in the data folder, which `collect` keeps in step while it runs from Homebrew. `setup` also copies a built `TokenTempo.app` from the origin to `~/Applications`. The [origin](GLOSSARY.md#origin) joins the glossary.
+- `tokentempo json` carries `core_version`. The app compares it with its own version and, if they differ, asks in its settings to run `tokentempo setup`; for a newer schema than it knows it shows only that hint instead of values it would misread.
+- `doctor` has a check `install` (the install record): no record, a Homebrew origin that is gone, a fallback copy that differs from the origin, an app older than the core. The check `skill` counts a link to the copy in the data folder.
+- The skill's link to the glossary is absolute, because the skill is read from a copy that holds only `src/` and `skills/`. A test keeps relative links out of the skill.
+
+### Changed
+
+- `install.sh` and `uninstall.sh` call `tokentempo setup` and `tokentempo teardown`; `scripts/settings_tool.py` is gone, its tests moved to the installer's. The wrapper's Python and the copy's layout changed (`app/src/cli.py`), so the first `setup` after the update replaces the copy.
+- `setup` builds the start history only when `session_history.json` is missing. `install.sh` rebuilt it on every run.
+- The documentation, the app's setup screen and the texts of `doctor` name `tokentempo setup` next to `./install.sh`. A test keeps every mention of `install.sh` in the README, `docs/` and the app texts paired with the command.
+
+### Fixed
+
+- `install.sh` and `uninstall.sh` ran the first Python they found, also one that belongs to another account (`/usr/local/bin/python3` on a Mac with several accounts) and that could be replaced by that account. The shells and the wrapper now take only a Python owned by root or by you, and `setup` takes an origin only if no one else can write it.
+- An interrupted `install.sh` between removing and copying left no core, and with it a statusline and hook that called into nothing. The copy is now swapped by renaming, and the next run heals a copy that an interrupted run left half-swapped.
+
 ## [0.1.0-beta.1] - 2026-12-10
 
 First version. It runs on macOS with Python 3.9 or newer and needs no package beyond the standard library.

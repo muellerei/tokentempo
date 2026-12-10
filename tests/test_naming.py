@@ -23,8 +23,8 @@ ALLOWED = [
     ("docs/installation.md", "TokenTempo.app"),
     ("tests/test_uninstall.py", "TokenTempo.app"),
     # login item and notification entry carry the app name in System Settings
-    ("app/README.md", "„TokenTempo“"),
-    ("app/README.md", "für TokenTempo „App-Symbol"),
+    ("app/README.md", 'login item "TokenTempo"'),
+    ("app/README.md", '"Badge app icon" for TokenTempo'),
     ("docs/installation.md", "> TokenTempo"),
     ("docs/installation.md", 'as "TokenTempo"'),
     ("docs/features.md", "> TokenTempo"),
@@ -120,7 +120,8 @@ class DocFileNamesTest(unittest.TestCase):
 class DocLanguageTest(unittest.TestCase):
     """The documentation is English: no German letters and no German function words outside code."""
 
-    EXTRA_FILES = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "GLOSSARY.md", "skills/tokentempo/SKILL.md"]
+    EXTRA_FILES = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "GLOSSARY.md", "skills/tokentempo/SKILL.md",
+                   "app/README.md"]
     LETTERS = re.compile("[äöüßÄÖÜẞ]")
     WORDS = re.compile(r"\b(und|nicht|oder|wird|werden|auch)\b", re.IGNORECASE)
     FENCE = re.compile(r"^\s*(```|~~~)")

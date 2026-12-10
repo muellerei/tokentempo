@@ -1,51 +1,53 @@
-# tokentempo Mac-App
+# tokentempo Mac app
 
-Tauri-Hülle (Tauri 2.13.0) um `ui/index.html`. Der Kern (`tokentempo`) bleibt getrennt installiert; die App ruft ihn nur
-über die Kommandozeile auf (Vertrag: `docs/cli.md`). Sie ist die Oberfläche von tokentempo und löst das frühere
-Claude-Artefakt ab.
+A Tauri shell (Tauri 2.13.0) around `ui/index.html`. The [core](../GLOSSARY.md#core) (`tokentempo`) stays installed
+separately; the app only calls it through the command line (contract: `docs/cli.md`). It is the [app](../GLOSSARY.md#app)
+of tokentempo and replaces the earlier Claude artifact.
 
-## Voraussetzungen
+## Requirements
 
-- macOS 13 oder neuer (das Login-Item braucht `SMAppService`).
-- Der Kern ist installiert (`install.sh`, siehe `docs/installation.md`). Ohne ihn zeigt die App Beispieldaten und den Befehl dafür.
-- Rust (`cargo`, `rustc`) und die Tauri-Kommandozeile: `cargo install tauri-cli`. Versionen: `cargo tauri --version`,
-  Bibliotheken in `src-tauri/Cargo.lock`.
+- macOS 13 or newer (the login item needs `SMAppService`).
+- The core is installed (`install.sh`, see `docs/installation.md`). Without it the app shows sample data and the command to install it.
+- Rust (`cargo`, `rustc`) and the Tauri command line: `cargo install tauri-cli`. Versions: `cargo tauri --version`,
+  libraries in `src-tauri/Cargo.lock`.
 
-## Bauen und starten
+## Build and start
 
     app/build.sh
 
-Baut die App, beendet eine laufende Instanz und kopiert sie nach `~/Applications/TokenTempo.app`.
-Bei einem Fehler bricht das Skript ab, die installierte App bleibt unverändert. Danach per Doppelklick
-oder `open ~/Applications/TokenTempo.app` starten. Eine Änderung an `ui/index.html` wirkt nach erneutem `app/build.sh`.
+Builds the app, quits a running instance and copies the app to `~/Applications/TokenTempo.app`.
+If a step fails, the script stops and the installed app stays as it was. Then start it with a double click
+or `open ~/Applications/TokenTempo.app`. A change to `ui/index.html` takes effect after running `app/build.sh` again.
 
-Der Bau signiert die App ad hoc mit der Bundle-ID als Kennung (`signingIdentity: "-"` in `tauri.conf.json`).
-Ohne das trägt jede Binärdatei eine neue Kennung aus ihrem Hash, und das Login-Item hinge nach dem nächsten Bau an
-einer veralteten Kennung.
+The build signs the app ad hoc with the bundle ID as identifier (`signingIdentity: "-"` in `tauri.conf.json`).
+Without it every binary gets a new identifier derived from its hash, and the login item would point at a stale
+identifier after the next build.
 
 Tests:
 
-    cd app/src-tauri && cargo test      # Liste der Kern-Aufrufe, Zeitlimit, Prozessgruppe, Rechte
-    cd app/ui && node --test            # Adapter desktop.js gegen eine nachgebaute Hülle, Satz aus weektext.js
+    cd app/src-tauri && cargo test      # list of core calls, time limit, process group, permissions
+    cd app/ui && node --test            # adapter desktop.js against a fake shell, the page, texts and language
 
-## Aufbau
+## Layout
 
-- `ui/index.html`: Oberfläche ohne Bundler, von der Hülle als `frontendDist` geladen
-- `ui/desktop.js`: Adapter, baut das Objekt `desktop` aus den Fähigkeiten der Hülle (einzige Datei, die `window.__TAURI__` kennt); Test: `ui/desktop.test.mjs`
-- `ui/weektext.js`: Satz unter dem Wochenbalken als reine Funktion, wortgleich mit dem Kern; Test: `ui/weektext.test.mjs`
-- `src-tauri/src/core.rs`: feste Liste der Kern-Aufrufe, ohne Shell, mit Zeitlimit und Prozessgruppe (ohne Tauri, testbar)
-- `src-tauri/src/commands.rs`: dünne Tauri-Befehle; `lib.rs` baut die App (Plugins, Menü, Takt, erster Start)
-- `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: Menüleisten-Eintrag und Fenster unter dem Symbol; `system.rs`: Dock-Abzeichen, Mitteilung, Kürzel `⌥⇧T`; `appmenu.rs`: App-Menü
-- `src-tauri/src/ticker.rs`: Aktualisierung alle 3 Minuten, auch bei verborgenem Fenster; `autostart.rs`: Login-Item über `SMAppService` (Regel für den ersten Start, Umzug der alten Plist, Schalter `--unregister-login-item`)
-- `src-tauri/tests/`: Kern-Aufruf gegen ein Test-Programm (`core_cli.rs`) und Rechte der App (`capabilities.rs`)
-- Plugins: `notification`, `global-shortcut`, `single-instance` (Login-Item direkt über `objc2-service-management`); Rechte in `src-tauri/capabilities/default.json`
-- Fenster 480 × 820 ohne Rahmen; `⌘W` verbirgt, Dock-Klick holt es zurück, `⌘Q` beendet; ein zweiter Start holt das Fenster der laufenden App nach vorn
-- Login-Item: beim ersten Start an (System-Login-Item „TokenTempo“); `uninstall.sh` meldet es über die App ab, mit `--purge` auch die App
+- `ui/index.html`: the interface, no bundler, loaded by the shell as `frontendDist`
+- `ui/desktop.js`: adapter that builds the `desktop` object from what the shell offers (the only file that knows `window.__TAURI__`); test: `ui/desktop.test.mjs`
+- `ui/texts.js`: dictionary of the app texts in German and English; the language comes from the core (`language` in `tokentempo json`), never from the browser; test: `ui/language.test.mjs`
+- `ui/weektext.js`: the sentence under the week bar as a pure function, word for word the same as in the core; test: `ui/weektext.test.mjs`
+- `ui/pageharness.mjs`: runs the real page in a bare context with a fake `desktop` object, for the page tests (`sections.test.mjs`, `weekschart.test.mjs`, `clickable.test.mjs`)
+- `src-tauri/src/core.rs`: the fixed list of core calls, no shell, with a time limit and process group (no Tauri, testable)
+- `src-tauri/src/commands.rs`: thin Tauri commands; `lib.rs` assembles the app (plugins, menu, ticker, first start); `events.rs`: events from the shell to the page
+- `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: menu bar item and the window under the icon; `icon.rs`: tray image from a PNG data URL; `menu.rs`: the tray menu as the page sends it; `appmenu.rs`: app menu; `system.rs`: Dock badge, notification, the shortcut `⌥⇧T`
+- `src-tauri/src/ticker.rs`: refresh every 3 minutes, also while the window is hidden; `autostart.rs`: login item through `SMAppService` (first-start rule, switch `--unregister-login-item`)
+- `src-tauri/tests/`: core call against a test program (`core_cli.rs`) and the app's permissions (`capabilities.rs`)
+- Plugins: `notification`, `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`); permissions in `src-tauri/capabilities/default.json`
+- Window 480 × 820 without a frame; `⌘W` hides it, a click on the Dock icon brings it back, `⌘Q` quits; a second start brings the running app's window to the front
+- Login item: on at the first start (system login item "TokenTempo"); `uninstall.sh` unregisters it through the app, with `--purge` it removes the app too
 
-## Hinweise
+## Notes
 
-- Nur eine Oberfläche gleichzeitig: Das frühere Claude-Artefakt und diese App nicht nebeneinander laufen lassen
-  (doppelte Menüleisten-Einträge, Mitteilungen und Abfragen). Wer es noch installiert hat, deinstalliert es.
-- Testen nur mit der App aus `~/Applications`, nie aus `/private/tmp`: Dort lehnt macOS Mitteilungen ohne Nachfrage ab.
-- Fehlt das Dock-Abzeichen, in den Mitteilungseinstellungen von macOS für TokenTempo „App-Symbol mit Kennzeichen“ einschalten.
-- Eine andere Datenkopie probeweise: App mit `⌘Q` beenden, dann `open --env TOKENTEMPO_HOME=<Ordner> ~/Applications/TokenTempo.app`.
+- Run only one interface at a time: do not run the earlier Claude artifact next to this app (duplicate menu bar items,
+  notifications and queries). If it is still installed, uninstall it.
+- Test only with the app in `~/Applications`, never from `/private/tmp`: there macOS rejects notifications without asking.
+- If the Dock badge is missing, switch on "Badge app icon" for TokenTempo in the macOS notification settings.
+- To try another data copy: quit the app with `⌘Q`, then `open --env TOKENTEMPO_HOME=<folder> ~/Applications/TokenTempo.app`.

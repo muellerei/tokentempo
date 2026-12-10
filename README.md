@@ -109,6 +109,8 @@ Local sources come first, in a fixed order, and the network is a last resort tha
 | 3 (opt-in) | `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's OAuth token | Unofficial, rate limited, can change without notice. Off by default (`api_fallback`). |
 | 4 | Last known value | Always there, with its age shown. |
 
+If another statusline already queries the usage endpoint, enter its cache file with `tokentempo config shared_caches <path>`. The file must hold the endpoint's raw answer: `seven_day` and `five_hour`, each with `utilization` and `resets_at`. Details: [docs/data-sources.md](docs/data-sources.md#rank-2-cache-of-other-scripts).
+
 Why in this order and what was rejected: [ADR 0001](docs/adr/0001-statusline-is-the-main-source-the-usage-endpoint-is-opt-in.md), [docs/data-sources.md](docs/data-sources.md).
 
 > **Note on terms of service:** the usage endpoint is unofficial, off by default and can change without notice. Anthropic does not allow subscription tokens to be used by third-party tools. The endpoint only returns usage numbers and starts no model request, but it is still not an officially supported use. Whoever switches it on carries the risk for their account. Without it, tokentempo works from the statusline alone.

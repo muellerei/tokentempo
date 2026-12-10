@@ -30,4 +30,4 @@ Below it a legend with the values and a sentence about the fair-pace mark.
 
 ## Language
 
-Interface in German and English (core automatically by system language, Mac app currently German). Code and comments in English.
+Interface in German and English (the language comes from the core, which follows the system language, and the Mac app uses the same one). Code and comments in English.

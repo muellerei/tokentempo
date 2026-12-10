@@ -8,7 +8,7 @@ A straight line ignores the weekly rhythm, so the forecast misses at both ends o
 
 **A straight line** was rejected for the week. It stays for the five-hour window, which has no rhythm to learn.
 
-**Fixed stages of learning** (a different rule after one, two, three weeks) were rejected for continuous learning: a "version that gets better with time" needs no thresholds, and the weights in [the forecast docs](../prognose.md) let every week count a little.
+**Fixed stages of learning** (a different rule after one, two, three weeks) were rejected for continuous learning: a "version that gets better with time" needs no thresholds, and the weights in [the forecast docs](../forecast.md) let every week count a little.
 
 ## Consequences
 

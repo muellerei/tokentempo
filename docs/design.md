@@ -1,33 +1,33 @@
-# Gestaltung
+# Design
 
-## Grundsätze
+## Principles
 
-- **Nie nur Farbe.** Jeder Zustand hat Symbol und Wort (Rot-Grün-Schwäche). Farben (Blau, Orange) sind nur Zusatz; „bremsen“ hat zusätzlich einen gestrichelten Rahmen, „zu früh“ einen gepunkteten.
-- **Ruhig im Normalfall.** Auffällig wird es nur bei Handlungsbedarf (Optionen „Nur bei Handlungsbedarf“ für Menüleiste und Dock).
-- **Rhythmus statt Uhr.** Die Plan-Marke folgt dem gelernten Wochenrhythmus (fairer Pace), damit Nächte und Wochenenden nicht als „zu langsam“ zählen.
-- **Ehrlich über Unsicherheit.** Die Anzeige sagt in einem Satz, wo du wahrscheinlich landest und wo im ungünstigen Fall, und zeigt ein Unsicherheitsband, das mit jedem gemessenen Tag genauer wird. Geschätzte Werte sind gekennzeichnet; Vertrauensprozente und Trefferzahlen zeigt die App nicht.
+- **Never color alone.** Every state has a symbol and a word (red-green color blindness). Colors (blue, orange) are only an addition; "ease off" also has a dashed border, "too early" a dotted one.
+- **Quiet in the normal case.** It becomes conspicuous only when action is needed (the "only when action is needed" options for the menu bar and the Dock).
+- **Rhythm instead of the clock.** The fair-pace mark follows the learned weekly rhythm, so that nights and weekends do not count as "too slow".
+- **Honest about uncertainty.** The display says in one sentence where you will probably land and where in the worst case, and shows an uncertainty band that gets more accurate with every measured day. Estimated values are marked; the app shows neither confidence percentages nor hit counts.
 
-## Pace-Balken (drei Werte in einem)
+## Pace bar (three values in one)
 
-| Teil | Darstellung |
+| Part | Rendering |
 |---|---|
-| Verbrauch | voller Balken |
-| Plan bis 100 % | senkrechte Marke mit Dreieck |
-| Prognose beim Reset | schraffierte Verlängerung, Strich am Ende bei > 100 % |
+| Used | filled bar |
+| Fair pace to 100 % | vertical mark with a triangle |
+| Forecast at the reset | hatched extension, a stroke at the end above 100 % |
 
-Darunter eine Legende mit Werten und ein Satz zur Plan-Marke.
+Below it a legend with the values and a sentence about the fair-pace mark.
 
-## Pfeile
+## Arrows
 
-`↗ → ↘ ■ …` mit Text-Variante (U+FE0E), damit macOS keine Emojis daraus macht. Die gleichen Zeichen in Menüleiste, Dock-Abzeichen, Abzeichen in der App und Mitteilungen.
+`↗ → ↘ ■ …` in the text variant (U+FE0E), so that macOS does not turn them into emoji. The same characters in the menu bar, the Dock badge, the badge in the app and the notifications.
 
-## Kurven
+## Curves
 
-- Verbrauch: dick, durchgezogen. Vor Messbeginn geschätzt: dünn, halbtransparent.
-- Plan (Rhythmus): gepunktet.
-- Prognose: gestrichelt, mit grauem Band.
-- Frühere Wochen: gemessen grau gefüllt, geschätzt schraffiert mit „~“, diese Woche gestrichelt, mit dem Satz dazu nur, wenn der Balken da ist; in der frühen Phase kein Balken, dafür „Prognose folgt“.
+- Used: thick, solid. Estimated before the measurement began: thin, semi-transparent.
+- Fair pace (rhythm): dotted.
+- Forecast: dashed, with a gray band.
+- Earlier weeks: measured filled gray, estimated hatched with "~", this week dashed, with its sentence only when the bar is there; in the early phase there is no bar, but "forecast follows".
 
-## Sprache
+## Language
 
-Oberfläche Deutsch und Englisch (Kern automatisch nach Systemsprache, Mac-App derzeit Deutsch). Code und Kommentare Englisch.
+Interface in German and English (core automatically by system language, Mac app currently German). Code and comments in English.

@@ -16,7 +16,7 @@ it with `app/build.sh`.
 
 Terms such as factor, level, band and guard are defined in [GLOSSARY.md](GLOSSARY.md).
 
-German documentation (decisions, data sources, forecast logic, troubleshooting): [docs/README.md](docs/README.md).
+Documentation (decisions, data sources, forecast logic, troubleshooting): [docs/README.md](docs/README.md).
 
 ## Features
 
@@ -38,7 +38,7 @@ German documentation (decisions, data sources, forecast logic, troubleshooting):
   mid-week. The detail view puts it in one sentence: where you most likely land at the reset and where in the worst
   case. The forecast blends what earlier weeks still added with the share you have reached so far, and the band
   gets tighter with every measured day because a daily check replays each rule on your own weeks. How the forecast improves week by week:
-  [docs/prognose.md](docs/prognose.md#wie-die-prognose-mit-jeder-woche-besser-wird) (German).
+  [docs/forecast.md](docs/forecast.md#how-the-forecast-gets-better-with-every-week).
 - **Privacy of the session-log scan.** Only timestamps, token counts, model, git branch (`gitBranch`), the
   subagent flag (`isSidechain`) and the working directory (`cwd`) are read, never message content. For the cost
   report it also reads `agentType` and `toolUseId` from subagent `meta.json` files and the brake log, never the task

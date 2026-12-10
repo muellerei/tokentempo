@@ -280,7 +280,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     if not force and current < float(state.get("next_poll_at", 0) or 0):
         return "waiting"
 
-    # Source order (see docs/datenquellen.md):
+    # Source order (see docs/data-sources.md):
     #   1. statusline rate_limits (pushed by the hook, local)
     #   2. shared caches of other local tools (local file read, no request)
     #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)

@@ -87,7 +87,7 @@ def main(argv: "list[str] | None" = None) -> int:
     boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
     detail = command("detail", "Render the HTML detail view.")
     detail.add_argument("--open", action="store_true", help="open it in the browser")
-    config = command("config", "Change a setting in config.json (see docs/einstellungen.md).")
+    config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md). "

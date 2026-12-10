@@ -103,6 +103,10 @@ The estimated time the forecast curve reaches 100 % before the reset (`limit_at`
 How a week's usage is spread over weekday and hour: a 7 by 24 matrix (`rhythm`), Monday first, local hours. From measured weeks it holds points of the limit per hour; with `source` `logs` it is estimated from session-log activity and only cells within it can be compared.
 _Avoid_: heat map (that is its picture), profile (the cumulative curve built from the same weeks)
 
+**profile**:
+The cumulative curve of a typical week: the share of a week's usage reached by each hour, averaged over the even-pace prior and the learned weeks with weights, never falling and exactly 1 at hour 168. The **fair pace** and the **share** read from it.
+_Avoid_: rhythm (that is the weekday and hour matrix built from the same weeks)
+
 **reserve**:
 A planned share of the weekly limit, in points, and the week factor that would remain if it were used up (`budget --reserve`, `reserve_pct`). `--reserve-like BRANCH` estimates the share from a feature branch's tokens and is always a rough estimate (`estimate`).
 
@@ -120,6 +124,10 @@ _Avoid_: estimated week (the list name only)
 The percent of the limit one unit of session-log activity costs, taken from measured hours of finished weeks. It turns log activity into percent for log weeks and for the typical level.
 _Avoid_: calibration factor, scale
 
+**cold start**:
+The first rhythm and the **log weeks**, rebuilt from the session logs of the last 12 weeks (`bootstrap`) because no measured history exists yet. It runs at the first start and then at most daily until 5 fully observed weeks exist.
+_Avoid_: bootstrap (the command name only), initial fill
+
 **confidence**:
 How much evidence the learned rhythm rests on, from 0 to 1: `evidence / (evidence + CONFIDENCE_HALF)`, where evidence is the weighted number of weeks of data (the even-pace prior does not count). It is not a hit probability. It gates the budget decision and does not widen the **band**. Always 0 for the five-hour window.
 _Avoid_: trust, certainty, probability
@@ -135,6 +143,10 @@ _Avoid_: phase, maturity
 **benchmark**:
 The daily replay of every forecast rule on your own weeks, each case seeing only data up to its start (`benchmark`, `benchmark.json`, version `BENCH_VERSION`). It never changes the forecast rule; it supplies the measured error for the **band**, and reports a better beta only as a hint. The candidates are `blend`, `share`, `amount`, `linear`, `previous_end` and `mean_end`.
 _Avoid_: bench, backtest, test bench
+
+**jump share**:
+The share of a week's usage that came in jumps of at least 2 points between two measurements of the same window (`jump_share`). An upper estimate of usage outside Claude Code, which the session logs do not see.
+_Avoid_: outside usage
 
 ## Budget for agents
 

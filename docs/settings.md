@@ -1,0 +1,57 @@
+# Settings
+
+## In the app (gear ⚙︎ to the right of "Weekly limit", `⌘,`, the "TokenTempo" menu or the menu bar menu)
+
+| Setting | Values | Default |
+|---|---|---|
+| Menu bar: symbol | on/off | on |
+| Menu bar: direction arrow, usage, forecast, 5-hour value | each on/off | on |
+| Values in the menu bar | always / only when action is needed | always |
+| Click on the menu bar item | show and hide the window / open menu | window |
+| Hide the window on a click elsewhere or Esc | on/off | on |
+| Badge on the Dock icon | off / only when action is needed / arrow only / arrow and percent | arrow only |
+| Launch at login | on/off | on (at the first start) |
+| Unofficial usage endpoint | on/off | off |
+
+> **Note on terms of service:** Anthropic does not allow subscription tokens to be used by third-party tools. The
+> usage endpoint behind the switch "Unofficial usage endpoint" (`api_fallback`) only reads usage numbers and does not
+> run any model requests, but whoever switches it on bears the risk for their own account. The endpoint is
+> unofficial, off by default and can change without notice. Details: [data sources](data-sources.md#rank-3-usage-endpoint-off).
+
+The app stores display options in the interface's own storage (the app's WebKit `localStorage`, not in the core's data folder; an earlier Claude artifact had a different storage, its settings do not apply). "Launch at login" shows and changes the system's login item and is not in the app's storage. The data source switches go to the core (`config.json`).
+
+The dialog also shows: state of the menu bar item, a preview of the title (it changes immediately with every checkbox), app version.
+
+## In the core (`tokentempo config KEY VALUE`)
+
+File: `~/Library/Application Support/tokentempo/config.json`
+
+| Key | Meaning | Default |
+|---|---|---|
+| `api_fallback` | unofficial usage endpoint, the same switch as in the app (see the note on terms of service above) | `false` |
+| `api_crosscheck` | with `api_fallback`: compare every 15 min, also with a fresh statusline (does not apply with a fresh cache) | `true` |
+| `shared_caches` | cache files of other statusline scripts, which are only read | `[]` (empty) |
+| `stale_after_minutes` | when statusline data counts as stale | `30` |
+| `idle_pause_minutes` | no queries while the Mac has been unused for this long | `30` |
+| `poll_base_minutes` / `poll_max_minutes` | beat and maximum pause of the collector | `15` / `240` |
+| `bar_mode` | SwiftBar: `compact`, `full`, `quiet` | `compact` |
+| `language` | `auto`, `de`, `en` | `auto` |
+| `chain_statusline_command` | previous statusline that keeps being shown | set by the installer |
+| `agent_guard_enabled` | guard for subagents on/off, without touching `settings.json` | `true` |
+| `agent_parallel_threshold` | from this many running subagents the guard asks when the budget is tight | `2` |
+| `agent_min_confidence` | below this forecast confidence (0 to 1) the budget does not influence the model choice | `0.5` |
+| `agent_max_accuracy_error` | upgrade only if the backtest error (`accuracy`, the error of the blend at mid-week) is at most this many percentage points (0 to 100) | `10.0` |
+| `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
+
+`tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
+comma-separated, `none` empties them.
+
+`statusline_warning` controls the statusline warning (see [features.md](features.md)), the `agent_*` switches
+the guard (see [cli.md](cli.md), section `guard`). `agent_guard_enabled` is the guard's emergency off, without touching
+`settings.json`; it also decides whether the warning says "brake on" or only "tight".
+
+Example:
+
+```bash
+"$HOME/Library/Application Support/tokentempo/bin/tokentempo" config api_fallback off
+```

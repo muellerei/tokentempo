@@ -1,0 +1,217 @@
+# Forecast
+
+## Terms
+
+The terms used here (used, fair pace, forecast, factor, blend, share, amount, band and more) are defined once, in the [glossary](../GLOSSARY.md). The factor is `(100 − used) / (forecast − used)`; the forecast is a blend of the amount that still came in earlier weeks and the share you have reached so far (section "Forecast: blend of amount and share").
+
+## Direction
+
+| Symbol | Word | Condition |
+|---|---|---|
+| ↗ | room to spare | factor ≥ 1.25 |
+| → | on pace | 1 ≤ factor < 1.25 |
+| ↘ | ease off | factor < 1 |
+| ■ | limit reached | used ≥ 100 % |
+| … | too early | no usage of your own in the week yet (the blend then has no value), or there are no comparable earlier weeks and 10 % of the time has not yet passed, from which the share value steps in |
+
+## How the forecast gets better with every week
+
+The forecast rests on two sources that answer different questions:
+
+- **Claude Code history** (session logs of the last weeks): shows **when** in the week you work, for example
+  "little on Mondays, a lot on Wednesdays". But it measures activity, not the limit state. Model mix, usage in claude.ai
+  and in the desktop app are missing from it. That is why each of these weeks counts only half.
+- **Observed week:** a week that tokentempo measured itself from start to end. It shows **how much of the limit**
+  your work actually costs, and counts in full. It replaces the week from the history for the same
+  period: The knowledge does not just grow, it gets more exact.
+
+A week counts as fully observed if the measurement began at most 48 hours after the start of the week or at at most
+10 % usage. If tokentempo starts in the middle of a week, the beginning of that week is missing. Such a week counts with
+the part it measured, and its final value is its last measurement:
+
+- **Rhythm:** it contributes from the hour of its first measurement, with the share of those hours as its weight (a
+  week that begins at hour 120 counts about 0.29). For the hours before that its own Claude Code curve applies
+  at half weight, if there is one, otherwise nothing.
+- **Usual at this time:** the [typical level](../GLOSSARY.md), the same quantity `S̄` that the blend computes with (section below).
+- **Blend:** every earlier week, measured or estimated, enters with its height per hour. For a late-started week
+  the first measured value times the log share of those hours applies before the measurement began, without a log the share
+  of the profile.
+- **[Accuracy](../GLOSSARY.md) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
+  final value and with the heights and the `k` of the weeks before it.
+
+Only `weeks_of_history` still counts the fully observed weeks alone. The percentage of confidence is internal
+and appears nowhere. What the display shows from when, counted in weeks that measured the respective hour:
+
+| Weeks with measurement | What appears |
+|---|---|
+| 0 | rhythm from the Claude Code history only; band from table B (measured on log weeks, not on your measurements) |
+| 1 | "Usual at this time" as soon as there are earlier weeks; the week shapes the rhythm, and `k` comes from its measured hours |
+| from the first measured day | the band learns daily from your measurements (benchmark, see below), without a minimum number of weeks |
+| 5 | accuracy `accuracy` as soon as three of these weeks can be checked (measured at mid-week); stage 3. It controls upgrading for agents and does not appear in the display |
+| 8 | no week from the history any more, only real weeks |
+
+The bigger gain is in the first weeks: The band gets narrower with every measured day where your weeks
+are regular, and `k` pins earlier weeks down instead of letting them drift with the current week. The formulas
+for this are in the next sections.
+
+## Fair pace and learning
+
+The weekly profile (see the [glossary](../GLOSSARY.md)) is a weighted mean of cumulative share curves (share of the weekly usage up to hour h):
+
+| Building block | Weight |
+|---|---|
+| even pace (prior) | 1.0 |
+| week from the Claude Code history (up to 8) | 0.5 each |
+| self-observed week | 1.0 each |
+| week begun mid-week (measurement began in the middle of the week) | 1.0 per measured hour, 0.5 per hour with its own Claude Code curve before |
+
+The profile is averaged per hour over the curves that know that hour. Because the hours are averaged over different
+weeks with different weekly amounts, the mean can fall in places. It is therefore made monotone afterwards
+(running maximum) and set to exactly 1 at hour 168: Usage never falls, and every
+week ends at its own total.
+
+- Every new week shifts the profile a little: The forecast gets better **continuously**, without fixed stages.
+- **[Confidence](../GLOSSARY.md)** (`confidence`) = evidence / (evidence + 2), evidence = sum of the weights without the prior. It controls the budget decision (`decision_allowed`), does not enter the width of the band and is not displayed: The number is an amount of material, not a hit probability (`measured_days` and `log_weeks` stay in the JSON, see [cli.md](cli.md)).
+- **Profile share:** `used / profile share(now)` is the share value. It stays as a fallback and as the lower anchor of the upper band edge (next section).
+
+## Forecast: blend of amount and share
+
+The share alone concludes from a quiet start of the week that the week will be quiet, and from a strong one that it
+will be strong. The amount alone (usage plus the rest that still came in earlier weeks) ignores how this week runs.
+The blend combines both:
+
+`end value = used + R̄ · (used / S̄)^β`
+
+`S̄` is the mean state of earlier weeks at the current hour, `R̄` their mean rest until the week end, both
+in percent from the heights per hour (at most the last 10 weeks, measured and estimated). `β = 0` is the
+amount, `β = 1` almost the share. β is fixed at 0.5: On ten log weeks the blend with 0.5 had a 15.9 % mean
+error, the share 27.2 % and the amount 52.0 %; chosen on a rolling basis, β lay between 0.10
+and 0.25 in the first weeks (see [ADR 0004](adr/0004-the-week-end-is-forecast-from-a-blend.md)). The benchmark reports only if another β
+clearly hits better; it never changes the computation.
+
+The blend divides by `S̄`, but has a floor for it: The divisor is `max(S̄, 3 % of the mean end value)`.
+A very small `S̄` (a quiet hour of few weeks) is almost random and would lever the point; with the floor
+one point of usage shifts the forecast by about 10 instead of 33 points (measured on a real week). The forecast
+is then rough and its band wide, but it does not jump. If `S̄` is below the floor and nothing has been used yet,
+there is no value (the formula would give 0 and "room to spare" without end); from the first usage of the week there is one. Without earlier
+weeks or with a mean end value of 0 the blend does not apply.
+
+Order: blend, otherwise linear (used ÷ elapsed hours × 168). The share value (`used / profile share`)
+is the point only if there are no comparable earlier weeks (no weeks or all with an end value of 0, for example
+without `k`), and even then it applies only from 10 % of the week's time and with at least 3 % profile share: The profile contains an
+even lead-in and reaches 3 % early, and dividing by such a small share jumps. With comparable
+weeks the share value never steps in as the point, not even if the blend has no value (then `early`). The
+5-hour window has no earlier windows and waits 10 % of the time. Direction, factor, limit time, reserve and
+bar compute from `point`; the caution upwards sits in the band alone.
+
+The curve runs from `used` to `point` along the shape of the profile.
+
+## Band: width by days until the reset
+
+The upper edge is `max(share value, point + w)` (the share value only from 10 % of the time and with at least 3 % profile share, otherwise `point + w`), the lower `max(used, point − w)`. The half width
+`w = max(2, e)` has a minimum of 2 points. `e` depends on the whole days `h` until the reset
+(`h = ceil((168 − hour) / 24)`, 1 to 7):
+
+| Days until the reset | 7 and 6 | 5 | 4 | 3 | 2 | 1 |
+|---|---|---|---|---|---|---|
+| Table B, share of `point` | 0.41 | 0.17 | 0.09 | 0.09 | 0.09 | 0.08 |
+
+Table B rests on ten log weeks, eight of them scored. It is the prior, not the display: With every
+measured day the measured error of the benchmark (`by_distance`) mixes in:
+
+`e(h) = (n · e_measured + 7 · table(7 − h) · point) / (n + 7)`
+
+`n` counts start days with this distance, `e_measured` is their mean error in points. The weight 7 for the
+table is set, not measured. Without a valid benchmark file the table alone applies. The confidence
+(`confidence`) no longer enters the width.
+
+## Benchmark: how well would each rule have hit
+
+Once a day the collector (`collect`) recomputes in the background how accurately each rule would have hit on your data,
+without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
+the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
+the target week. The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
+table.
+
+- **Fixed candidates:** blend (β 0.5), share (β 1), amount (β 0), linear, end value of the previous week and mean of earlier
+  end values. New candidates come only through a spec. The error is relative to the end value, at hours 24 to
+  156 in steps of 6 hours, per day of the week and per week.
+- **First day by hour:** The forecast already appears in the first hours of the week (blend, otherwise
+  share value). The benchmark computes its error individually for hours 1 to 24, over the same weeks
+  as above; every newly measured week improves the numbers by itself.
+- **Cases by distance:** from every measured point in time to every later measured point in time of the same window,
+  in points. `e_measured(h)` averages per start day (24-hour block from the start of the window) and then over the start days.
+  A case with distance `h` fits only the start days 0 to 7 − `h`: The second half of the week learns in days, the
+  start of the week in weeks.
+- **Coverage:** share of the cases per start day whose measured value was below the upper edge, where `e` comes only from
+  earlier start days.
+- **Hint:** If another β (0.3 to 0.7) lowers the mean error at the week end over at least four measured
+  weeks by more than 2 points, it appears in the result. β stays fixed; the hint changes no computation.
+- **Jumps (`jump_share`):** sum of the increases of at least 2 points between two measurements of the same window
+  divided by the usage of the week. Upper estimate for usage outside Claude Code (see
+  [data-sources.md](data-sources.md)).
+- **Version and age:** The forecast reads the file only if `bench_version` matches and `generated_at` is at most
+  48 hours ago. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
+  the numbers of the old version stand next to the new ones.
+
+## Sentence under the bar
+
+The detail view and the app show a sentence instead of a list of what was learned:
+"Likely 80 % at the reset, 95 % in the worst case." If the upper edge rounded to whole percent is 100 or
+more, it says "in the worst case the limit is reached before the reset", without an upper edge only the first part. Too early
+in the week the sentence stays "The week has just started.", at the limit it is omitted. Half values are
+rounded up (52.5 gives 53). The header line still shows the range `low` to `high`.
+
+## Cold start from the session logs
+
+- At the first start (and then at most daily, until 5 fully observed weeks exist) tokentempo reads `~/.claude/projects/**/*.jsonl` of the last 12 weeks.
+- Weight per answer: `input + output + cache_creation + 0.1 · cache_read`, deduplicated over `message.id` + `requestId`.
+- Only hourly sums are stored, in `session_history.json`.
+- From this come: the rhythm (heat map), profile weeks (weight 0.5) and the following estimates.
+
+## Estimates (initial fill only)
+
+Everything estimated is visibly marked and is replaced by real measurements.
+
+1. **Start of the week before the measurement began:** If the measurement begins in the middle of the week, the course before is reconstructed from the Claude Code activity of that week (otherwise from the profile) and scaled to the first real value. Drawn thinner and lighter, legend "estimated before the measurement began". Applies only if the first value is ≥ 1 %.
+2. **Pace of the last 24 h:** uses this reconstruction and then carries the note "partly estimated".
+3. **Earlier weeks without measurement:** activity of the week times `k`, the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
+4. **Replacing:** Every week with at least one measurement has its last measurement as its final value, without a limit on the start
+   or end of the measurement (not hatched). A value is stored only on a change, so a gap after it means "no
+   change seen". Only weeks entirely without measurement stay estimated. After about 8 weeks nothing is estimated any more.
+
+The tile "Usual at this time" shows `S̄`, so the same value the blend computes with, without the floor: The tile shows the real value, even if the blend divides with the floor. If an estimated week is part of the mean (reconstructed only from the history or from before its measurement began), "~" stands before the number, as with the earlier weeks in the course.
+
+## Rejected for the weekly curve
+
+The reasons for the blend, the fixed β and the model search are in [ADR 0004](adr/0004-the-week-end-is-forecast-from-a-blend.md), those for the width of the band in [ADR 0005](adr/0005-the-band-narrows-by-days-until-the-reset.md). In addition:
+
+- **Table of observation periods:** would have counted almost every pause as "usage after a gap" (every pause ends
+  with +1 from the fraction before), and `parse_statusline` sets `observed_at` to the call time, even if an
+  idle session sends an old value. Instead `jump_share` as an upper estimate
+  ([data-sources.md](data-sources.md)).
+- **Safe reading before the reset** (forced reading 30 minutes earlier, marker "end uncertain"): would have wrongly marked a week
+  whose last usage was early Wednesday (about 07:53) as uncertain. The last value is the
+  week end, as `measured_weeks` assumes.
+- **Band widths from earlier weeks at the same hour** (49 / 24 / 15 / 6 / 9 / 7 % per day): rested on only 2 to 7
+  earlier weeks per point in time, too thin. Table B (0.41 / 0.17 / 0.09 / 0.09 / 0.09 / 0.08) rests on 10 log weeks,
+  8 of them scored.
+- **Calendar as an input:** not now; first measure whether the computation gets good enough without a calendar.
+- **Hit display in the app** ("so far on average ±X"): does not answer whether the tokens last until the reset, and
+  only that counts when looking at the app.
+
+## 5-hour window
+
+Linear extrapolation, since no rhythm is learned. Shown only if the data contains the window.
+
+## Level for agents
+
+`budget.json` (schema in [cli.md](cli.md)) takes over the direction per window as `level`, but with hysteresis:
+A level changes only when the factor passes the boundary (1.0 or 1.25) by more than 0.05. So the level
+does not jump between `→` and `↘` on every call when the week stands near factor 1. If a new
+window begins or the previous observation is stale, the factor alone applies again. The hint from 90 % forecast has
+2 percentage points of hysteresis.
+
+The 5-hour window counts for the tightest level only from 20 % elapsed time, because the linear extrapolation fluctuates
+strongly at the start. Whether the budget may influence a model choice (`decision_allowed`) depends only on
+the week and its confidence; upgrading (`upgrade_allowed`) only once the accuracy is proven on real weeks.

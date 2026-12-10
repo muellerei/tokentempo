@@ -5,6 +5,7 @@ Every hit of `git grep -n TokenTempo` must match an entry of ALLOWED
 each entry with the reason it is allowed.
 """
 
+import re
 import shutil
 import subprocess
 import unittest
@@ -18,15 +19,15 @@ ALLOWED = [
     ("app/README.md", "TokenTempo.app"),
     ("app/build.sh", "TokenTempo.app"),
     ("app/build.sh", ".TokenTempo-XXXXXX"),
-    ("docs/architektur.md", "TokenTempo.app"),
+    ("docs/architecture.md", "TokenTempo.app"),
     ("docs/installation.md", "TokenTempo.app"),
     ("tests/test_uninstall.py", "TokenTempo.app"),
     # login item and notification entry carry the app name in System Settings
     ("app/README.md", "„TokenTempo“"),
     ("app/README.md", "für TokenTempo „App-Symbol"),
     ("docs/installation.md", "> TokenTempo"),
-    ("docs/installation.md", "als „TokenTempo“"),
-    ("docs/funktionen.md", "> TokenTempo „App-Symbol"),
+    ("docs/installation.md", 'as "TokenTempo"'),
+    ("docs/features.md", "> TokenTempo"),
     ("uninstall.sh", 'APP_BUNDLE="$HOME/Applications/TokenTempo.app"'),
     ("uninstall.sh", "remove TokenTempo under System Settings"),
     # window title, menu bar, app menu, notification title, tray text and tooltip
@@ -44,8 +45,8 @@ ALLOWED = [
     ("app/ui/index.html", "damit TokenTempo oben rechts"),
     ("app/ui/index.html", "<p class=\"note\">TokenTempo braucht einmal"),
     ("app/ui/index.html", "die TokenTempo-App"),
-    ("docs/einstellungen.md", "Menü „TokenTempo“"),
-    ("docs/funktionen.md", "„TokenTempo > "),
+    ("docs/settings.md", 'the "TokenTempo" menu'),
+    ("docs/features.md", '"TokenTempo > '),
     # the glossary entry that defines the spelling rule
     ("GLOSSARY.md", '"TokenTempo" is the Mac app'),
     # this file
@@ -85,6 +86,67 @@ class FixedPathTest(unittest.TestCase):
         self.assertIn(done.returncode, (0, 1), done.stderr)
         hits = [line for line in done.stdout.splitlines() if line.split(":", 2)[2] not in self.PLACEHOLDERS]
         self.assertEqual(hits, [], "no path of a developer machine in tracked files; say what to run in the cloned folder")
+
+
+class DocFileNamesTest(unittest.TestCase):
+    # Names directly under docs/. The ADRs live in docs/adr/. docs/agents/ is ignored and not tracked.
+    NAMES = {
+        "README.md", "architecture.md", "cli.md", "data-sources.md", "design.md", "features.md", "forecast.md",
+        "installation.md", "mcp.md", "privacy.md", "settings.md", "agent-install.md",
+    }
+
+    def test_docs_have_english_names(self):
+        out = subprocess.run(["git", "ls-files", "docs"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        stray = [f for f in out.splitlines()
+                 if not (f.startswith("docs/adr/") or f[len("docs/"):] in self.NAMES)]
+        self.assertEqual(stray, [], "docs/ holds only the English file names of this list")
+
+
+class DocLanguageTest(unittest.TestCase):
+    """The documentation is English: no German letters and no German function words outside code."""
+
+    EXTRA_FILES = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "GLOSSARY.md", "skills/tokentempo/SKILL.md"]
+    LETTERS = re.compile("[äöüßÄÖÜẞ]")
+    WORDS = re.compile(r"\b(und|nicht|oder|wird|werden|auch)\b", re.IGNORECASE)
+    FENCE = re.compile(r"^\s*(```|~~~)")
+    INLINE_CODE = re.compile(r"`+[^`\n]*`+")
+
+    # (file, snippet, reason): the snippet is removed from the text before the check.
+    EXCEPTIONS = [
+    ]
+
+    def files(self):
+        out = subprocess.run(["git", "ls-files", "docs"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        tracked = [f for f in out.splitlines() if f.endswith(".md")]
+        return tracked + [f for f in self.EXTRA_FILES if (ROOT / f).exists()]
+
+    def prose(self, path):
+        """Yield (line number, line) outside fenced code blocks, inline code removed."""
+        fence = None
+        text = (ROOT / path).read_text(encoding="utf-8")
+        for _, snippet, _ in [e for e in self.EXCEPTIONS if e[0] == path]:
+            text = text.replace(snippet, "")
+        for number, line in enumerate(text.splitlines(), 1):
+            match = self.FENCE.match(line)
+            if match:
+                fence = match.group(1) if fence is None else (None if match.group(1) == fence else fence)
+                continue
+            if fence is None:
+                yield number, self.INLINE_CODE.sub("", line)
+
+    def test_no_german_left(self):
+        stray = []
+        for path in self.files():
+            for number, line in self.prose(path):
+                found = self.LETTERS.findall(line) + self.WORDS.findall(line)
+                if found:
+                    stray.append(f"{path}:{number}: {', '.join(sorted(set(found)))}")
+        self.assertEqual(stray, [], "German letter or word outside code; translate it or add a reasoned exception")
+
+    def test_exceptions_are_used(self):
+        unused = [(f, s) for f, s, _ in self.EXCEPTIONS if s not in (ROOT / f).read_text(encoding="utf-8")]
+        self.assertEqual(unused, [], "remove exceptions that no longer match")
+
 
 if __name__ == "__main__":
     unittest.main()

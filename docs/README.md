@@ -1,29 +1,29 @@
-# tokentempo: Dokumentation
+# tokentempo: documentation
 
-tokentempo zeigt auf dem Mac, wie viel von deinem Claude-Wochenlimit (und, falls vorhanden, vom 5-Stunden-Fenster) verbraucht ist, im Verhältnis zur verstrichenen Zeit. Es sagt voraus, wo du beim Reset landest, und gibt eine Richtung vor: Luft nach oben, im Plan oder bremsen.
+tokentempo shows on your Mac how much of your Claude weekly limit (and, if there is one, the 5-hour window) you have used, compared with the time that has passed. It forecasts where you will land at the reset and gives a direction: room to spare, on pace, or ease off. Terms such as factor, level, band and guard are defined once, in the [glossary](../GLOSSARY.md).
 
-Mac-App mit Tauri 2.13.0 (die App-Version steht in den Einstellungen der App, im Code `APP_VERSION` in `app/ui/index.html`) · Kern in Python (nur Standardbibliothek)
+Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in the code it is `APP_VERSION` in `app/ui/index.html`) · core in Python (standard library only)
 
-## Inhalt
+## Contents
 
-| Dokument | Worum es geht |
+| Document | What it covers |
 |---|---|
-| [funktionen.md](funktionen.md) | Was die App kann: Fenster, Menüleiste, Detailansicht, Dock, Mitteilungen, Anmeldung |
-| [datenquellen.md](datenquellen.md) | Woher die Zahlen kommen, Hauptquelle und Ausweichwege |
-| [prognose.md](prognose.md) | Fairer Pace, Lernen aus dem Verlauf, Mischung aus Menge und Anteil, Band, Prüfstand, Kaltstart, Schätzungen |
-| [design.md](design.md) | Gestaltungsentscheidungen: Symbol und Text statt Farbe, Balken mit drei Werten, Pfeile |
-| [einstellungen.md](einstellungen.md) | Alle Einstellungen in der App und im Kern |
-| [datenschutz.md](datenschutz.md) | Was gelesen, gespeichert und nie gesendet wird, dazu bekannte Grenzen |
-| [installation.md](installation.md) | Installation von Kern und Mac-App, Update, Deinstallation, Fehlerbehebung |
-| [architektur.md](architektur.md) | Aufbau des Codes (Kern und Mac-App) und der Dateien, Technologiestack |
-| [cli.md](cli.md) | Kommandozeile, Felder von `json` (Vertrag zwischen Kern und Mac-App), Schema von `budget.json` für Agenten und von `benchmark.json` |
-| [mcp.md](mcp.md) | MCP-Server für Agenten (englisch): wozu er dient, Registrierung, Werkzeuge, Beispiele |
-| [adr/](adr/) | Architekturentscheidungen (englisch): warum etwas so gebaut ist, mit den verworfenen Alternativen |
+| [features.md](features.md) | What the app can do: window, menu bar, detail view, Dock, notifications, login |
+| [data-sources.md](data-sources.md) | Where the numbers come from, the main source and the fallbacks |
+| [forecast.md](forecast.md) | Fair pace, learning from the history, blend of amount and share, band, benchmark, cold start, estimates |
+| [design.md](design.md) | Design decisions: symbol and text instead of color, bar with three values, arrows |
+| [settings.md](settings.md) | All settings in the app and in the core |
+| [privacy.md](privacy.md) | What is read, stored and never sent, plus known limits |
+| [installation.md](installation.md) | Installing the core and the Mac app, update, uninstall, troubleshooting |
+| [architecture.md](architecture.md) | How the code (core and Mac app) and the files are laid out, technology stack |
+| [cli.md](cli.md) | Command line, fields of `json` (the contract between core and Mac app), schema of `budget.json` for agents and of `benchmark.json` |
+| [mcp.md](mcp.md) | MCP server for agents: what it is for, registration, tools, examples |
+| [adr/](adr/) | Architecture decisions: why something is built the way it is, with the rejected alternatives |
 
-## In einem Satz pro Teil
+## One sentence per part
 
-- **Kern** (`src/tokentempo`): sammelt die Werte, speichert den Verlauf, rechnet die Prognose, liefert JSON.
-- **Statusline-Hook**: Claude Code ruft ihn nach jeder Antwort auf; er schreibt die aktuellen Limits in eine lokale Datei.
-- **Sammler** (launchd, alle 15 Minuten): springt nur ein, wenn die Statusline länger nichts geliefert hat, und rechnet einmal am Tag den Prüfstand der Prognose.
-- **Mac-App** (`app/`, Tauri-Hülle um `app/ui/index.html`): Fenster, Menüleisten-Eintrag, Dock-Abzeichen, Mitteilungen, Einstellungen. Sie liest nur, was der Kern über `tokentempo json` liefert, und hat keine Netzverbindung. Details: [app/README.md](../app/README.md).
-- Optional: **SwiftBar-Plugin** als zweite Menüleisten-Anzeige neben der App.
+- **Core** (`src/tokentempo`): collects the values, stores the history, computes the forecast, delivers JSON.
+- **Statusline hook**: Claude Code calls it after every answer; it writes the current limits to a local file.
+- **Collector** (launchd, every 15 minutes): steps in only when the statusline has delivered nothing for a while, and once a day computes the forecast benchmark.
+- **Mac app** (`app/`, a Tauri shell around `app/ui/index.html`): window, menu bar item, Dock badge, notifications, settings. It reads only what the core delivers through `tokentempo json` and has no network connection. Details: [app/README.md](../app/README.md).
+- Optional: a **SwiftBar plugin** as a second menu bar display next to the app.

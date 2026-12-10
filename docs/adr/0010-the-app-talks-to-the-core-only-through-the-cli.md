@@ -12,4 +12,4 @@ The decision to build an own Mac app in the repository came from the previous si
 
 ## Consequences
 
-Every call costs a process start, so the app refreshes on a timer and the core caches expensive parts ([architecture](../architektur.md)). The Mac app needs the core installed separately; without it the app shows sample data and the terminal command for the installer ([ADR 0014](0014-setup-runs-in-the-terminal-not-from-the-app.md)).
+Every call costs a process start, so the app refreshes on a timer and the core caches expensive parts ([architecture](../architecture.md)). The Mac app needs the core installed separately; without it the app shows sample data and the terminal command for the installer ([ADR 0014](0014-setup-runs-in-the-terminal-not-from-the-app.md)).

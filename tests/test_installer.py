@@ -610,6 +610,13 @@ class StatuslineTest(InstallerTestCase):
         self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
         self.assertEqual((self.lay.claude / "settings.json.bak-tokentempo").read_text().count("other.sh"), 1)
 
+    def test_writing_the_statusline_keeps_an_earlier_backup(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
+        backup = self.lay.claude / "settings.json.bak-tokentempo"
+        backup.write_text('{"before": "tokentempo"}')
+        self.setup()
+        self.assertEqual(backup.read_text(), '{"before": "tokentempo"}')
+
     def test_a_foreign_statusline_that_only_mentions_tokentempo_is_chained(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": "echo tokentempo-fan | cat"}})
         self.setup()

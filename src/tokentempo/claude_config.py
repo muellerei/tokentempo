@@ -92,8 +92,7 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
         original = copy.deepcopy(settings)
         settings["statusLine"] = {"type": "command", "command": command, "padding": 0}
         if settings != original:
-            if lay.settings.exists():
-                shutil.copy2(lay.settings, lay.settings.with_name(lay.settings.name + ".bak-tokentempo"))
+            _backup_settings(lay)
             save_json_file(lay.settings, settings)
     except (OSError, ValueError) as exc:
         return Line("statusline", "failed", safe_text(exc)), None
@@ -134,6 +133,7 @@ def _hooks_shape_ok(settings: Dict[str, Any]) -> bool:
 
 
 def _backup_settings(lay: Layout) -> None:
+    """Keeps the first backup: it holds the state before tokentempo touched the file, the one to go back to."""
     backup = lay.settings.with_name(lay.settings.name + ".bak-tokentempo")
     if lay.settings.exists() and not backup.exists():
         shutil.copy2(lay.settings, backup)

@@ -49,7 +49,7 @@ cd tokentempo
 ./install.sh --dry-run     # tokentempo setup --dry-run
 ```
 
-Then install. `setup` copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Whenever it changes `settings.json`, it first saves the old file as `settings.json.bak-tokentempo`. Use `--no-statusline` to leave `settings.json` alone.
+Then install. `setup` copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Before it first changes `settings.json`, it saves the file as `settings.json.bak-tokentempo`; later runs keep that backup, so it holds the state before tokentempo touched the file. Use `--no-statusline` to leave `settings.json` alone.
 
 ```bash
 ./install.sh               # tokentempo setup

@@ -182,7 +182,7 @@ def own_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
 def hook_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
     """How a hook command relates to this install, or None if it is foreign (levels as in ``own_level``).
 
-    The wrapper path may stand in an assignment (``B="$HOME/..."``), as in the hook of hq; ``guard`` must follow
+    The wrapper path may stand in an assignment (``B="$HOME/..."``), as in a hook written by hand; ``guard`` must follow
     ``[ -x ... ] || exit 0``.
     """
     plain = plain_command(command, lay.home)

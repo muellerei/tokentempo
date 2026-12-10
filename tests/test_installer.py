@@ -1354,7 +1354,7 @@ if __name__ == "__main__":
 
 
 class GuardSwitchTest(InstallerTestCase):
-    HQ = ('B="$HOME/Library/Application Support/tokentempo/bin/tokentempo"; [ -x "$B" ] || exit 0; '
+    VARIABLE_HOOK = ('B="$HOME/Library/Application Support/tokentempo/bin/tokentempo"; [ -x "$B" ] || exit 0; '
           '"$B" guard || exit 0')
 
     def agent_entry(self, command: str, matcher: str = "Agent") -> dict:
@@ -1394,8 +1394,8 @@ class GuardSwitchTest(InstallerTestCase):
         self.assertEqual(settings["hooks"]["Stop"], [{"hooks": []}])
         self.assertEqual(settings["theme"], "dark")
 
-    def test_the_home_form_of_hq_is_equivalent_and_not_remembered(self) -> None:
-        self.settings({"hooks": {"PreToolUse": [self.agent_entry(self.HQ)]}})
+    def test_a_hook_with_the_wrapper_in_a_variable_is_equivalent_and_not_remembered(self) -> None:
+        self.settings({"hooks": {"PreToolUse": [self.agent_entry(self.VARIABLE_HOOK)]}})
         before = self.read_settings()
         result = self.setup(guard=True, no_statusline=True)
         self.assertEqual(self.statuses(result)["hook"], "unchanged")
@@ -1459,20 +1459,20 @@ class GuardSwitchTest(InstallerTestCase):
     def test_teardown_keeps_an_equivalent_hook_of_someone_else_next_to_ours(self) -> None:
         self.setup(guard=True)
         settings = self.read_settings()
-        settings["hooks"]["PreToolUse"].append(self.agent_entry(self.HQ))
+        settings["hooks"]["PreToolUse"].append(self.agent_entry(self.VARIABLE_HOOK))
         self.settings(settings)
         result = self.teardown()
         self.assertEqual(self.statuses(result)["hook"], "ok")
-        self.assertEqual(self.agent_hooks(), [self.HQ])
+        self.assertEqual(self.agent_hooks(), [self.VARIABLE_HOOK])
 
     def test_teardown_reports_an_equivalent_hook_as_kept_when_ours_is_gone(self) -> None:
         self.setup(guard=True)
         settings = self.read_settings()
-        settings["hooks"]["PreToolUse"] = [self.agent_entry(self.HQ)]
+        settings["hooks"]["PreToolUse"] = [self.agent_entry(self.VARIABLE_HOOK)]
         self.settings(settings)
         result = self.teardown()
         self.assertEqual(self.statuses(result)["hook"], "kept")
-        self.assertEqual(self.agent_hooks(), [self.HQ])
+        self.assertEqual(self.agent_hooks(), [self.VARIABLE_HOOK])
 
     def test_teardown_drops_the_containers_it_emptied(self) -> None:
         self.setup(guard=True)
@@ -1710,7 +1710,7 @@ class SkillLinkSwitchTest(InstallerTestCase):
         self.assertEqual(self.statuses(self.setup(skill_link=True))["skill link"], "kept")
         self.assertEqual(os.readlink(self.link()), str(self.root / "somewhere-gone"))
 
-    def test_a_link_into_the_clone_like_hq_keeps_is_not_ours(self) -> None:
+    def test_a_link_into_the_clone_made_by_hand_is_not_ours(self) -> None:
         self.link().parent.mkdir(parents=True)
         self.link().symlink_to(self.origin / "skills" / "tokentempo")
         self.assertEqual(self.statuses(self.setup(skill_link=True))["skill link"], "kept")

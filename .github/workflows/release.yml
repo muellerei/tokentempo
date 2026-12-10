@@ -1,0 +1,47 @@
+name: release
+
+# A pushed tag v* publishes the GitHub release. The release asset is our own source
+# archive from `git archive`: GitHub's automatic tag archives do not promise a fixed
+# hash, and the Homebrew formula needs one.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    timeout-minutes: 10
+    # Pinned image, not the floating latest label, like the CI workflow.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches the version of the core
+        # A tag that disagrees with the program would ship a mislabeled release.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          core="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/tokentempo/__init__.py)"
+          if [ -z "$core" ] || [ "$version" != "$core" ]; then
+            echo "tag $GITHUB_REF_NAME says $version, src/tokentempo/__init__.py says ${core:-nothing}" >&2
+            exit 1
+          fi
+      - name: Release notes from the changelog
+        # Fails when the section is missing or empty, so no release goes out without notes.
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+      - name: Source archive and its hash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          git archive --format=tar.gz --prefix="tokentempo-$version/" -o "tokentempo-$version.tar.gz" "$GITHUB_REF_NAME"
+          hash="$(shasum -a 256 "tokentempo-$version.tar.gz" | cut -d ' ' -f 1)"
+          printf '\nSHA-256 of tokentempo-%s.tar.gz: %s\n' "$version" "$hash" >> "$RUNNER_TEMP/notes.md"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          args=()
+          # A version with a hyphen (0.1.0-beta.1) is a pre-release.
+          case "$version" in *-*) args+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "tokentempo-$version.tar.gz" \
+            --verify-tag --title "tokentempo $version" --notes-file "$RUNNER_TEMP/notes.md" ${args[@]+"${args[@]}"}

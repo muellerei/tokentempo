@@ -29,9 +29,10 @@ STATUS_LIMITED = "limited"  # limit reached
 
 ROOM_FACTOR = 1.25
 OVER_THRESHOLD = 100.0
-# Only the five-hour window waits for this share of its time: it has no earlier windows to compare
-# with, just the straight line. The week forecasts as soon as the blend or the share gives a value.
-LINEAR_EARLY_ELAPSED_PCT = 10.0
+# The five-hour window and the week's share value wait for this share of their time: both divide by a
+# small fraction of the elapsed time (the straight line, the profile share, which reaches 3 % early
+# through its even prior) and jump before it. The blend was measured on earlier weeks and may go earlier.
+EARLY_ELAPSED_PCT = 10.0
 
 WEEK_HOURS = 168
 MIN_WEEKS_STAGE2 = 2
@@ -645,7 +646,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if evidence > 0:
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
-    share_value = used / share_now if share_now >= MIN_SHARE else None
+    share_value = used / share_now if share_now >= MIN_SHARE and elapsed >= EARLY_ELAPSED_PCT else None
     sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
     past_levels = recent_levels(sourced_levels)
     point: Optional[float] = blend(used, past_levels, now_h)
@@ -674,7 +675,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if result.accuracy is not None:
         result.stage = 3
 
-    # Without a blend or share value only the straight line is left: no forecast, so still early.
+    # Without a blend value, and the share value from 10 % of the time, only the straight line is left: still early.
     result.status = STATUS_EARLY if point is None and used < OVER_THRESHOLD else status_for(used, result.point)
     result.factor = None if result.status == STATUS_EARLY else pace_factor(used, result.point)
     for h, value in result.curve:
@@ -689,7 +690,7 @@ def forecast_linear(window: Window, now: Optional[float] = None) -> Forecast:
     current_time = now if now is not None else time.time()
     elapsed = window.elapsed_pct(current_time)
     point = window.used_pct / (elapsed / 100) if elapsed > 0 else window.used_pct
-    early = window.used_pct < OVER_THRESHOLD and elapsed < LINEAR_EARLY_ELAPSED_PCT
+    early = window.used_pct < OVER_THRESHOLD and elapsed < EARLY_ELAPSED_PCT
     status = STATUS_EARLY if early else status_for(window.used_pct, point)
     result = Forecast(window=window.name, used=window.used_pct, elapsed=elapsed,
                       status=status, stage=1, point=point,

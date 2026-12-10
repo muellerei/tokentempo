@@ -670,6 +670,21 @@ class EarlyWeekTests(unittest.TestCase):
         self.assertIsNone(fc.factor)
         self.assertGreater(fc.point, 0)
 
+    def test_before_ten_percent_a_big_profile_share_alone_gives_no_value(self) -> None:
+        # The profile reaches 3 % early through its even prior; dividing by it jumps, so only the blend counts.
+        fc = self._at(12.0, 5.0, [60], power=20.0)  # 7 % of the week, blend has no value
+        self.assertLess(fc.elapsed, 10.0)
+        self.assertGreaterEqual(fc.target_now, 3.0)
+        self.assertEqual(fc.status, STATUS_EARLY)
+        self.assertIsNone(fc.factor)
+
+    def test_from_ten_percent_the_share_value_steps_in(self) -> None:
+        fc = self._at(17.0, 5.0, [60], power=20.0)  # 10.1 %, same situation
+        self.assertGreaterEqual(fc.elapsed, 10.0)
+        self.assertGreaterEqual(fc.target_now, 3.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertAlmostEqual(fc.point, 5.0 / (fc.target_now / 100), places=3)
+
     def test_the_limit_goes_before_early(self) -> None:
         fc = self._at(2.0, 100.0, [60, 100])
         self.assertEqual(fc.status, STATUS_LIMITED)

@@ -344,14 +344,19 @@ class FirstDayTests(unittest.TestCase):
         self.assertTrue(all(r["e"] is None and r["n"] == 0 and r["of"] == 0 for r in rows))
 
     def test_the_share_value_stands_in_when_the_blend_has_no_value(self) -> None:
-        # ends 10 and 1000, level 1 at hour 10: typical 1 is below 3 % of the mean end, the mean share 5 % is not
-        past = [[0.0] * 10 + [1.0] + [0.0] * 157 + [10.0], [0.0] * 10 + [1.0] + [0.0] * 157 + [1000.0]]
-        self.assertIsNone(blend(2.0, past, 10))
-        self.assertAlmostEqual(_first_day_value(2.0, past, 10), 2.0 / 0.0505, places=3)
+        # ends 10 and 1000, level 1 at hour 20: typical 1 is below 3 % of the mean end, the mean share 5 % is not
+        past = [[0.0] * 20 + [1.0] + [0.0] * 147 + [10.0], [0.0] * 20 + [1.0] + [0.0] * 147 + [1000.0]]
+        self.assertIsNone(blend(2.0, past, 20))
+        self.assertAlmostEqual(_first_day_value(2.0, past, 20), 2.0 / 0.0505, places=3)
+
+    def test_before_ten_percent_of_the_week_the_share_value_stays_out(self) -> None:
+        past = [[0.0] * 16 + [1.0] + [0.0] * 151 + [10.0], [0.0] * 16 + [1.0] + [0.0] * 151 + [1000.0]]
+        self.assertIsNone(blend(2.0, past, 16))
+        self.assertIsNone(_first_day_value(2.0, past, 16))  # 9.5 % of the week
 
     def test_a_share_below_the_minimum_gives_no_value(self) -> None:
         past = [[0.0] * 168 + [100.0]] * 2
-        self.assertIsNone(_first_day_value(1.0, past, 10))
+        self.assertIsNone(_first_day_value(1.0, past, 20))
 
     def test_the_table_shows_the_block_with_hour_error_and_weeks(self) -> None:
         data = run([(RESET - WEEK + 3600, 1.0, RESET)], self.steady_then_double(), RESET - WEEK + 30 * 3600)

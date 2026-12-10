@@ -15,7 +15,7 @@
 | → | im Plan | 1 ≤ Faktor < 1,25 |
 | ↘ | bremsen | Faktor < 1 |
 | ■ | Limit erreicht | Verbrauch ≥ 100 % |
-| … | zu früh | weder Mischung noch Anteil liefern einen Wert (frühere Wochen zeigen zu dieser Stunde zu wenig Verbrauch) |
+| … | zu früh | die Mischung liefert keinen Wert (frühere Wochen zeigen zu dieser Stunde zu wenig Verbrauch) und es sind noch keine 10 % der Zeit vergangen, ab denen der Anteil-Wert einspringt |
 
 ## Wie die Prognose mit jeder Woche besser wird
 
@@ -95,7 +95,7 @@ trifft; die Rechnung ändert er nie.
 Reihenfolge: Mischung, sonst der Anteil-Wert, sonst linear (Verbrauch ÷ verstrichene Stunden × 168). Die Mischung
 entfällt ohne frühere Wochen, bei `S̄ ≤ 0` und wenn `S̄` unter 3 % des mittleren Endstands liegt (ein ruhiger Beginn
 darf den Faktor nicht hochtreiben: Verbrauch 10, `S̄` 0,5 gäbe Faktor 4,5). Der Anteil-Wert braucht mindestens 3 %
-Profilanteil. Liefert keiner von beiden einen Wert, gibt es keine Prognose (`early`), unabhängig von der verstrichenen Zeit; das 5-Stunden-Fenster hat keine früheren Fenster und wartet weiter 10 % der Zeit ab. Richtung, Faktor, Limit-Zeit, Reserve
+Profilanteil und gilt erst ab 10 % der Wochenzeit: Das Profil enthält einen gleichmäßigen Vorlauf und erreicht 3 % früh, und die Teilung durch einen so kleinen Anteil springt (gemessen war nur die Mischung). Liefert die Mischung vor 10 % der Zeit keinen Wert, oder keiner von beiden danach, gibt es keine Prognose (`early`); das 5-Stunden-Fenster hat keine früheren Fenster und wartet ebenfalls 10 % der Zeit ab. Richtung, Faktor, Limit-Zeit, Reserve
 und Balken rechnen aus `point`, dem Endwert der Mischung; die Vorsicht nach oben steckt allein im Band.
 
 Die Kurve läuft von `Verbrauch` zu `point` entlang der Form des Profils.

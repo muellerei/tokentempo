@@ -12,8 +12,8 @@ import math
 import statistics
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
-from .forecast import (BLEND_BETA, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, WeekHistory, blend,
-                       cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks, mix_error,
+from .forecast import (BLEND_BETA, EARLY_ELAPSED_PCT, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, WeekHistory,
+                       blend, cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks, mix_error,
                        recent_levels, same_window, upper_edge)
 from .i18n import Translator
 from .store import Sample
@@ -169,10 +169,13 @@ def _score_measured_weeks(history: KnownPast, sink: _Sink) -> Dict[float, List[f
 
 
 def _first_day_value(used: float, past: Sequence[Sequence[float]], h: int) -> Optional[float]:
-    """The weekly forecast in its first day: the blend, else the share rule while the typical share is big enough."""
+    """The weekly forecast in its first day: the blend, else the share rule from 10 % of the week on, while the
+    typical share is big enough."""
     point = blend(used, past, h)
     if point is not None:
         return point
+    if 100.0 * h / WEEK_HOURS < EARLY_ELAPSED_PCT:
+        return None
     share = _share(past, h)
     return used / share if share is not None and share >= MIN_SHARE else None
 

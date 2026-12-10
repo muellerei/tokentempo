@@ -29,6 +29,7 @@ class FakeRunner:
         self.calls: "list[list[str]]" = []
         self.loaded = False
         self.loaded_path: "str | None" = None  # the plist the loaded job came from, as `launchctl print` shows it
+        self.loaded_program: "str | None" = None  # the program of the loaded job (`program = ...`)
         self.bootstrap_rc = 0
         self.bootout_rc = 0
         self.app_running = False
@@ -68,15 +69,20 @@ class FakeRunner:
                 if not self.loaded:
                     return 113, ""
                 head = "io.github.muellerei.tokentempo.collector = {\n\tactive count = 0\n"
-                return 0, head + (f"\tpath = {self.loaded_path}\n" if self.loaded_path else "") + "\tstate = waiting\n}\n"
+                body = (f"\tpath = {self.loaded_path}\n" if self.loaded_path else "") + "\tstate = waiting\n"
+                if self.loaded_program:
+                    body += f"\n\tprogram = {self.loaded_program}\n\targuments = {{\n\t\t{self.loaded_program}\n\t}}\n"
+                return 0, head + body + "}\n"
             if cmd[1] == "bootstrap":
                 if self.loaded is False and self.bootstrap_rc == 0:
                     self.loaded_path = cmd[3]
+                    self.loaded_program = plistlib.loads(Path(cmd[3]).read_bytes())["ProgramArguments"][0]
                 self.loaded = self.loaded or self.bootstrap_rc == 0
                 return self.bootstrap_rc, ""
             if cmd[1] == "bootout":
                 self.loaded = False
                 self.loaded_path = None
+                self.loaded_program = None
                 return self.bootout_rc, ""
         if cmd[0] == "claude":
             return self._claude(cmd)
@@ -366,6 +372,26 @@ class AbortAndCleanupTest(InstallerTestCase):
         self.assertFalse((self.lay.data / "app").exists())
 
 
+    def test_an_abort_between_steps_keeps_what_was_written_so_far_for_teardown(self) -> None:
+        real = self.runner.__call__
+
+        def interrupted(cmd, timeout: float = 30.0):
+            if list(cmd)[1:3] == ["mcp", "add"]:
+                raise KeyboardInterrupt
+            return real(cmd, timeout)
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.setup(guard=True, mcp=True, skill_link=True, runner=interrupted)
+        wrote = self.record()["wrote"]
+        self.assertEqual(wrote["statusline"], self.own_command())
+        self.assertEqual(wrote["hook"], self.guard_command())
+        result = self.teardown()
+        statuses = self.statuses(result)
+        self.assertEqual((statuses["statusline"], statuses["hook"]), ("ok", "ok"))
+        self.assertNotIn("statusLine", self.read_settings())
+        self.assertEqual(self.agent_hooks(), [])
+
+
 class DryRunTest(InstallerTestCase):
     def test_dry_run_writes_nothing_and_names_the_same_steps(self) -> None:
         planned = self.setup(dry_run=True)
@@ -465,6 +491,34 @@ class TrustTest(InstallerTestCase):
         (self.origin / "src/tokentempo/mod.py").chmod(0o664)
         self.assertEqual(self.setup(admin_gid=os.getgid()).code, 1)
 
+    def test_everything_that_is_copied_is_checked_not_only_python_files(self) -> None:
+        sub = self.origin / "src/tokentempo/sub"
+        sub.mkdir()
+        (sub / "x.py").write_text("")
+        for kind, path in (("subfolder", sub), ("data file", self.origin / "src/tokentempo/table.json"),
+                           ("skill file", self.origin / "skills/tokentempo/SKILL.md")):
+            with self.subTest(kind):
+                if not path.exists():
+                    path.write_text("{}")
+                before = path.stat().st_mode
+                path.chmod(0o775 if path.is_dir() else 0o664)
+                result = self.setup(admin_gid=os.getgid())
+                path.chmod(before)
+                self.assertEqual(result.code, 1)
+                self.assertIn("origin not trusted", " ".join(x.text for x in result.lines))
+                self.assertFalse(self.lay.data.exists())
+
+    def test_a_writable_file_in_the_app_bundle_is_refused_before_anything_is_written(self) -> None:
+        bundle = self.origin / "TokenTempo.app/Contents"
+        (bundle / "MacOS").mkdir(parents=True)
+        (bundle / "Info.plist").write_text("x")
+        (bundle / "Info.plist").chmod(0o664)
+        result = self.setup(admin_gid=os.getgid())
+        self.assertEqual(result.code, 1)
+        self.assertIn("origin not trusted", " ".join(x.text for x in result.lines))
+        self.assertFalse(self.lay.data.exists())
+        self.assertFalse(self.lay.bundle.exists())
+
     def test_the_trust_is_checked_on_the_resolved_path(self) -> None:
         shared = self.root / "shared"
         shared.mkdir()
@@ -558,6 +612,21 @@ class StatuslineTest(InstallerTestCase):
         self.settings({"statusLine": {"type": "command", "command": "echo tokentempo-fan | cat"}})
         self.setup()
         self.assertEqual(self.chain(), "echo tokentempo-fan | cat")
+
+    def test_a_quote_in_the_wrapper_path_does_not_break_the_command(self) -> None:
+        home = self.root / "o'neil"
+        home.mkdir()
+        lay = installer.Layout(home, home / "data", home / ".claude")
+        lay.wrapper.parent.mkdir(parents=True)
+        lay.wrapper.write_text('#!/bin/sh\necho "ran $*"\n')
+        lay.wrapper.chmod(0o755)
+        line, command = installer.step_statusline(lay, False, True, {})
+        self.assertEqual(line.status, "ok")
+        done = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ran statusline"), done.stderr)
+        self.assertEqual(installer.own_level(command, lay, None), 1)
+        self.assertEqual(installer.own_level(f"'{lay.wrapper}' statusline", lay, None), 1)
+        self.assertEqual(installer.step_statusline(lay, False, False, {})[0].status, "unchanged")
 
     def test_an_own_statusline_at_another_place_is_replaced_never_chained(self) -> None:
         self.settings({"statusLine": {"type": "command",
@@ -714,10 +783,57 @@ class TeardownTest(InstallerTestCase):
 
     def test_purge_refuses_a_data_folder_that_contains_the_home(self) -> None:
         self.lay = installer.Layout(self.home, self.home, self.lay.claude)
+        (self.home / "install.json").write_text("{}")
         (self.home / "important").write_text("x")
         result = self.teardown(purge=True)
         self.assertEqual(result.code, 1)
         self.assertTrue((self.home / "important").exists())
+
+    def test_purge_refuses_a_data_folder_that_is_not_ours(self) -> None:
+        documents = self.home / "Documents"
+        documents.mkdir()
+        (documents / "thesis.txt").write_text("x")
+        self.lay = installer.Layout(self.home, documents, self.lay.claude)
+        before = snapshot(self.home)
+        result = self.teardown(purge=True)
+        data = [x for x in result.lines if x.label == "data"]
+        self.assertEqual((result.code, [x.status for x in data]), (1, ["failed"]))
+        self.assertIn("not a tokentempo data folder", data[0].text)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_purge_accepts_a_data_folder_with_only_the_history_of_an_older_install(self) -> None:
+        for name in ("history.sqlite3", "session_history.json"):
+            self.lay.data.mkdir(parents=True, exist_ok=True)
+            (self.lay.data / name).write_text("x")
+            result = self.teardown(purge=True)
+            self.assertEqual(result.code, 0, name)
+            self.assertFalse(self.lay.data.exists(), name)
+
+    def test_purge_of_a_missing_data_folder_is_not_a_failure(self) -> None:
+        self.assertEqual(self.teardown(purge=True).code, 0)
+
+    def test_a_failed_step_keeps_wrapper_copy_and_record_for_a_second_teardown(self) -> None:
+        self.setup(mcp=True, guard=True, skill_link=True)
+        self.runner.claude_remove_rc = 1
+        first = self.teardown(purge=True)
+        self.assertEqual((first.code, self.statuses(first)["mcp"]), (1, "failed"))
+        for kept in ("app", "bin", "install.json"):
+            self.assertTrue((self.lay.data / kept).exists(), kept)
+        self.assertTrue(self.lay.data.exists())
+        self.assertTrue(self.record()["wrote"]["mcp"])
+        text = "\n".join(x.text for x in first.lines)
+        self.assertIn("mcp failed, kept the program and the install record, run teardown again", text)
+        self.runner.claude_remove_rc = 0
+        second = self.teardown(purge=True)
+        self.assertEqual(second.code, 0, [x.text for x in second.lines])
+        self.assertEqual(self.servers(), {})
+        self.assertFalse(self.lay.data.exists())
+
+    def test_a_failed_step_in_a_dry_run_names_the_same_keep(self) -> None:
+        self.setup()
+        self.lay.settings.write_text("not json")
+        result = self.teardown(dry_run=True)
+        self.assertIn("kept the program", "\n".join(x.text for x in result.lines))
 
     def test_the_login_item_is_unregistered_through_the_app(self) -> None:
         exe = self.lay.bundle / "Contents/MacOS/tokentempo-app"
@@ -833,12 +949,23 @@ class StableOriginTest(unittest.TestCase):
                      "/opt/homebrew/Cellar/other/1.0/libexec", "/opt/homebrew/Cellar/tokentempo"):
             self.assertEqual(installer.stable_origin(Path(path)), Path(path), path)
 
-    def test_the_kind_is_homebrew_only_below_opt_tokentempo(self) -> None:
-        self.assertEqual(installer.origin_kind(Path("/opt/homebrew/opt/tokentempo/libexec")), "homebrew")
-        self.assertEqual(installer.origin_kind(Path("/usr/local/opt/tokentempo/libexec")), "homebrew")
-        self.assertEqual(installer.origin_kind(Path("/opt/homebrew/Cellar/tokentempo/0.2.0/libexec")), "clone")
-        self.assertEqual(installer.origin_kind(Path("/Users/x/opt/other/tokentempo")), "clone")
-        self.assertEqual(installer.origin_kind(Path("/Users/x/work/tokentempo")), "clone")
+    def test_the_kind_is_homebrew_only_below_opt_tokentempo_of_a_prefix_with_a_cellar(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            (prefix / "opt/tokentempo/libexec").mkdir(parents=True)
+            self.assertEqual(installer.origin_kind(prefix / "opt/tokentempo/libexec"), "clone")
+            (prefix / "Cellar").mkdir()
+            self.assertEqual(installer.origin_kind(prefix / "opt/tokentempo/libexec"), "homebrew")
+            self.assertEqual(installer.origin_kind(prefix / "opt/tokentempo"), "homebrew")
+            self.assertEqual(installer.origin_kind(prefix / "Cellar/tokentempo/0.2.0/libexec"), "clone")
+            self.assertEqual(installer.origin_kind(prefix / "opt/other/tokentempo"), "clone")
+            self.assertEqual(installer.origin_kind(Path(tmp) / "work/tokentempo"), "clone")
+
+    def test_a_clone_below_a_folder_called_opt_is_not_homebrew(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "opt/tokentempo"
+            (clone / "src").mkdir(parents=True)
+            self.assertEqual(installer.origin_kind(clone), "clone")
 
 
 class HomebrewTestCase(InstallerTestCase):
@@ -1396,13 +1523,14 @@ class McpSwitchTest(InstallerTestCase):
         self.assertEqual(self.statuses(self.teardown())["mcp"], "unchanged")
         self.assertEqual(self.mcp_calls("remove"), [])
 
-    def test_a_failing_remove_is_failed_and_teardown_goes_on(self) -> None:
+    def test_a_failing_remove_is_failed_the_other_steps_go_on_and_the_own_code_stays(self) -> None:
         self.setup(mcp=True)
         self.runner.claude_remove_rc = 1
         result = self.teardown()
         self.assertEqual(self.statuses(result)["mcp"], "failed")
         self.assertEqual(result.code, 1)
-        self.assertFalse(self.lay.app.exists())
+        self.assertEqual(self.statuses(result)["collector"], "ok")
+        self.assertTrue(self.lay.app.exists())
 
     def test_teardown_without_claude_warns_with_the_command_and_code_0(self) -> None:
         self.setup(mcp=True)
@@ -1634,6 +1762,49 @@ class ForeignCollectorTest(InstallerTestCase):
         result = self.setup()
         self.assertEqual(self.collector(result).status, "ok")
         self.assertEqual([c[1] for c in self.runner.writes()], ["bootout", "bootstrap"])
+
+    def other_installation(self) -> bytes:
+        """Another data folder under the same HOME: same plist path, another program."""
+        other = self.root / "elsewhere/bin/tokentempo"
+        foreign = plistlib.dumps({"Label": LABEL, "ProgramArguments": [str(other), "collect"]})
+        self.lay.plist.parent.mkdir(parents=True)
+        self.lay.plist.write_bytes(foreign)
+        self.runner.loaded = True
+        self.runner.loaded_path = str(self.lay.plist)
+        self.runner.loaded_program = str(other)
+        return foreign
+
+    def test_a_job_with_our_plist_path_but_another_program_is_kept_and_its_plist_stays(self) -> None:
+        foreign = self.other_installation()
+        result = self.setup()
+        line = self.collector(result)
+        self.assertEqual((line.status, line.detail, result.code), ("kept", "not ours", 0))
+        self.assertIn(str(self.root / "elsewhere/bin/tokentempo"), "\n".join(x.text for x in result.lines))
+        self.assertEqual(self.runner.writes(), [])
+        self.assertEqual(self.lay.plist.read_bytes(), foreign)
+
+    def test_replace_collector_takes_over_a_job_with_another_program(self) -> None:
+        self.other_installation()
+        result = self.setup(replace_collector=True)
+        self.assertEqual(self.collector(result).status, "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()], ["bootout", "bootstrap"])
+        self.assertEqual(self.runner.loaded_program, str(self.lay.wrapper))
+        self.assertEqual(self.lay.plist.read_bytes(), installer.plist_bytes(self.lay))
+
+    def test_teardown_leaves_a_job_with_another_program_and_its_plist_alone(self) -> None:
+        foreign = self.other_installation()
+        result = self.teardown()
+        self.assertEqual(self.collector(result).status, "kept")
+        self.assertEqual(self.runner.writes(), [])
+        self.assertEqual(self.lay.plist.read_bytes(), foreign)
+
+    def test_a_job_with_our_path_and_our_program_is_ours(self) -> None:
+        self.runner.loaded = True
+        self.runner.loaded_path = str(self.lay.plist)
+        self.runner.loaded_program = str(self.lay.wrapper)
+        self.lay.plist.parent.mkdir(parents=True)
+        self.lay.plist.write_bytes(installer.plist_bytes(self.lay))
+        self.assertEqual(self.collector(self.setup()).status, "unchanged")
 
     def test_dry_run_with_a_foreign_job_says_kept_and_writes_nothing(self) -> None:
         self.foreign()

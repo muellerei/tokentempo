@@ -35,6 +35,7 @@ class UninstallTest(unittest.TestCase):
         for d in (self.app / "Contents", self.data, self.prefs.parent, *self.app_dirs):
             d.mkdir(parents=True)
         self.prefs.write_text("<plist/>")
+        (self.data / "history.sqlite3").write_text("")
         (self.app_dirs[0] / "first-run-done").write_text("")
 
     def shim(self, name: str, body: str) -> None:

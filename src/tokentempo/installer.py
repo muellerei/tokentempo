@@ -68,6 +68,10 @@ class Layout:
         return self.data / "config.json"
 
     @property
+    def database(self) -> Path:
+        return self.data / "history.sqlite3"
+
+    @property
     def history(self) -> Path:
         return self.data / "session_history.json"
 
@@ -79,9 +83,11 @@ class Layout:
     def settings(self) -> Path:
         return self.claude / "settings.json"
 
+    bundle_name = "TokenTempo.app"
+
     @property
     def bundle(self) -> Path:
-        return self.home / "Applications" / "TokenTempo.app"
+        return self.home / "Applications" / self.bundle_name
 
     @property
     def app_folders(self) -> List[Path]:
@@ -197,20 +203,34 @@ def stable_origin(path: Path) -> Path:
 
 
 def origin_kind(path: Path) -> str:
-    """"homebrew" below ``<prefix>/opt/tokentempo``, else "clone"."""
+    """"homebrew" below ``<prefix>/opt/tokentempo`` of a prefix that has a ``Cellar`` folder, else "clone".
+
+    A clone that happens to sit in a folder called ``opt`` must not count: its path is no stable link.
+    """
     parts = path.parts
-    return "homebrew" if any(a == "opt" and b == "tokentempo" for a, b in zip(parts, parts[1:])) else "clone"
+    for i in range(len(parts) - 1):
+        if parts[i] == "opt" and parts[i + 1] == "tokentempo" and (Path(*parts[:i]) / "Cellar").is_dir():
+            return "homebrew"
+    return "clone"
+
+
+def _entries(base: Path) -> List[Path]:
+    """``base`` and everything below it (files and folders, without ``__pycache__``), as the copy takes it."""
+    if not base.exists():
+        return []
+    found = [base]
+    if base.is_dir():
+        found += sorted(p for p in base.rglob("*") if not _skipped(p.relative_to(base)))
+    return found
 
 
 def _origin_files(origin: Path) -> List[Path]:
-    package = origin / "src" / "tokentempo"
-    files = [origin / "src" / "cli.py"]
-    if package.is_dir():
-        files += sorted(p for p in package.rglob("*.py") if "__pycache__" not in p.parts)
-    return files
+    """Everything ``setup`` copies out of the origin: the program files, the skills and a built app bundle."""
+    entries = [e for top in COPY_PARTS for e in _entries(origin / top)]
+    return entries + _entries(origin / Layout.bundle_name)
 
 
-# ---------------------------------------------------------------- the copy (step 2)
+# ---------------------------------------------------------------- the copy
 
 def _skipped(path: Path) -> bool:
     return "__pycache__" in path.parts or path.suffix == ".pyc"
@@ -284,7 +304,7 @@ def clean_interrupted(target: Path) -> Optional[str]:
     return "restored" if restored else "removed" if leftovers else None
 
 
-# ---------------------------------------------------------------- install record and wrapper (step 3)
+# ---------------------------------------------------------------- install record and wrapper
 
 def read_record(lay: Layout) -> Optional[Dict[str, Any]]:
     try:
@@ -410,6 +430,15 @@ def save_json_file(path: Path, data: Dict[str, Any]) -> bool:
 
 # ---------------------------------------------------------------- own entries ("equivalent" to this install)
 
+def _unquoted(text: str) -> str:
+    """``text`` without quote characters: the shell quoting of a command and the path it quotes compare equal."""
+    return text.replace('"', "").replace("'", "")
+
+
+def _plain(command: str, lay: Layout) -> str:
+    return _unquoted(doctor._expand_home(command, lay.home).replace("'\\''", "'"))
+
+
 _MOVED_WRAPPER = re.compile(r"/tokentempo/bin/tokentempo(?=[\s;]|$)")
 
 
@@ -419,8 +448,8 @@ def own_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]:
     1: it calls the wrapper of this data folder; 2: it is exactly what setup wrote; 3: it calls a wrapper of
     another place that ends in ``/tokentempo/bin/tokentempo`` (home moved, earlier ``TOKENTEMPO_HOME``).
     """
-    plain = doctor._expand_home(command, lay.home).replace('"', "").replace("'", "")
-    wrapper = str(lay.wrapper)
+    plain = _plain(command, lay)
+    wrapper = _unquoted(str(lay.wrapper))
     if wrapper in plain and "statusline" in plain.replace(wrapper, ""):
         return 1
     if wrote and command == wrote:
@@ -437,12 +466,12 @@ def _statusline_command(settings: Dict[str, Any]) -> str:
 
 
 def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """Step 7. Returns the output line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
+    """Returns the output line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
     try:
         settings = load_json_file(lay.settings)
     except (OSError, ValueError):
         return Line("statusline", "failed", f"{lay.settings} is not a valid JSON object, left unchanged"), None
-    command = f"'{lay.wrapper}' statusline"
+    command = f"{_squote(str(lay.wrapper))} statusline"
     existing = _statusline_command(settings)
     level = own_level(existing, lay, wrote.get("statusline")) if existing else None
     if level in (1, 2):
@@ -472,7 +501,7 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
     return Line("statusline", "ok", note), command
 
 
-# ---------------------------------------------------------------- hook, MCP server, skill link (steps 8 to 10)
+# ---------------------------------------------------------------- hook, MCP server, skill link
 
 HOOK_TIMEOUT = 3
 # The protection in front of the call: ``[ -x "$B" ] || exit 0``; the guard call must come after it.
@@ -482,8 +511,6 @@ MCP_NOTE = ("note: the MCP server gives every connected agent the project paths 
             "for every session")
 
 
-def _plain(command: str, lay: Layout) -> str:
-    return doctor._expand_home(command, lay.home).replace('"', "").replace("'", "")
 
 
 def _squote(path: str) -> str:
@@ -506,7 +533,7 @@ def hook_level(command: str, lay: Layout, wrote: Optional[str]) -> Optional[int]
     check = _GUARD_CHECK.search(plain)
     if check is None:
         return None
-    wrapper = str(lay.wrapper)
+    wrapper = _unquoted(str(lay.wrapper))
     tail = _MOVED_WRAPPER.sub("", plain[check.end():].replace(wrapper, ""))
     if "guard" not in tail:
         return None
@@ -544,7 +571,7 @@ def _backup_settings(lay: Layout) -> None:
 
 
 def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """Step 8. Returns the line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
+    """Returns the line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
     try:
         settings = load_json_file(lay.settings)
     except (OSError, ValueError):
@@ -640,7 +667,7 @@ MCP_REMOVE = ["claude", "mcp", "remove", "--scope", "user", "tokentempo"]
 
 
 def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bool]:
-    """Step 9. Returns the lines and whether setup wrote the entry (for ``wrote``)."""
+    """Returns the lines and whether setup wrote the entry (for ``wrote``)."""
     entry = _mcp_entry(lay)
     level = mcp_level(entry, lay) if entry is not None else None
     if entry is not None and level is None:
@@ -686,7 +713,7 @@ def _link_target(link: Path) -> Optional[str]:
 
 
 def step_skill_link(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
-    """Step 10: ``~/.claude/skills/tokentempo`` is a link to the skill in the copy. Returns the line and the target."""
+    """``~/.claude/skills/tokentempo`` is a link to the skill in the copy. Returns the line and the target."""
     link = skill_link_path(lay)
     target = str(lay.app / "skills" / "tokentempo")
     current = _link_target(link)
@@ -730,7 +757,7 @@ def step_skill_link_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[s
     return Line("skill link", "ok")
 
 
-# ---------------------------------------------------------------- the collector (step 6)
+# ---------------------------------------------------------------- the collector
 
 def plist_bytes(lay: Layout) -> bytes:
     # Run it through the wrapper: macOS lists the background item under the file name of the program, and with
@@ -748,20 +775,50 @@ def plist_bytes(lay: Layout) -> bytes:
 
 
 _JOB_PATH = re.compile(r"^\tpath = (.+?)\s*$", re.MULTILINE)
+_JOB_PROGRAM = re.compile(r"^\tprogram = (.+?)\s*$", re.MULTILINE)
 
 
-def _job(runner: Runner, uid: int) -> Tuple[bool, Optional[str]]:
-    """Whether a job runs under the collector's label and, if ``launchctl print`` names it, the plist it came from."""
+@dataclass(frozen=True)
+class Job:
+    """What ``launchctl print`` says about the job under the collector's label (None: the line is not there)."""
+
+    loaded: bool
+    path: Optional[str] = None
+    program: Optional[str] = None
+
+
+def _job(runner: Runner, uid: int) -> Job:
+    """Whether a job runs under the collector's label, the plist it came from and the program it starts."""
     code, out = runner(["launchctl", "print", f"gui/{uid}/{LABEL}"])
     if code != 0:
-        return False, None
-    found = _JOB_PATH.search(out or "")
-    return True, found.group(1) if found else None
+        return Job(False)
+    path, program = _JOB_PATH.search(out or ""), _JOB_PROGRAM.search(out or "")
+    return Job(True, path.group(1) if path else None, program.group(1) if program else None)
 
 
-def _foreign(lay: Layout, path: Optional[str]) -> bool:
-    """True if the loaded job comes from another plist than ours. No path in the output: treated as ours."""
-    return path is not None and os.path.realpath(path) != os.path.realpath(lay.plist)
+def _same_file(a: str, b: Any) -> bool:
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+def _foreign(lay: Layout, job: Job) -> bool:
+    """True if the loaded job comes from another plist or starts another program than ours.
+
+    The plist path hangs on ``HOME`` alone: a second installation with its own data folder under the same home
+    has the same path and differs only in the program. A line missing from the output is not held against the job.
+    """
+    if not job.loaded:
+        return False
+    if job.path is not None and not _same_file(job.path, lay.plist):
+        return True
+    return job.program is not None and not _same_file(job.program, lay.wrapper)
+
+
+def _where(lay: Layout, job: Job) -> str:
+    """Where a foreign job comes from, with its program when that differs from ours."""
+    place = job.path or str(lay.plist)
+    if job.program is not None and not _same_file(job.program, lay.wrapper):
+        return f"{place}, which starts {job.program}"
+    return place
 
 
 def _not_ours_lines(path: str, hint: str) -> List[Line]:
@@ -775,15 +832,20 @@ def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace
     except OSError:
         current = None
     changed = current != desired
-    loaded, path = _job(runner, uid)
-    foreign = loaded and _foreign(lay, path)
+    job = _job(runner, uid)
+    loaded = job.loaded
+    foreign = _foreign(lay, job)
     keep = foreign and not replace
+    where = _where(lay, job)
     if not changed and loaded and not foreign:
         return [Line("collector", "unchanged")]
     if dry_run:
         if keep:
-            return _not_ours_lines(str(path), "use --replace-collector to take it over")
+            return _not_ours_lines(where, "use --replace-collector to take it over")
         return [Line("collector", "would replace" if foreign else "would write")]
+    # The plist of the other installation may be the very file at our path: it keeps what it loaded from.
+    if keep and job.path is not None and _same_file(job.path, lay.plist):
+        return _not_ours_lines(where, "left loaded, run setup with --replace-collector to take it over")
     try:
         if changed:
             (lay.data / "logs").mkdir(parents=True, exist_ok=True)
@@ -795,7 +857,7 @@ def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace
     except OSError as exc:
         return [Line("collector", "failed", safe_text(exc))]
     if keep:
-        return _not_ours_lines(str(path), "left loaded, run setup with --replace-collector to take it over")
+        return _not_ours_lines(where, "left loaded, run setup with --replace-collector to take it over")
     if loaded:
         runner(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])
     if runner(["launchctl", "bootstrap", f"gui/{uid}", str(lay.plist)])[0] != 0:
@@ -889,7 +951,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
     previous = read_record(lay)
     wrote = _wrote(previous)
 
-    # 2. the copy
+    # the copy
     wanted = tree_hashes(origin, COPY_PARTS)
     if _hashes_of(lay.app) == wanted:
         lines.append(Line("copy", "unchanged", str(lay.app), detail_first=True))
@@ -903,7 +965,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
             return lines
         lines.append(Line("copy", "ok", str(lay.app), detail_first=True))
 
-    # 3. install record and wrapper
+    # install record and wrapper
     kind = origin_kind(stable)
     homebrew = stable if kind == "homebrew" else None
     record = {"version": RECORD_VERSION, "origin": kind, "origin_path": str(stable), "python": pythons[0],
@@ -925,7 +987,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
         return lines
     on_disk = previous if status == "unchanged" else json.loads(json.dumps(record))
 
-    # 5. history, only while there is none
+    # history, only while there is none
     if lay.history.exists():
         lines.append(Line("history", "unchanged", "already built"))
     elif dry_run:
@@ -938,11 +1000,28 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
         else:
             lines.append(Line("history", "ok" if lay.history.exists() else "skipped", safe_text(outcome)))
 
-    # 6. collector
+    # collector
     lines += step_collector(lay, dry_run, runner, uid, replace_collector)
 
-    # 7. statusline
+    # statusline
     updates: Dict[str, Any] = {}
+    persisted = {"updated": False, "failed": False, "on_disk": on_disk}
+
+    def persist() -> None:
+        """Write ``wrote`` after each step that added to it: an abort later on must not lose what stands in the
+        settings, or neither ``teardown`` nor a later ``setup`` can tell it is ours."""
+        if not updates or dry_run or persisted["failed"]:
+            return
+        record["wrote"] = {**wrote, **updates}
+        try:
+            if write_record(lay, record, persisted["on_disk"], now, False) != "unchanged":
+                persisted["updated"] = True
+        except OSError as exc:
+            persisted["failed"] = True
+            lines.append(Line("record", "failed", safe_text(exc)))
+            return
+        persisted["on_disk"] = json.loads(json.dumps(record))
+
     if no_statusline:
         lines.append(Line("statusline", "skipped", "--no-statusline"))
     else:
@@ -950,33 +1029,32 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
         lines.append(line)
         if remembered is not None:
             updates["statusline"] = remembered
+            persist()
 
-    # 8. hook, 9. MCP server, 10. skill link
+    # hook, MCP server, skill link
     guard, mcp, skill_link = switches
     if guard:
         line, remembered = step_guard(lay, dry_run, wrote)
         lines.append(line)
         if remembered is not None:
             updates["hook"] = remembered
+            persist()
     if mcp:
         mcp_lines, written = step_mcp(lay, dry_run, runner)
         lines += mcp_lines
         if written:
             updates["mcp"] = True
+            persist()
     if skill_link:
         line, remembered = step_skill_link(lay, dry_run, wrote)
         lines.append(line)
         if remembered is not None:
             updates["skill_link"] = remembered
-    if updates and not dry_run:
-        record["wrote"] = {**wrote, **updates}
-        try:
-            if write_record(lay, record, on_disk, now, False) != "unchanged":
-                lines.append(Line("record", "ok", "wrote updated"))
-        except OSError as exc:
-            lines.append(Line("record", "failed", safe_text(exc)))
+            persist()
+    if persisted["updated"]:
+        lines.append(Line("record", "ok", "wrote updated"))
 
-    # 11. the app
+    # the app
     lines += step_app(lay, origin, dry_run)
 
     if not dry_run and not any(line.status == "failed" for line in lines):
@@ -987,7 +1065,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: List[str], n
     return lines
 
 
-# ---------------------------------------------------------------- the app (step 11) and the fallback copy
+# ---------------------------------------------------------------- the app and the fallback copy
 
 def step_app(lay: Layout, origin: Path, dry_run: bool) -> List[Line]:
     """Copy a built app bundle from the origin to ``~/Applications``: same change check and swap as the copy.
@@ -1107,11 +1185,13 @@ def step_statusline_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[s
 
 
 def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) -> List[Line]:
-    loaded, path = _job(runner, uid)
-    if loaded and _foreign(lay, path):
-        # Another installation's job: leave it loaded, take back only our own plist.
-        lines = _not_ours_lines(str(path), "left loaded")
-        if lay.plist.exists():
+    job = _job(runner, uid)
+    loaded = job.loaded
+    if _foreign(lay, job):
+        # Another installation's job: leave it loaded, take back only our own plist (the file the foreign job
+        # loaded from, at our path, is the other installation's).
+        lines = _not_ours_lines(_where(lay, job), "left loaded")
+        if lay.plist.exists() and not (job.path is not None and _same_file(job.path, lay.plist)):
             if dry_run:
                 lines.append(Line("collector plist", "would remove", str(lay.plist), detail_first=True))
             else:
@@ -1157,10 +1237,19 @@ def _holds(data: Path, home: Path) -> bool:
     return data == Path(data.anchor) or data == home or data in home.parents
 
 
+def _recognizable(lay: Layout) -> bool:
+    """True if the data folder shows what only tokentempo puts there: the install record or the history."""
+    return any(path.is_file() for path in (lay.record, lay.database, lay.history))
+
+
 def teardown(lay: Layout, *, purge: bool = False, dry_run: bool = False, runner: Runner = run_command,
              sleep: Callable[[float], None] = time.sleep, uid: Optional[int] = None) -> Result:
     """Everything ``tokentempo teardown`` does: the other processes first, the own code last."""
     uid = os.getuid() if uid is None else uid
+    # Before the lock: taking it would already put a file into a folder that is not ours.
+    if purge and lay.data.exists() and not _recognizable(lay):
+        return Result([Line("data", "failed", f"refusing to remove {lay.data}: not a tokentempo data folder "
+                                              f"(no {lay.record.name} or history in it), nothing was removed")])
     if dry_run or not lay.data.is_dir():
         return Result(_teardown_steps(lay, purge, dry_run, runner, sleep, uid))
     try:
@@ -1183,6 +1272,13 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
     lines.append(step_mcp_teardown(lay, dry_run, runner, record))
     lines.append(step_skill_link_teardown(lay, dry_run, record))
     lines += _collector_teardown(lay, dry_run, runner, uid)
+    # The record is the only memory of what setup wrote; with it gone, nobody finds an entry that is still there.
+    failed = [line.label for line in lines if line.status == "failed"
+              and line.label in ("statusline", "hook", "mcp", "skill link")]
+    if failed:
+        lines.append(Line("teardown", "kept", f"{', '.join(failed)} failed, kept the program and the install "
+                                              "record, run teardown again once it is fixed"))
+        return lines
     # Last the own code: the copy this process may be running from, then the wrapper and the record.
     lines.append(_remove("copy", lay.app, dry_run))
     lines.append(_remove("wrapper", lay.wrapper.parent, dry_run))

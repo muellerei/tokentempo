@@ -104,7 +104,9 @@ def check_hook(ctx: Context) -> Dict[str, Any]:
     if not commands:
         return _result("hook", "missing")
     binary = ctx.binary()
-    if not any(str(binary) in _expand_home(c, ctx.home) for c in commands):
+    # setup quotes the path for bash ('it'\''s'): compare without the quoting
+    plain = [_expand_home(c, ctx.home).replace("'\\''", "'").replace("'", "").replace('"', "") for c in commands]
+    if not any(str(binary).replace("'", "").replace('"', "") in c for c in plain):
         return _result("hook", "other_path", binary=str(binary))
     if not (binary.is_file() and os.access(binary, os.X_OK)):
         return _result("hook", "no_binary", binary=str(binary))

@@ -1,13 +1,30 @@
 """install.sh in an isolated HOME; launchctl is a shim, so nothing outside the temp HOME is touched."""
 import os
 import plistlib
+import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
+UNINSTALL = Path(__file__).resolve().parent.parent / "uninstall.sh"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tokentempo import installer  # noqa: E402
+
+
+class PythonCandidatesTest(unittest.TestCase):
+    """The scripts keep their own copy of the interpreter list (they run before any Python is known)."""
+
+    def test_the_scripts_try_the_same_pythons_in_the_same_order_as_the_installer(self) -> None:
+        for script in (SCRIPT, UNINSTALL):
+            found = re.search(r"TOKENTEMPO_PYTHON_CANDIDATES:-([^}]+)\}", script.read_text())
+            self.assertIsNotNone(found, script.name)
+            self.assertEqual(tuple(found.group(1).split()), installer.PYTHON_CANDIDATES, script.name)
 
 
 class InstallTest(unittest.TestCase):

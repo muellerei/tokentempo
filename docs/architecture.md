@@ -263,12 +263,12 @@ A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `maco
 Whoever distrusts the zip checks where it comes from:
 
 ```bash
-gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokentempo
+gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokentempo --source-ref refs/tags/v<version>
 ```
 
-The check passes only for a file built by this repository's workflow. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
+The check passes only for a file built by this repository's workflow from that tag; `--source-ref` is what pins the tag, without it a zip from a rehearsal or another branch passes as well. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
 
-**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, does steps 3 to 6 for the zip only, publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. The attestation of the rehearsal can be verified the same way as that of a release.
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, does steps 3 to 6 for the zip only, publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. A rehearsal does not come from a tag, so the check with `--source-ref refs/tags/v<version>` fails for its zip on purpose; verify it with `--source-ref refs/heads/<branch>` instead.
 
 ## Tests
 

@@ -4,9 +4,12 @@ The tests build tiny bundles in a temp folder and sign them with `codesign -s -`
 They need macOS tools and are skipped without them.
 """
 
+import json
 import plistlib
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +21,23 @@ VERSION = "1.2.3"
 
 TOOLS = ("codesign", "lipo", "clang")
 MISSING = [tool for tool in TOOLS if shutil.which(tool) is None]
+
+
+sys.path.insert(0, str(ROOT / "src"))
+
+from tokentempo import installer  # noqa: E402
+
+
+class AppIdentifierTest(unittest.TestCase):
+    """The identifier is written down in four places; the Tauri configuration is the source."""
+
+    def test_every_copy_names_the_identifier_of_the_tauri_configuration(self) -> None:
+        source = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text())["identifier"]
+        self.assertEqual(installer.APP_ID, source)
+        found = re.search(r'^IDENTIFIER="([^"]+)"', SCRIPT.read_text(), re.MULTILINE)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.group(1), source)
+        self.assertIn(f'application id "{source}"', (ROOT / "app/build.sh").read_text())
 
 
 def run(*args):

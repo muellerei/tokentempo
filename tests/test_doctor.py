@@ -91,6 +91,14 @@ class HookTests(DoctorTestCase):
         result = self.check("hook")
         self.assertEqual((result["code"], result["status"]), ("missing", "warning"))
 
+    def test_path_with_a_single_quote_is_recognised(self) -> None:
+        os.environ["TOKENTEMPO_HOME"] = str(self.home / "it's data")
+        self.binary = paths.data_dir() / "bin" / "tokentempo"
+        self.make_binary()
+        quoted = "'" + str(self.binary).replace("'", "'\\''") + "'"
+        self.settings(self.hook_settings(command=f'B={quoted}; [ -x "$B" ] || exit 0; "$B" guard || exit 0'))
+        self.assertEqual(self.check("hook")["status"], "ok")
+
     def test_home_variable_in_the_command_is_expanded(self) -> None:
         os.environ["TOKENTEMPO_HOME"] = str(self.home / "daten")  # inside the fake home, as in a real install
         self.binary = paths.data_dir() / "bin" / "tokentempo"

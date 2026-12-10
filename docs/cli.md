@@ -411,6 +411,7 @@ Zeitgrenze, auf echten Daten unter einer Sekunde. Der Sammler schreibt dasselbe 
 | `skipped` | Fälle ohne Vergleichswochen (Mischung nicht berechenbar) |
 | `hint` | `null` oder `{beta, gain, weeks}`: ein anderes β senkt den mittleren Fehler zum Wochenende über mindestens 4 gemessene Wochen um mehr als 2 Punkte |
 | `jump_share` | `total` und `by_week`: Anteil des Verbrauchs, der in Sprüngen von mindestens 2 Punkten zwischen zwei Messungen kam (obere Schätzung für Verbrauch außerhalb von Claude Code) |
+| `first_day_by_hour` | 24 Einträge für Stunde 1 bis 24 der Woche: `h`, `e` (mittlerer Fehler der Prognose in Prozent des Endstands, `null` ohne Wert), `n` (Wochen mit Wert), `of` (bewertete Wochen); Wert einer Woche ist die Mischung, sonst der Anteil-Wert, wenn der typische Anteil mindestens 3 % beträgt. Die Prognose liest das Feld nicht |
 
 ```json
 {"bench_version": 1, "generated_at": 1796835600,

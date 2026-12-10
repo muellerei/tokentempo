@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import benchmark  # noqa: E402
-from tokentempo.forecast import MIN_WEEKS_STAGE2, KnownPast, WeekHistory, measured_weeks  # noqa: E402
-from tokentempo.benchmark import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _hint, case_hits,  # noqa: E402
-                                   coverage_by_day, jump_share, run)
+from tokentempo.forecast import MIN_WEEKS_STAGE2, blend, KnownPast, WeekHistory, measured_weeks  # noqa: E402
+from tokentempo.benchmark import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _first_day_value, _hint, case_hits,  # noqa: E402
+                                   coverage_by_day, format_table, jump_share, run)
+from tokentempo.i18n import Translator  # noqa: E402
 
 FIRST_HOUR = 400000
 RESET = (FIRST_HOUR + 7 * 168) * 3600      # the running window starts after six fixture weeks
@@ -307,6 +308,57 @@ class LabelTests(unittest.TestCase):
             self.assertIn("Tag 0 10 %" if lang == "de" else "Day 0 10 %", line)
             self.assertIn("Tag 6 70 %" if lang == "de" else "Day 6 70 %", line)
             self.assertNotIn("7 70", line)
+
+
+class FirstDayTests(unittest.TestCase):
+    """The error per hour of the first day, from log weeks (and measured weeks when there are some)."""
+
+    @staticmethod
+    def steady_then_double() -> dict:
+        """Four log weeks with 1 per hour, then one with 2 per hour; the running window follows."""
+        values = [1.0] * 4 * 168 + [2.0] * 168
+        return {"start_hour": FIRST_HOUR + 168, "values": values}
+
+    def run_it(self) -> list:
+        return run([(RESET - WEEK + 3600, 1.0, RESET)], self.steady_then_double(), RESET - WEEK + 30 * 3600)["first_day_by_hour"]
+
+    def test_hours_one_to_twenty_four_are_listed_with_their_counts(self) -> None:
+        rows = self.run_it()
+        self.assertEqual([r["h"] for r in rows], list(range(1, 25)))
+        self.assertEqual(json.loads(json.dumps(rows)), rows)
+
+    def test_an_hour_without_comparison_use_has_no_error_and_no_count(self) -> None:
+        row = self.run_it()[0]
+        self.assertEqual(row, {"h": 1, "e": None, "n": 0, "of": 3})
+
+    def test_a_known_week_gives_the_expected_error(self) -> None:
+        row = self.run_it()[9]
+        # weeks at 1 per hour hit exactly; the doubled week: 20 + 158 * sqrt(2) against 336
+        doubled = abs(20 + 158 * 2 ** 0.5 - 336) / 336 * 100
+        self.assertEqual((row["h"], row["n"], row["of"]), (10, 3, 3))
+        self.assertAlmostEqual(row["e"], doubled / 3, places=2)
+
+    def test_without_data_every_hour_is_empty(self) -> None:
+        rows = run([], None, RESET)["first_day_by_hour"]
+        self.assertEqual(len(rows), 24)
+        self.assertTrue(all(r["e"] is None and r["n"] == 0 and r["of"] == 0 for r in rows))
+
+    def test_the_share_value_stands_in_when_the_blend_has_no_value(self) -> None:
+        # ends 10 and 1000, level 1 at hour 10: typical 1 is below 3 % of the mean end, the mean share 5 % is not
+        past = [[0.0] * 10 + [1.0] + [0.0] * 157 + [10.0], [0.0] * 10 + [1.0] + [0.0] * 157 + [1000.0]]
+        self.assertIsNone(blend(2.0, past, 10))
+        self.assertAlmostEqual(_first_day_value(2.0, past, 10), 2.0 / 0.0505, places=3)
+
+    def test_a_share_below_the_minimum_gives_no_value(self) -> None:
+        past = [[0.0] * 168 + [100.0]] * 2
+        self.assertIsNone(_first_day_value(1.0, past, 10))
+
+    def test_the_table_shows_the_block_with_hour_error_and_weeks(self) -> None:
+        data = run([(RESET - WEEK + 3600, 1.0, RESET)], self.steady_then_double(), RESET - WEEK + 30 * 3600)
+        text = format_table(data, Translator("de"))
+        self.assertIn("Erster Tag", text)
+        self.assertRegex(text, r"\b10 h ±\d+,\d % \(3/3\)")
+        self.assertRegex(text, r"\b1 h - \(0/3\)")
 
 
 class CommandTests(TempHomeTestCase):

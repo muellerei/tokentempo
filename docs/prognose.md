@@ -130,6 +130,9 @@ Tabelle.
 - **Feste Kandidaten:** Mischung (β 0,5), Anteil (β 1), Menge (β 0), linear, Endwert der Vorwoche und Mittel früherer
   Endwerte. Neue Kandidaten gibt es nur über eine Spec. Der Fehler ist relativ zum Endstand, an den Stunden 24 bis
   156 im Abstand von 6 Stunden, je Tag der Woche und je Woche.
+- **Erster Tag je Stunde:** Die Prognose erscheint schon in den ersten Stunden der Woche (Mischung, sonst
+  Anteil-Wert). Ihren Fehler rechnet der Prüfstand für die Stunden 1 bis 24 einzeln mit, über dieselben Wochen
+  wie oben; jede neu gemessene Woche verbessert die Zahlen von selbst.
 - **Fälle nach Abstand:** von jedem gemessenen Zeitpunkt zu jedem späteren gemessenen Zeitpunkt desselben Fensters,
   in Punkten. `e_gemessen(h)` mittelt je Starttag (24-Stunden-Block ab Fensterbeginn) und dann über die Starttage.
   Ein Fall mit Abstand `h` passt nur in die Starttage 0 bis 7 − `h`: Die zweite Wochenhälfte lernt in Tagen, der

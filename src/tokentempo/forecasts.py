@@ -40,10 +40,16 @@ def read_bench(now: float) -> Optional[Dict[str, object]]:
 
 
 def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[dict], now: float) -> Optional[dict]:
-    """Own measured rhythm once it covers 14 days, before that the estimate from the session logs."""
+    """Own measured rhythm once it covers 14 days, before that the estimate from the session logs.
+
+    The estimate carries `own_days`, the calendar days of own measurement so far (0 without any).
+    """
     own_rhythm = rhythm(history, now) if history else None
     if (own_rhythm is None or int(own_rhythm["days"]) < 14) and log_hours:
-        own_rhythm = rhythm_from_logs(log_hours) or own_rhythm
+        own_days = int(own_rhythm["days"]) if own_rhythm else 0
+        from_logs = rhythm_from_logs(log_hours)
+        if from_logs:
+            return {**from_logs, "own_days": own_days}
     return own_rhythm
 
 

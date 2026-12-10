@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import time
+from datetime import date, timedelta
 from typing import List, Optional, Sequence, Tuple
 
 import math
@@ -284,7 +285,7 @@ def weeks_chart(t: Translator, fc: Forecast) -> str:
     return f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{_e(t("history"))}">{"".join(parts)}</svg>{note}'
 
 
-def rhythm_chart(t: Translator, data: Optional[dict]) -> str:
+def rhythm_chart(t: Translator, data: Optional[dict], now: float) -> str:
     days = int(data["days"]) if data else 0
     from_logs = bool(data and data.get("source") == "logs")
     if not data or (days < 14 and not from_logs):
@@ -299,13 +300,25 @@ def rhythm_chart(t: Translator, data: Optional[dict]) -> str:
         parts.append(f'<text x="0" y="{top + r * cell_h + 8.5:.1f}">{_e(labels[r])}</text>')
         for h, value in enumerate(row):
             opacity = 0.06 if value <= 0 else min(0.9, 0.15 + 0.75 * value / peak)
+            percent = int(100 * max(value, 0) / peak + 0.5)
+            tip = t("rhythm.cell", day=labels[r], start=h, end=h + 1, pct=percent)
             parts.append(f'<rect x="{left + h * cell_w:.1f}" y="{top + r * cell_h}" width="{cell_w - 1:.1f}" '
-                         f'height="{cell_h - 1}" rx="1.5" fill="var(--fg)" opacity="{opacity:.2f}"/>')
+                         f'height="{cell_h - 1}" rx="1.5" fill="var(--fg)" opacity="{opacity:.2f}">'
+                         f'<title>{_e(tip)}</title></rect>')
+    local = time.localtime(now)
+    parts.append(f'<rect class="now" x="{left + local.tm_hour * cell_w:.1f}" y="{top + local.tm_wday * cell_h}" '
+                 f'width="{cell_w - 1:.1f}" height="{cell_h - 1}" rx="1.5" fill="none" stroke="var(--fg)" '
+                 f'stroke-width="1.5" pointer-events="none"/>')
     for h in (0, 6, 12, 18):
         parts.append(f'<text x="{left + h * cell_w:.1f}" y="{top + 7 * cell_h + 10}">{h}</text>')
     height = top + 7 * cell_h + 14
+    if from_logs:
+        until = date.fromtimestamp(now) + timedelta(days=max(0, 14 - int(data.get("own_days") or 0)))
+        note = t("rhythm.logs", days=days, date=t.short_date(until))
+    else:
+        note = t("rhythm.note", days=days)
     return (f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{_e(t("rhythm"))}">{"".join(parts)}</svg>'
-            f'<p class="note">{_e(t("rhythm.logs") if from_logs else t("rhythm.note"))}</p>')
+            f'<p class="note">{_e(note)} {_e(t("rhythm.now"))}</p>')
 
 
 def guard_section(t: Translator, data: dict) -> str:
@@ -435,7 +448,7 @@ def render_detail(t: Translator, snapshot: Snapshot, week: Optional[Forecast], f
 
     if week:
         body.append(f'<section><h2>{_e(t("history"))}</h2>{weeks_chart(t, week)}</section>')
-        body.append(f'<section><h2>{_e(t("rhythm"))}</h2>{rhythm_chart(t, rhythm_data)}</section>')
+        body.append(f'<section><h2>{_e(t("rhythm"))}</h2>{rhythm_chart(t, rhythm_data, now)}</section>')
 
     if guard_stats is not None:
         body.append(f'<section><h2>{_e(t("gs.heading"))}</h2>{guard_section(t, guard_stats)}</section>')

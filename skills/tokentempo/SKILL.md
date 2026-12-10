@@ -74,7 +74,8 @@ Apply every rule, in this order:
 
 `matrix[weekday][hour]` with Monday = 0 and local hours. Without `source`, a cell is the average increase of the
 weekly usage in percentage points in that hour. With `source: "logs"` the rhythm is estimated from session log
-activity in relative units: compare cells only, and name it an estimate.
+activity in relative units: compare cells only, and name it an estimate. `own_days` then counts the days of own
+measurement so far; the own rhythm takes over at 14.
 
 ## Wording
 

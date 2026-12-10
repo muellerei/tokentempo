@@ -58,6 +58,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `rhythm.matrix` | list | 7 × 24 numbers, fields see `rhythm`: fields |
 | `rhythm.days` | number | days with data, see `rhythm`: fields |
 | `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
+| `rhythm.own_days` | number | present only with `"logs"`, see `rhythm`: fields |
 | `guard_stats` | object | look back at the guard of the last 7 days, schema in the section `guard-stats` |
 | `costs` | object or `null` | compact cost report, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
 
@@ -367,6 +368,7 @@ is in the skill `skills/tokentempo/SKILL.md`, a short version is sent by the ser
 | `matrix` | 7 × 24 numbers, `matrix[weekday][hour]`, Monday = 0, hours in local time |
 | `days` | number of calendar days with data the matrix rests on |
 | `source` | missing for own measurements; `"logs"` if the rhythm is estimated from the session logs |
+| `own_days` | only with `source: "logs"`: calendar days of own measurement so far (0 without any); the estimate gives way once they reach 14 |
 
 Without `source` a cell is the mean rise of the weekly usage in percentage points in that hour (rounded to two decimals), averaged
 per week over the stored measurements (up to 70 days). This source applies as soon as it covers 14 days;

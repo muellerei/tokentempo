@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from datetime import date
 from typing import Dict, Optional
 
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 STRINGS: Dict[str, Dict[str, str]] = {
     "de": {
         "status.room": "Luft nach oben",
@@ -233,8 +235,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "history.empty": "Erscheint, sobald zwei volle Wochen protokolliert sind.",
         "rhythm": "Dein Rhythmus",
         "rhythm.empty": "Sammelt Daten ({days} von 14 Tagen).",
-        "rhythm.note": "Je kräftiger das Feld, desto mehr Verbrauch.",
-        "rhythm.logs": "Je kräftiger das Feld, desto mehr Aktivität. Vorläufig aus deinem Claude-Code-Verlauf.",
+        "rhythm.note": "Je kräftiger das Feld, desto mehr Verbrauch. Durchschnittliche Woche aus {days} Tagen Messung.",
+        "rhythm.logs": "Je kräftiger das Feld, desto mehr Aktivität. Summe aus {days} Tagen Claude-Code-Verlauf, vorläufig bis ca. {date}.",
+        "rhythm.now": "Der Rahmen markiert die aktuelle Stunde.",
+        "rhythm.cell": "{day} {start}–{end} Uhr: {pct} %",
         "trend": "Verlauf diese Woche",
         "legend.used": "Verbrauch",
         "legend.fair": "Plan bis 100 % (nach deinem Rhythmus)",
@@ -474,8 +478,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "history.empty": "Appears once two full weeks are logged.",
         "rhythm": "Your rhythm",
         "rhythm.empty": "Collecting data ({days} of 14 days).",
-        "rhythm.note": "Stronger cells mean more usage.",
-        "rhythm.logs": "Stronger cells mean more activity. Preliminary, from your Claude Code history.",
+        "rhythm.note": "Stronger cells mean more usage. Average week from {days} days of measurement.",
+        "rhythm.logs": "Stronger cells mean more activity. Sum of {days} days of Claude Code history, preliminary until about {date}.",
+        "rhythm.now": "The frame marks the current hour.",
+        "rhythm.cell": "{day} {start}–{end}: {pct} %",
         "trend": "This week",
         "legend.used": "usage",
         "legend.fair": "plan to 100 % (your rhythm)",
@@ -550,6 +556,12 @@ class Translator:
 
     def weekday(self, epoch: float) -> str:
         return self("weekdays").split(",")[time.localtime(epoch).tm_wday]
+
+    def short_date(self, day: date) -> str:
+        """Day and month: '19.12' in German, '19 Dec' in English (the app prints the same)."""
+        if self.language == "de":
+            return f"{day.day:02d}.{day.month:02d}"
+        return f"{day.day:02d} {MONTHS[day.month - 1]}"
 
     def when(self, epoch: float) -> str:
         """Short local time like 'Do 14:00'."""

@@ -295,7 +295,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${txt("app.aria.weeks")}">${p.join("")}</svg><p class="note">${notes.join(" ")}</p>`;
   }
 
-  function rhythmChart(r) {
+  function rhythmChart(r, now) {
     const days = r ? r.days : 0;
     const fromLogs = r && r.source === "logs";
     if (!r || (!fromLogs && days < 14)) return `<div class="empty">${txt("rhythm.empty", { days })}</div>`;
@@ -307,11 +307,21 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       p.push(`<text x="0" y="${T + ri * ch + 8.5}">${labels[ri]}</text>`);
       row.forEach((v, h) => {
         const op = v <= 0 ? 0.06 : Math.min(0.9, 0.15 + 0.75 * v / peak);
-        p.push(`<rect x="${L + h * cw}" y="${T + ri * ch}" width="${cw - 1}" height="${ch - 1}" rx="1.5" fill="var(--fg)" opacity="${op.toFixed(2)}"/>`);
+        const tip = txt("rhythm.cell", { day: labels[ri], start: h, end: h + 1, pct: Math.round(100 * Math.max(v, 0) / peak) });
+        p.push(`<rect x="${L + h * cw}" y="${T + ri * ch}" width="${cw - 1}" height="${ch - 1}" rx="1.5" fill="var(--fg)" opacity="${op.toFixed(2)}"><title>${esc(tip)}</title></rect>`);
       });
     });
+    const at = new Date(now * 1000);
+    p.push(`<rect class="now" x="${L + at.getHours() * cw}" y="${T + ((at.getDay() + 6) % 7) * ch}" width="${cw - 1}" height="${ch - 1}" rx="1.5" fill="none" stroke="var(--fg)" stroke-width="1.5" pointer-events="none"/>`);
     [0, 6, 12, 18].forEach(h => p.push(`<text x="${L + h * cw}" y="${T + 7 * ch + 10}">${h}</text>`));
-    return `<svg viewBox="0 0 ${W} ${T + 7 * ch + 14}" role="img" aria-label="${txt("app.aria.rhythm")}">${p.join("")}</svg><p class="note">${txt(fromLogs ? "rhythm.logs" : "rhythm.note")}</p>`;
+    let note;
+    if (fromLogs) {
+      const until = new Date(at.getFullYear(), at.getMonth(), at.getDate() + Math.max(0, 14 - (r.own_days || 0)));
+      note = txt("rhythm.logs", { days, date: I18N.shortDate(until) });
+    } else {
+      note = txt("rhythm.note", { days });
+    }
+    return `<svg viewBox="0 0 ${W} ${T + 7 * ch + 14}" role="img" aria-label="${txt("app.aria.rhythm")}">${p.join("")}</svg><p class="note">${note} ${txt("rhythm.now")}</p>`;
   }
 
   // ---------------------------------------------------------------- guard and costs
@@ -456,7 +466,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     }
     if (fc) {
       parts.push(`<section><h2>${txt("history")}</h2>${weeksChart(fc)}</section>`);
-      parts.push(`<section><h2>${txt("rhythm")}</h2>${rhythmChart(data.rhythm)}</section>`);
+      parts.push(`<section><h2>${txt("rhythm")}</h2>${rhythmChart(data.rhythm, data.now)}</section>`);
     }
     parts.push(guardSection(data.guard_stats), costsSection(data.costs));
     const sourceKey = { api: "source.api", "shared-cache": "source.cache" }[data.snapshot && data.snapshot.source] || "source.statusline";

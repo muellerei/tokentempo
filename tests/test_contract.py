@@ -242,6 +242,7 @@ class NumbersTests(ContractFixture):
             self.assertTrue(any(cells))
             self.assertTrue(all(type(v) is int for v in cells), cells)
         self.assertEqual(self.outputs("en")["json"]["rhythm"]["source"], "logs")
+        self.assertEqual(self.outputs("en")["json"]["rhythm"]["own_days"], 0)
 
     def test_matrix_from_own_measurements_has_two_decimals(self) -> None:
         store = Store(paths.database_file())

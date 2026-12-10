@@ -1,5 +1,7 @@
 # Installation and troubleshooting
 
+An agent can follow [agent-install.md](agent-install.md) step by step instead.
+
 ## Requirements
 
 - macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew).
@@ -52,8 +54,9 @@ because the bridge passes on no Agent event.
 ## Checking
 
 ```bash
-tokentempo doctor          # table, per item ok, warning or error with one sentence on how to fix it
-tokentempo doctor --json   # for machines
+TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
+"$TT" doctor          # table, per item ok, warning or error with one sentence on how to fix it
+"$TT" doctor --json   # for machines
 ```
 
 `doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,

@@ -15,6 +15,7 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 | [settings.md](settings.md) | All settings in the app and in the core |
 | [privacy.md](privacy.md) | What is read, stored and never sent, plus known limits |
 | [installation.md](installation.md) | Installing the core and the Mac app, update, uninstall, troubleshooting |
+| [agent-install.md](agent-install.md) | Step-by-step guide for an agent that installs tokentempo and checks it with `doctor` |
 | [architecture.md](architecture.md) | How the code (core and Mac app) and the files are laid out, technology stack |
 | [cli.md](cli.md) | Command line, fields of `json` (the contract between core and Mac app), schema of `budget.json` for agents and of `benchmark.json` |
 | [mcp.md](mcp.md) | MCP server for agents: what it is for, registration, tools, examples |

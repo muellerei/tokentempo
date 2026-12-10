@@ -597,6 +597,36 @@ class BenchBandTests(TempHomeTestCase):
         self.assertEqual(measured.point, plain.point)
 
 
+class EarlyWeekTests(unittest.TestCase):
+    def _at(self, hour, used, ends, power=1.0):
+        samples = []
+        for n, end in enumerate(ends, start=1):
+            samples += shaped_week(RESET - n * WEEK, end, power)
+        now = RESET - WEEK + int(hour * 3600)
+        samples.append((now, used, RESET))
+        return forecast_week(Window("seven_day", used, RESET), samples, now)
+
+    def test_a_forecast_exists_as_soon_as_earlier_weeks_give_a_value(self) -> None:
+        fc = self._at(8.4, 3.0, [60, 100])  # 5 % of the week
+        self.assertLess(fc.elapsed, 10.0)
+        self.assertNotEqual(fc.status, STATUS_EARLY)
+        self.assertGreater(fc.point, fc.used)
+        self.assertIsNotNone(fc.low)
+        self.assertIsNotNone(fc.high)
+        self.assertIsNotNone(fc.factor)
+
+    def test_early_stays_while_earlier_weeks_show_too_little_at_this_hour(self) -> None:
+        fc = self._at(17.8, 3.0, [60] * 6, power=20.0)  # 10.6 %; past weeks held almost nothing by now
+        self.assertGreater(fc.elapsed, 10.0)
+        self.assertEqual(fc.status, STATUS_EARLY)
+        self.assertIsNone(fc.low)
+        self.assertIsNone(fc.high)
+
+    def test_the_limit_goes_before_early(self) -> None:
+        fc = self._at(2.0, 100.0, [60, 100])
+        self.assertEqual(fc.status, STATUS_LIMITED)
+
+
 class FiveHourTests(unittest.TestCase):
     def test_same_percent_different_meaning(self) -> None:
         reset = 1_800_000_000

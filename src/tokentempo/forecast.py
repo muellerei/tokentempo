@@ -29,7 +29,9 @@ STATUS_LIMITED = "limited"  # limit reached
 
 ROOM_FACTOR = 1.25
 OVER_THRESHOLD = 100.0
-EARLY_ELAPSED_PCT = 10.0
+# Only the five-hour window waits for this share of its time: it has no earlier windows to compare
+# with, just the straight line. The week forecasts as soon as the blend or the share gives a value.
+LINEAR_EARLY_ELAPSED_PCT = 10.0
 
 WEEK_HOURS = 168
 MIN_WEEKS_STAGE2 = 2
@@ -50,10 +52,11 @@ def pace_factor(used: float, forecast_pct: float) -> float:
     return max(0.0, OVER_THRESHOLD - used) / expected_remaining
 
 
-def status_for(elapsed_pct: float, used: float, forecast_pct: float) -> str:
+def status_for(elapsed_pct: float, used: float, forecast_pct: float,
+               min_elapsed_pct: float = LINEAR_EARLY_ELAPSED_PCT) -> str:
     if used >= OVER_THRESHOLD:
         return STATUS_LIMITED
-    if elapsed_pct < EARLY_ELAPSED_PCT:
+    if elapsed_pct < min_elapsed_pct:
         return STATUS_EARLY
     factor = pace_factor(used, forecast_pct)
     if factor < 1.0:
@@ -621,13 +624,11 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
 
     # Every past week with a measured end that also measured this hour speaks for "now".
     at_now = [w for w in measured if w.end_value > 0 and w.measured_at(now_h)]
-    share_value = used / share_now if share_now >= MIN_SHARE and elapsed >= EARLY_ELAPSED_PCT else None
-    point: Optional[float] = None
-    if elapsed >= EARLY_ELAPSED_PCT:
-        past_levels = recent_levels(week_levels(measured, log_hours, result.k, start))
-        point = blend(used, past_levels, now_h)
-        if point is None:
-            point = share_value
+    share_value = used / share_now if share_now >= MIN_SHARE else None
+    past_levels = recent_levels(week_levels(measured, log_hours, result.k, start))
+    point: Optional[float] = blend(used, past_levels, now_h)
+    if point is None:
+        point = share_value
     if point is not None:
         error = error_for_day(bench, now_h, point)
         low = lower_edge(used, point, error)
@@ -652,7 +653,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.stage = 3
 
     result.factor = pace_factor(used, result.point)
-    result.status = status_for(elapsed, used, result.point)
+    # Without a blend or share value only the straight line is left: no forecast, so still early.
+    result.status = status_for(elapsed, used, result.point, 0.0) if point is not None or used >= OVER_THRESHOLD \
+        else STATUS_EARLY
     for h, value in result.curve:
         if value >= OVER_THRESHOLD and h > now_h:
             result.limit_at = int(start + h * 3600)

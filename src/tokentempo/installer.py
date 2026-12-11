@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from . import locking
-from .claude_config import (step_guard, step_guard_teardown, step_mcp, step_mcp_teardown, step_skill_link,
+from .claude_config import (legacy_statusline, step_guard, step_guard_teardown, step_mcp, step_mcp_teardown, step_skill_link,
                             step_skill_link_teardown, step_statusline, step_statusline_teardown)
 from .jsonio import safe_text, write_atomic, write_json_atomic
 from .ownership import (APP_ID, COPY_PARTS, LABEL, Layout, hashes_of, layout,  # noqa: F401
@@ -410,7 +410,8 @@ def setup(lay: Layout, *, options: Options = Options(), origin: Optional[Path] =
         if not options.dry_run:
             lay.data.mkdir(parents=True, exist_ok=True)
         # A dry run takes no lock: it writes nothing.
-        with contextlib.nullcontext(True) if options.dry_run else locking.exclusive(lay.lock) as got:
+        lock = contextlib.nullcontext(True) if options.dry_run else locking.exclusive(lay.lock, require_current=True)
+        with lock as got:
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
             return Result(lines + _locked_steps(lay, found.origin, found.stable, found.pythons, options, runner, uid,
@@ -495,6 +496,7 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     first_record = previous is None or previous.get("statusline_pending") is True
     if first_record:
         record["statusline_pending"] = True
+        record["legacy_statusline"] = legacy_statusline(lay) if previous is None else previous.get("legacy_statusline")
     try:
         script = wrapper_text(lay, pythons, homebrew)
         wrapper_new = write_executable_atomic(lay.wrapper, script) if not dry_run else \
@@ -528,12 +530,24 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
 
     # statusline, hook, MCP server, skill link
     writer = _RecordWriter(lay, record, wrote, on_disk, now, dry_run, lines)
+    legacy = record.get("legacy_statusline")
     if options.no_statusline:
-        lines.append(Line("statusline", "skipped", "--no-statusline"))
+        line = Line("statusline", "skipped", "--no-statusline")
+        remembered = None
+        statusline_checked = not first_record or legacy == ""
+        if legacy:
+            # Recognize the legacy entry without changing Claude's settings.
+            checked, remembered = step_statusline(lay, True, takeover=legacy, wrote=wrote)
+            statusline_checked = checked.status != "failed"
     else:
-        line, remembered = step_statusline(lay, dry_run, takeover=first_record, wrote=wrote)
-        writer.step("statusline", [line], remembered)
-    if record.pop("statusline_pending", None) is not None:
+        # A full retry can recover a legacy command after unreadable settings are repaired.
+        takeover = legacy if legacy is not None else first_record
+        line, remembered = step_statusline(lay, dry_run, takeover=takeover, wrote=wrote)
+        statusline_checked = line.status != "failed"
+    writer.step("statusline", [line], remembered)
+    if first_record and statusline_checked:
+        record.pop("statusline_pending")
+        record.pop("legacy_statusline")
         writer.persist()
     if options.guard:
         line, remembered = step_guard(lay, dry_run, wrote)
@@ -594,21 +608,24 @@ def sync_fallback_copy(lay: Layout, running_core: Path) -> str:
     (``setup.lock`` is held), "unchanged" or "ok". Errors propagate; the collector logs them and goes on.
     """
     record = read_record(lay)
-    recorded = record.get("origin_path") if record else None
-    if not record or record.get("origin") != "homebrew" or not isinstance(recorded, str):
+    if not record or record.get("origin") != "homebrew":
         return "skipped"
-    origin = Path(os.path.realpath(recorded))
-    core = Path(running_core).resolve()
-    if core != origin and origin not in core.parents:
-        return "skipped"
-    if not (origin / "src" / "cli.py").is_file():
-        return "skipped"
-    wanted = tree_hashes(origin, COPY_PARTS)
-    if hashes_of(lay.app) == wanted and not has_leftovers(lay.app):
-        return "unchanged"
-    with locking.exclusive(lay.lock) as got:
+    with locking.exclusive(lay.lock, require_current=True) as got:
         if not got:
             return "busy"
+        record = read_record(lay)
+        recorded = record.get("origin_path") if record else None
+        if not record or record.get("origin") != "homebrew" or not isinstance(recorded, str):
+            return "skipped"
+        origin = Path(os.path.realpath(recorded))
+        core = Path(running_core).resolve()
+        if core != origin and origin not in core.parents:
+            return "skipped"
+        if not (origin / "src" / "cli.py").is_file():
+            return "skipped"
+        wanted = tree_hashes(origin, COPY_PARTS)
+        if hashes_of(lay.app) == wanted and not has_leftovers(lay.app):
+            return "unchanged"
         clean_interrupted(lay.app)
         if hashes_of(lay.app) != wanted:
             replace_tree(lay.app, lambda target: _copy_tree(origin, target, sorted(wanted)))
@@ -667,16 +684,15 @@ def _collector_teardown(lay: Layout, dry_run: bool, runner: Runner, uid: int) ->
         return [Line("collector", "unchanged")]
     if dry_run:
         return [Line("collector", "would remove")]
-    warning = None
     if loaded and runner(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])[0] != 0:
-        warning = "could not unload the collector"
+        return [Line("collector", "failed", "could not unload the collector")]
     try:
         lay.plist.unlink()
     except FileNotFoundError:
         pass
     except OSError as exc:
         return [Line("collector", "failed", safe_text(exc))]
-    return [Line("collector", "warning", warning) if warning else Line("collector", "ok")]
+    return [Line("collector", "ok")]
 
 
 def _remove(label: str, path: Path, dry_run: bool) -> Line:
@@ -722,7 +738,7 @@ def teardown(lay: Layout, *, purge: bool = False, dry_run: bool = False, runner:
     if dry_run or not lay.data.is_dir():
         return Result(_teardown_steps(lay, purge, dry_run, runner, sleep, uid))
     try:
-        with locking.exclusive(lay.lock) as got:
+        with locking.exclusive(lay.lock, require_current=True) as got:
             if not got:
                 return Result([Line("teardown", "failed", "another setup is running")])
             return Result(_teardown_steps(lay, purge, dry_run, runner, sleep, uid))
@@ -743,7 +759,7 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
     lines += _collector_teardown(lay, dry_run, runner, uid)
     # The record is the only memory of what setup wrote; with it gone, nobody finds an entry that is still there.
     failed = [line.label for line in lines if line.status == "failed"
-              and line.label in ("statusline", "hook", "mcp", "skill link")]
+              and line.label in ("statusline", "hook", "mcp", "skill link", "collector", "collector plist")]
     if failed:
         lines.append(Line("teardown", "kept", f"{', '.join(failed)} failed, kept the program and the install "
                                               "record, run teardown again once it is fixed"))

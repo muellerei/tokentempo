@@ -71,7 +71,7 @@ app: skipped (no app built)
 Done. Use Claude Code once; the statusline shows your usage after the first answer.
 ```
 
-A second run of `tokentempo setup` says `unchanged` on every line and writes nothing. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `./install.sh` once more from a terminal window. Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
+With the same inputs, a second run of `tokentempo setup` leaves the installed files intact. Optional steps can still say `skipped`. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `./install.sh` once more from a terminal window. Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
 
 For the Mac app (only on request):
 
@@ -79,7 +79,7 @@ For the Mac app (only on request):
 app/build.sh
 ```
 
-It builds the app, replaces the program files of the installed core (`tokentempo setup --core-only`) and copies the app bundle to `~/Applications`. The last line starts with `Installed:` and names the app's path. The build takes a while. On an error the script stops and the installed app stays as it was.
+It builds the app, refreshes the core if its wrapper is already installed (`tokentempo setup --core-only`), and copies the app bundle to `~/Applications`. A successful run ends with `Installed:` and the app's path. A failed build leaves the installed bundle in place. If the final move fails, the script restores the previous bundle or prints its saved path if restoration also fails.
 
 ## 3. Register the MCP server and link the skill
 
@@ -121,6 +121,7 @@ budget.json               warning  The last observation is older than 30 minutes
 Statusline                ok       The statusline calls tokentempo.
 Skill link                ok       The link ~/.claude/skills/tokentempo points to a skill.
 Guard log                 ok       No entry yet.
+Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
 
 To fix:
 - Hook for Agent: Optional: add the hook to settings.json if you want the guard (...).
@@ -137,14 +138,14 @@ What each check means and what to do:
 
 | Check | What it looks at | If it is not `ok` |
 |---|---|---|
-| `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `tokentempo setup` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `tokentempo setup`. `no_settings` (error): `settings.json` is missing or unreadable; `tokentempo setup` creates it with the statusline entry |
+| `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `tokentempo setup` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `tokentempo setup`. `no_settings` (error): `doctor` could not read a JSON object from `settings.json`. If it is missing, run `tokentempo setup` to create it with the statusline entry. If it contains malformed JSON or has incorrect permissions, repair it before retrying setup. |
 | `permission` | `permissions.allow` has an entry for `budget --json` of the program | Warning. Without it Claude Code asks on every call. Optional, see step 5 |
 | `mcp` | `mcpServers.tokentempo` in `~/.claude.json` | Warning. Run `tokentempo setup --mcp` (step 3) |
 | `guard` | the setting `agent_guard_enabled` is on | Warning when off. It is the user's choice; `"$TT" config agent_guard_enabled true` turns it on |
 | `budget` | `budget.json` exists and is fresh (observation less than 30 minutes old) | Warning, normal after an install. Right after it the finding is `budget.json is missing.`; once a first call has produced the file without a fresh observation it reads `The last observation is older than 30 minutes, the budget counts as unknown.` Either way the numbers arrive after the first answer in a Claude Code session, or run `"$TT" collect --force` |
 | `statusline` | the statusline entry calls tokentempo | Warning. Run `tokentempo setup` |
 | `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run `tokentempo setup --skill-link` (step 3) |
-| `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `origin_removed`, `copy_stale`, `app_outdated` (warnings): follow the hint in the finding |
+| `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
 
 Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.

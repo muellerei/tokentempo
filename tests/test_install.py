@@ -2,6 +2,7 @@
 import os
 import plistlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -167,6 +168,58 @@ class InstallTest(unittest.TestCase):
         self.assertIn("install.sh\" --core-only", build)
         self.assertIn('-x "$core"', build, "a Mac without the core must not get a half install")
 
+
+
+class AppBuildSwapTest(unittest.TestCase):
+    def test_app_update_and_recovery(self) -> None:
+        for mode in ("success", "failed_move", "interrupted", "restored_concurrently"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                script = root / "app/build.sh"
+                app_name = installer.Layout.bundle_name
+                bundle = script.parent / "src-tauri/target/release/bundle/macos" / app_name
+                installed = root / "home/Applications" / app_name
+                bundle.mkdir(parents=True)
+                installed.mkdir(parents=True)
+                shutil.copyfile(SCRIPT.parent / "app/build.sh", script)
+                (bundle / "version").write_text("new")
+                (installed / "version").write_text("old")
+
+                shims = root / "bin"
+                shims.mkdir()
+                commands = {
+                    "cargo": "exit 0",
+                    "pgrep": "exit 1",
+                    "ditto": 'exec /bin/cp -R "$@"',
+                    "mv": 'case "$SWAP_TEST_MODE:$1" in\n'
+                          'failed_move:*/*.app.new-*/*.app) exit 1 ;;\n'
+                          'interrupted:*/*.app.new-*/*.app) kill -KILL "$PPID"; exit 1 ;;\n'
+                          'restored_concurrently:*/*.app.new-*/*.app)\n'
+                          '    dest_dir="$HOME/Applications"\n'
+                          '    bundle_name="${1##*/}"\n'
+                          '    /bin/mv "$dest_dir/$bundle_name".old-* "$dest_dir/$bundle_name" || exit 2 ;;\n'
+                          'esac\n'
+                          'exec /bin/mv "$@"',
+                }
+                for name, body in commands.items():
+                    shim = shims / name
+                    shim.write_text(f"#!/bin/sh\n{body}\n")
+                    shim.chmod(0o755)
+                env = {**os.environ, "HOME": str(root / "home"), "PATH": f"{shims}:/usr/bin:/bin",
+                       "SWAP_TEST_MODE": mode}
+                result = subprocess.run(["/bin/bash", str(script)], env=env, capture_output=True, text=True)
+                if mode == "interrupted":
+                    self.assertLess(result.returncode, 0)
+                    self.assertFalse(installed.exists())
+                    self.assertEqual(installer.clean_interrupted(installed), "restored")
+                else:
+                    self.assertEqual(result.returncode, int(mode in ("failed_move", "restored_concurrently")),
+                                     result.stderr)
+                self.assertEqual((installed / "version").read_text(), "new" if mode == "success" else "old")
+                self.assertFalse((installed / app_name).exists())
+                if mode == "restored_concurrently":
+                    self.assertNotIn("could not restore the previous app", result.stderr)
+                self.assertFalse(installer.has_leftovers(installed))
 
 
 def trust_fixture(case: unittest.TestCase, root: Path):

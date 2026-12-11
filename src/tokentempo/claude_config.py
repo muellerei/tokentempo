@@ -14,7 +14,7 @@ import shutil
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from .jsonio import read_json, safe_text, write_atomic
 from .ownership import Layout, hook_level, is_guard_command, mcp_level, own_level, squote, wrote_of
@@ -66,7 +66,17 @@ def _statusline_command(settings: Dict[str, Any]) -> str:
     return command if isinstance(command, str) else ""
 
 
-def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
+def legacy_statusline(lay: Layout) -> Optional[str]:
+    """Return the existing legacy command, an empty string if absent, or None if settings are unreadable."""
+    settings, _ = _load_settings(lay, "statusline")
+    if settings is None:
+        return None
+    command = _statusline_command(settings)
+    return command if command and own_level(command, lay, None) == 1 else ""
+
+
+def step_statusline(lay: Layout, dry_run: bool, takeover: Union[bool, str],
+                    wrote: Dict[str, Any]) -> Tuple[Line, Optional[str]]:
     """Returns the output line and the command to remember in ``wrote`` (None: leave ``wrote`` alone)."""
     settings, failed = _load_settings(lay, "statusline")
     if settings is None:
@@ -75,7 +85,8 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: bool, wrote: Dict[str,
     existing = _statusline_command(settings)
     level = own_level(existing, lay, wrote.get("statusline")) if existing else None
     if level in (1, 2):
-        return Line("statusline", "unchanged"), (existing if takeover and level == 1 else None)
+        adopt = level == 1 and (takeover is True or takeover == existing)
+        return Line("statusline", "unchanged"), existing if adopt else None
     chained = ""
     verb = "write"
     if level == 3:
@@ -158,7 +169,9 @@ def step_guard(lay: Layout, dry_run: bool, wrote: Dict[str, Any]) -> Tuple[Line,
     if moved is not None:
         moved["command"] = command
     else:
-        hooks = settings.setdefault("hooks", {})
+        hooks = settings.get("hooks")
+        if hooks is None:
+            hooks = settings["hooks"] = {}
         hooks.setdefault("PreToolUse", []).append(
             {"matcher": "Agent", "hooks": [{"type": "command", "timeout": HOOK_TIMEOUT, "command": command}]})
     try:
@@ -321,9 +334,14 @@ def step_statusline_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[s
     if not existing:
         return Line("statusline", "unchanged")
     wrote = wrote_of(record).get("statusline")
-    level = own_level(existing, lay, wrote)
-    # With a record only what setup wrote counts; without one (before 0.2.0) install.sh wrote it.
-    if level not in (1, 2) or (record is not None and not wrote):
+    legacy = record.get("legacy_statusline") if record and record.get("statusline_pending") is True else None
+    uses_wrapper = own_level(existing, lay, None) == 1
+    owned = existing == (wrote or legacy) if record is not None else uses_wrapper
+    if not owned:
+        if uses_wrapper:
+            action = "remove the entry or restore the command setup recorded" if wrote or legacy else "remove the entry"
+            return Line("statusline", "failed", f"statusLine in {lay.settings} still calls the installed wrapper. "
+                                                f"Before retrying teardown, {action}.")
         return Line("statusline", "kept", "not ours")
     try:
         chained = load_json_file(lay.config).get("chain_statusline_command", "")

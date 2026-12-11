@@ -4,6 +4,15 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve legacy statusline ownership through partial or failed setup so teardown can remove the old command.
+- Allow guard setup when Claude Code's settings contain `"hooks": null`.
+- Prevent a collector from restoring the Homebrew fallback copy after teardown.
+- Preserve edited statusline commands and keep their wrapper available until they are ready for teardown.
+- Keep the collector's files for a retry if teardown cannot unload it.
+- Restore the previous Mac app if the local build script cannot install the staged bundle.
+
 ## [0.2.0] - unreleased
 
 Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands.

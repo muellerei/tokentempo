@@ -42,7 +42,7 @@
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification), WebKit caches |
 | Login item with the system (`SMAppService`, visible in "Login Items") | only if "Launch at login" is on |
 
-Deleting: `tokentempo teardown` (`./uninstall.sh` in the clone) removes the login item, `tokentempo teardown --purge` (`./uninstall.sh --purge`) also the app, its own data and all data of the core. `teardown` takes back only what `setup` wrote down in `install.json`.
+Deleting: `tokentempo teardown` (`./uninstall.sh` in the clone) asks the app to unregister its login item and warns if that fails. `tokentempo teardown --purge` (`./uninstall.sh --purge`) also removes the app, its own data and the core data folder. See the [CLI guide](cli.md#setup-and-teardown-install-and-remove) for how teardown identifies its entries, including legacy statuslines.
 
 ## Known limits
 

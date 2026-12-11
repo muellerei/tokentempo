@@ -30,10 +30,26 @@ if pgrep -f "$dest/Contents/MacOS/" >/dev/null 2>&1; then
 fi
 
 mkdir -p "$dest_dir"
-stage="$(mktemp -d "$dest_dir/.TokenTempo-XXXXXX")"
+stage="$(mktemp -d "$dest.new-XXXXXX")"
+previous="$dest.old-${stage##*.new-}"
 ditto "$built" "$stage/TokenTempo.app"
-rm -rf "$dest"
-mv "$stage/TokenTempo.app" "$dest"
-rmdir "$stage"
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+    if ! mv "$dest" "$previous"; then
+        rm -rf "$stage"
+        exit 1
+    fi
+fi
+# Resolve the bundle name inside Applications even if another setup restored $dest.
+if ! mv "$stage/TokenTempo.app" "$dest_dir/"; then
+    if [ -e "$previous" ] || [ -L "$previous" ]; then
+        if [ -e "$dest" ] || [ -L "$dest" ] || ! mv "$previous" "$dest"; then
+            echo "build.sh: could not restore the previous app; it is saved at $previous" >&2
+            exit 1
+        fi
+    fi
+    rm -rf "$stage"
+    exit 1
+fi
+rm -rf "$stage" "$previous"
 
 echo "Installed: $dest"

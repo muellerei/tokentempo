@@ -10,7 +10,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -80,6 +82,8 @@ class FakeRunner:
                 self.loaded = self.loaded or self.bootstrap_rc == 0
                 return self.bootstrap_rc, ""
             if cmd[1] == "bootout":
+                if self.bootout_rc:
+                    return self.bootout_rc, ""
                 self.loaded = False
                 self.loaded_path = None
                 self.loaded_program = None
@@ -766,6 +770,47 @@ class StatuslineTest(InstallerTestCase):
         self.setup()
         self.assertEqual(self.record()["wrote"], {})
 
+    def test_a_failed_first_statusline_step_can_be_retried(self) -> None:
+        legacy = {"statusLine": {"type": "command", "command": self.own_command()}}
+        self.settings(legacy)
+        self.lay.settings.write_text("{invalid")
+        self.assertEqual(self.statuses(self.setup())["statusline"], "failed")
+        self.settings(legacy)
+        self.assertEqual(self.setup().code, 0)
+        self.assertEqual(self.record()["wrote"]["statusline"], self.own_command())
+        self.assertEqual(self.teardown().code, 0)
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_direct_teardown_after_core_only_removes_the_legacy_statusline(self) -> None:
+        self.settings({"statusLine": {"type": "command", "command": self.own_command()}})
+        self.assertEqual(self.setup(core_only=True).code, 0)
+        self.assertEqual(self.teardown().code, 0)
+        self.assertNotIn("statusLine", self.read_settings())
+
+    def test_teardown_keeps_a_statusline_added_after_core_only(self) -> None:
+        manual = {"statusLine": {"type": "command", "command": f"echo prefix; {self.own_command()}"}}
+        for followup in (None, {}, {"no_statusline": True}):
+            with self.subTest(followup=followup):
+                self.settings({})
+                self.assertEqual(self.setup(core_only=True).code, 0)
+                self.settings(manual)
+                if followup is not None:
+                    self.assertEqual(self.setup(**followup).code, 0)
+                    self.assertEqual(self.record()["wrote"], {})
+                self.assertEqual(self.statuses(self.teardown())["statusline"], "failed")
+                self.assertEqual(self.read_settings(), manual)
+                self.assertTrue(self.lay.wrapper.is_file())
+                self.settings({})
+                self.assertEqual(self.teardown().code, 0)
+
+    def test_skipping_statusline_setup_remembers_an_existing_legacy_entry(self) -> None:
+        legacy = {"statusLine": {"type": "command", "command": self.own_command()}}
+        self.settings(legacy)
+        self.assertEqual(self.statuses(self.setup(no_statusline=True))["statusline"], "skipped")
+        self.assertEqual(self.read_settings(), legacy)
+        self.assertEqual(self.teardown().code, 0)
+        self.assertNotIn("statusLine", self.read_settings())
+
     def test_a_core_only_run_on_a_full_record_sets_no_mark(self) -> None:
         self.setup(no_statusline=True)
         self.setup(core_only=True)
@@ -823,6 +868,26 @@ class TeardownTest(InstallerTestCase):
         self.assertEqual(self.statuses(self.teardown())["statusline"], "ok")
         self.assertNotIn("statusLine", self.read_settings())
 
+    def test_teardown_keeps_an_edited_statusline_that_still_calls_the_wrapper(self) -> None:
+        self.assertEqual(self.setup().code, 0)
+        settings = self.read_settings()
+        settings["statusLine"]["command"] = f'echo prefix; {settings["statusLine"]["command"]}'
+        self.settings(settings)
+        for dry_run, purge in ((True, False), (True, True), (False, True), (False, False)):
+            with self.subTest(dry_run=dry_run, purge=purge):
+                result = self.teardown(dry_run=dry_run, purge=purge)
+                self.assertEqual(result.code, 1)
+                line = next(line for line in result.lines if line.label == "statusline")
+                self.assertEqual(line.status, "failed")
+                self.assertIn("still calls the installed wrapper", line.detail)
+                self.assertEqual(self.read_settings(), settings)
+                self.assertTrue(self.lay.wrapper.is_file())
+                self.assertTrue(self.lay.record.is_file())
+        settings["statusLine"]["command"] = self.record()["wrote"]["statusline"]
+        self.settings(settings)
+        self.assertEqual(self.teardown().code, 0)
+        self.assertFalse(self.lay.wrapper.exists())
+
     def test_data_stays_without_purge(self) -> None:
         self.setup()
         (self.lay.data / "history.sqlite3").write_text("x")
@@ -833,18 +898,21 @@ class TeardownTest(InstallerTestCase):
         self.assertIn(str(self.lay.bundle), text)
 
     def test_a_foreign_statusline_with_tokentempo_in_its_command_is_kept(self) -> None:
-        self.setup(no_statusline=True)
+        self.setup()
         command = "echo tokentempo is great"
         self.settings({"statusLine": {"type": "command", "command": command}})
         result = self.teardown()
         line = [x for x in result.lines if x.label == "statusline"][0]
         self.assertEqual((line.status, line.detail), ("kept", "not ours"))
         self.assertEqual(self.read_settings()["statusLine"]["command"], command)
+        self.assertEqual(result.code, 0)
+        self.assertFalse(self.lay.wrapper.exists())
 
     def test_an_equivalent_statusline_that_setup_did_not_write_is_kept_with_a_record(self) -> None:
         self.setup(no_statusline=True)
         self.settings({"statusLine": {"type": "command", "command": self.own_command()}})
-        self.assertEqual(self.statuses(self.teardown())["statusline"], "kept")
+        self.assertEqual(self.statuses(self.teardown())["statusline"], "failed")
+        self.assertTrue(self.lay.wrapper.is_file())
 
     def test_without_a_record_an_equivalent_statusline_is_ours(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": self.own_command()}})
@@ -975,11 +1043,19 @@ class TeardownTest(InstallerTestCase):
         self.teardown()
         self.assertFalse([c for c in self.runner.calls if c[0] in ("osascript", "pkill")])
 
-    def test_a_failing_bootout_is_a_warning_with_code_0(self) -> None:
+    def test_a_failing_bootout_keeps_the_installation_for_retry(self) -> None:
         self.setup()
         self.runner.bootout_rc = 5
-        result = self.teardown()
-        self.assertEqual((result.code, self.statuses(result)["collector"]), (0, "warning"))
+        result = self.teardown(purge=True)
+        self.assertEqual((result.code, self.statuses(result)["collector"]), (1, "failed"))
+        self.assertTrue(self.runner.loaded)
+        for path in (self.lay.plist, self.lay.wrapper, self.lay.app, self.lay.record):
+            self.assertTrue(path.exists(), path)
+        self.runner.bootout_rc = 0
+        self.assertEqual(self.teardown(purge=True).code, 0)
+        self.assertFalse(self.runner.loaded)
+        self.assertFalse(self.lay.plist.exists())
+        self.assertFalse(self.lay.data.exists())
 
     def test_dry_run_changes_nothing(self) -> None:
         self.setup()
@@ -1224,6 +1300,51 @@ class SyncFallbackCopyTest(HomebrewTestCase):
         self.lay.record.unlink()
         self.assertEqual(self.sync(), "skipped")
 
+    def test_teardown_before_lock_acquisition_prevents_sync(self) -> None:
+        (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
+        exclusive = locking.exclusive
+
+        def lock_after_teardown(path, **kwargs):
+            with mock.patch.object(locking, "exclusive", exclusive):
+                self.assertEqual(self.teardown().code, 0)
+            return exclusive(path, **kwargs)
+
+        with mock.patch.object(locking, "exclusive", side_effect=lock_after_teardown):
+            self.assertEqual(self.sync(), "skipped")
+        self.assertFalse(self.lay.app.exists())
+
+    def test_collector_rejects_the_lock_removed_by_purge(self) -> None:
+        opened = threading.Event()
+        resume = threading.Event()
+        acquire = locking._acquire
+        setup_thread = threading.current_thread()
+        module = "src/tokentempo/mod.py"
+
+        def wait_on_old_lock(lock):
+            if threading.current_thread() is not setup_thread:
+                opened.set()
+                self.assertTrue(resume.wait(5))
+            return acquire(lock)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with mock.patch.object(locking, "_acquire", side_effect=wait_on_old_lock):
+                collector = pool.submit(self.sync)
+
+                def bootstrap():
+                    # Setup holds the new lock and has already written the new install record.
+                    (self.cellar / module).write_text("X = 2\n")
+                    resume.set()
+                    self.assertEqual(collector.result(timeout=5), "busy")
+                    self.assertEqual((self.lay.app / module).read_text(), "X = 1\n")
+                    return "checked"
+
+                try:
+                    self.assertTrue(opened.wait(5))
+                    self.assertEqual(self.teardown(purge=True).code, 0)
+                    self.assertEqual(self.setup_from_brew(bootstrap=bootstrap).code, 0)
+                finally:
+                    resume.set()
+
     def test_a_busy_lock_skips_and_changes_nothing(self) -> None:
         (self.cellar / "src/tokentempo/mod.py").write_text("X = 2\n")
         with mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
@@ -1354,6 +1475,13 @@ if __name__ == "__main__":
 
 
 class GuardSwitchTest(InstallerTestCase):
+    def test_null_hooks_are_treated_as_empty_in_dry_run_and_setup(self) -> None:
+        self.settings({"hooks": None})
+        self.assertEqual(self.statuses(self.setup(guard=True, dry_run=True))["hook"], "would write")
+        self.assertIsNone(self.read_settings()["hooks"])
+        self.assertEqual(self.statuses(self.setup(guard=True))["hook"], "ok")
+        self.assertEqual(len(self.agent_hooks()), 1)
+
     VARIABLE_HOOK = ('B="$HOME/Library/Application Support/tokentempo/bin/tokentempo"; [ -x "$B" ] || exit 0; '
           '"$B" guard || exit 0')
 
@@ -1978,8 +2106,3 @@ class ForeignCollectorTest(InstallerTestCase):
         self.assertEqual(self.collector(result).status, "ok")
         self.assertFalse(self.runner.loaded)
         self.assertFalse(self.lay.plist.exists())
-
-    def test_teardown_with_a_failing_bootout_of_an_own_job_is_a_warning(self) -> None:
-        self.setup()
-        self.runner.bootout_rc = 5
-        self.assertEqual(self.collector(self.teardown()).status, "warning")

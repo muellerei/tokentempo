@@ -18,7 +18,6 @@ ALLOWED = [
     ("README.md", "TokenTempo.app"),
     ("app/README.md", "TokenTempo.app"),
     ("app/build.sh", "TokenTempo.app"),
-    ("app/build.sh", ".TokenTempo-XXXXXX"),
     ("docs/architecture.md", "TokenTempo.app"),
     ("docs/cli.md", "TokenTempo.app"),
     ("CHANGELOG.md", "TokenTempo.app"),

@@ -16,7 +16,7 @@ of tokentempo and replaces the earlier Claude artifact.
     app/build.sh
 
 Builds the app, quits a running instance and copies the app to `~/Applications/TokenTempo.app`.
-If a step fails, the script stops and the installed app stays as it was. Then start it with a double click
+A failed build leaves the installed bundle in place. If moving the staged bundle into place fails, the script restores the previous bundle. If that move also fails, it prints the path to the saved bundle. After an interrupted swap, `tokentempo setup` can recover the saved bundle from the same directory. After a successful install, start it with a double click
 or `open ~/Applications/TokenTempo.app`. A change to `ui/index.html` takes effect after running `app/build.sh` again.
 
 The build signs the app ad hoc with the bundle ID as identifier (`signingIdentity: "-"` in `tauri.conf.json`).
@@ -42,7 +42,7 @@ Tests:
 - `src-tauri/tests/`: core call against a test program (`core_cli.rs`) and the app's permissions (`capabilities.rs`)
 - Plugins: `notification`, `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`); permissions in `src-tauri/capabilities/default.json`
 - Window 480 × 820 without a frame; `⌘W` hides it, a click on the Dock icon brings it back, `⌘Q` quits; a second start brings the running app's window to the front
-- Login item: on at the first start (system login item "TokenTempo"); `tokentempo teardown` (`uninstall.sh`) unregisters it through the app, with `--purge` it removes the app too
+- Login item: on at the first start (system login item "TokenTempo"). `tokentempo teardown` (`uninstall.sh`) asks the app to unregister it and warns if that fails. With `--purge` it removes the app too
 
 ## Notes
 

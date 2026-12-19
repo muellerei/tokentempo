@@ -85,6 +85,6 @@ the reset (a value is stored only on a change, a gap means "no change seen").
 ## Limits
 
 - Anyone who never uses Claude Code gets no fresh values and no cold start. On a release, Claude Code is named as a prerequisite.
-- Whether the code area of the Claude desktop app triggers the statusline has not been checked.
+- The code area of the Claude desktop app does not trigger the statusline: it runs Claude Code without its terminal interface (checked December 2026). Its sessions do appear in the session logs. Anyone who uses Claude Code only there gets fresh percentages only through the usage endpoint.
 - The claude.ai endpoint with a session cookie was deliberately rejected (privacy, configuration).
 - The billing date exists only under claude.ai → Settings → Billing, not through an interface.

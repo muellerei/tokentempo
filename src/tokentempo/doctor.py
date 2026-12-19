@@ -19,6 +19,10 @@ from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
 from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
+from .sessionlogs import HISTORY_WEEKS
+
+# Claude Code deletes session logs not active for `cleanupPeriodDays`; without the setting after this many days.
+CLAUDE_CODE_RETENTION_DAYS = 30
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
@@ -33,6 +37,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "statusline": {"ok": OK, "missing": WARNING},
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
+    "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
     "install": {"ok": OK, "missing": WARNING, "origin_removed": WARNING, "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
 }
@@ -234,6 +239,20 @@ def check_install(ctx: Context) -> Dict[str, Any]:
     return _result("install", "ok", origin=kind, core=core, python=chosen)
 
 
+def check_retention(ctx: Context) -> Dict[str, Any]:
+    """Does Claude Code keep the session logs as long as the cold start reads them?"""
+    days = (ctx.settings or {}).get("cleanupPeriodDays")
+    needed = HISTORY_WEEKS * 7
+    # Anything but a whole number of days (text, bool, negative) is as good as no entry: Claude Code then uses its
+    # default, which is also what the finding says.
+    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+        return _result("retention", "missing", days=CLAUDE_CODE_RETENTION_DAYS,
+                       weeks=CLAUDE_CODE_RETENTION_DAYS // 7, history=HISTORY_WEEKS, needed=needed)
+    if days < needed:
+        return _result("retention", "short", days=days, weeks=days // 7, history=HISTORY_WEEKS, needed=needed)
+    return _result("retention", "ok", days=days)
+
+
 def _last_log_ts() -> Optional[float]:
     stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
               if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
@@ -256,7 +275,7 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
-                    "install": check_install}
+                    "retention": check_retention, "install": check_install}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:

@@ -166,7 +166,7 @@ rounded up (52.5 gives 53). The header line still shows the range `low` to `high
 
 The [cold start](../GLOSSARY.md#cold-start) works like this:
 
-- At the first start (and then at most daily, until 5 fully observed weeks exist) tokentempo reads `~/.claude/projects/**/*.jsonl` of the last 12 weeks.
+- At the first start (and then at most daily, until 5 fully observed weeks exist) tokentempo reads `~/.claude/projects/**/*.jsonl` of the last 12 weeks. Claude Code deletes logs that were not active for `cleanupPeriodDays` (30 days if the setting is missing), so without a higher value the cold start sees only about 4 of the 12 weeks; `tokentempo doctor` warns about it, and logs already deleted do not come back.
 - Weight per answer: `input + output + cache_creation + 0.1 · cache_read`, deduplicated over `message.id` + `requestId`.
 - Only hourly sums are stored, in `session_history.json`.
 - From this come: the rhythm (heat map), [log weeks](../GLOSSARY.md#log-week) (weight 0.5) and the following estimates.

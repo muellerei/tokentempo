@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `tokentempo doctor` has a new check, `retention`: it warns when `cleanupPeriodDays` in `~/.claude/settings.json` is missing or below 84 days. Claude Code deletes session logs after 30 days by default, so the cold start would see only about 4 of the 12 weeks it reads. The fix names `"cleanupPeriodDays": 90` and says that logs already deleted do not come back. Reference: [docs/cli.md](docs/cli.md#doctor-checking-the-setup).
+
 ### Changed
 
 - The Mac app hides its cost section by default. `tokentempo config app_costs true` shows it again. With the setting off, `tokentempo json` skips the cost report (3 to 6 s on a cold cache). `tokentempo costs` and the MCP tool `costs` are unchanged.

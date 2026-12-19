@@ -121,6 +121,7 @@ budget.json               warning  The last observation is older than 30 minutes
 Statusline                ok       The statusline calls tokentempo.
 Skill link                ok       The link ~/.claude/skills/tokentempo points to a skill.
 Guard log                 ok       No entry yet.
+Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
 
 To fix:
@@ -145,6 +146,7 @@ What each check means and what to do:
 | `budget` | `budget.json` exists and is fresh (observation less than 30 minutes old) | Warning, normal after an install. Right after it the finding is `budget.json is missing.`; once a first call has produced the file without a fresh observation it reads `The last observation is older than 30 minutes, the budget counts as unknown.` Either way the numbers arrive after the first answer in a Claude Code session, or run `"$TT" collect --force` |
 | `statusline` | the statusline entry calls tokentempo | Warning. Run `tokentempo setup` |
 | `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run `tokentempo setup --skill-link` (step 3) |
+| `retention` | `cleanupPeriodDays` in `~/.claude/settings.json` is at least 84 (12 weeks, what the cold start reads) | Warning when it is missing, not a whole number, or below 84: Claude Code then deletes session logs after 30 days (its default) or the given days, and the cold start sees fewer weeks. Add `"cleanupPeriodDays": 90` to `settings.json`. Logs already deleted do not come back |
 | `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
 

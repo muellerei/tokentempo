@@ -84,7 +84,7 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 - **[Fair pace](GLOSSARY.md#fair-pace) and forecast.** The target for now follows your weekly rhythm, and the [forecast](GLOSSARY.md#forecast) is a [blend](GLOSSARY.md#blend) of what earlier weeks still added and how strong this week is so far. A [band](GLOSSARY.md#band) says how sure it is; it narrows with every day until the reset.
 - **Direction in arrow and word, never by color alone.** The [level](GLOSSARY.md#level) of the [factor](GLOSSARY.md#factor): `↗ room to spare`, `→ on pace`, `↘ ease off`, `■ limit reached`.
 - **Weekly limit and, if your plan has one, the 5-hour window.**
-- **Learns from day one.** At the first start it rebuilds a rough rhythm from the last 12 weeks of your session logs (the [cold start](GLOSSARY.md#cold-start)). A week you measured counts more, and a daily [benchmark](GLOSSARY.md#benchmark) replays each rule on your own weeks. [How the forecast improves](docs/forecast.md#how-the-forecast-gets-better-with-every-week).
+- **Learns from day one.** At the first start it rebuilds a rough rhythm from the last 12 weeks of your session logs (the [cold start](GLOSSARY.md#cold-start)), as far as Claude Code still keeps them: it deletes logs after `cleanupPeriodDays`, 30 days by default, and `tokentempo doctor` points that out. A week you measured counts more, and a daily [benchmark](GLOSSARY.md#benchmark) replays each rule on your own weeks. [How the forecast improves](docs/forecast.md#how-the-forecast-gets-better-with-every-week).
 - **A Mac app** with a menu bar item, a window, a Dock badge and notifications, built as a small Tauri shell that only reads what `tokentempo json` returns.
 - **Costs per project, branch and role**, and an estimate of what a feature branch will take from the week (`budget --reserve-like`).
 - **No tokens used.** It runs deterministically and starts no model request.
@@ -138,7 +138,7 @@ Tight week
 - **[MCP server](GLOSSARY.md#mcp-server) (`tokentempo mcp`),** read only: `budget_status`, `costs`, `baseline_compare`, `reserve`, `rhythm` and `guard_stats`. The skill in `skills/tokentempo/` tells agents how to read them.
 - **Guard (`tokentempo guard`),** a PreToolUse hook for the `Agent` tool. It adds a hint or asks, and it asks only for expensive model families (every one except haiku and sonnet, [ADR 0009](docs/adr/0009-expensive-means-every-family-except-haiku-and-sonnet.md)). `tokentempo guard-stats` shows what it did.
 - **Stronger model only with proof.** `upgrade_allowed` stays false until the benchmark has shown the forecast hits on your own weeks ([ADR 0008](docs/adr/0008-upgrading-to-a-stronger-model-needs-proven-accuracy.md)).
-- **`tokentempo doctor`** checks the setup (hook, permission, MCP server, statusline, skill link, budget file, guard log), read only, exit 1 on an error.
+- **`tokentempo doctor`** checks the setup (hook, permission, MCP server, statusline, skill link, budget file, guard log, log retention), read only, exit 1 on an error.
 
 ## What it can reach
 
@@ -183,6 +183,7 @@ Behind the cells: "straight line" means used share divided by the share of the w
 - **macOS only,** 13 or newer; the login item needs `SMAppService`. The core is Python and would run elsewhere, but the app, `setup` and the data sources are written for the Mac.
 - **A Claude subscription used with Claude Code.** The statusline carries the limits only for subscription logins.
 - **The forecast needs weeks.** In the first week it rests on a rough rhythm from your logs. Measured on 8 earlier weeks, the error was 65 to 72 % in hours 1 to 3 of the week and 35 to 49 % in hours 4 to 6; the band says so.
+- **The cold start sees only the logs Claude Code still keeps.** By default it deletes after 30 days (`cleanupPeriodDays`), so a first start reads about 4 of the 12 weeks unless you raise the value; logs already deleted do not come back.
 - **The unofficial endpoint can change.** If it does, the statusline keeps working.
 - **The app is built locally** (Rust and `tauri-cli`), signed ad hoc and not notarized, so macOS shows "unidentified developer" ([ADR 0016](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)).
 - **The guard does not run under OMP,** because its bridge passes on no Agent event.

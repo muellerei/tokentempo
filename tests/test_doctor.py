@@ -22,6 +22,7 @@ from tokentempo import app, doctor, paths  # noqa: E402
 from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
+from tokentempo.sessionlogs import HISTORY_WEEKS  # noqa: E402
 
 FOREIGN = "fremder-inhalt-geheim"
 
@@ -524,6 +525,62 @@ class LogTests(DoctorTestCase):
 
     def test_guard_off_gives_no_restart_warning(self) -> None:
         self.assertEqual(self.check("log", Config(agent_guard_enabled=False))["status"], "ok")
+
+
+class RetentionTests(DoctorTestCase):
+    """``cleanupPeriodDays`` against the weeks the cold start reads."""
+
+    def code(self, value: object = "absent") -> str:
+        self.settings({} if value == "absent" else {"cleanupPeriodDays": value})
+        return self.check("retention")["code"]
+
+    def test_missing_value_is_a_warning(self) -> None:
+        result = self.check("retention")  # no settings.json at all
+        self.assertEqual((result["status"], result["code"]), ("warning", "missing"))
+        self.assertEqual(self.code(), "missing")
+
+    def test_below_the_limit_is_a_warning_with_value_and_weeks(self) -> None:
+        self.assertEqual(self.code(30), "short")
+        detail = self.check("retention")["detail"]
+        self.assertEqual((detail["days"], detail["weeks"]), (30, 4))
+        self.assertEqual(self.code(83), "short")
+
+    def test_exactly_the_history_is_ok(self) -> None:
+        self.assertEqual(self.code(HISTORY_WEEKS * 7), "ok")
+        self.assertEqual(self.check("retention")["status"], "ok")
+
+    def test_above_the_limit_is_ok(self) -> None:
+        self.assertEqual(self.code(90), "ok")
+        self.assertEqual(self.code(100000), "ok")
+
+    def test_no_valid_number_counts_as_missing(self) -> None:
+        for value in ("90", True, False, -5, None, [90], 90.5, {"a": 1}):
+            self.assertEqual(self.code(value), "missing", repr(value))
+
+    def test_broken_settings_json_counts_as_missing(self) -> None:
+        (self.claude / "settings.json").write_text("{kaputt", encoding="utf-8")
+        self.assertEqual(self.check("retention")["code"], "missing")
+
+    def test_texts_in_both_languages_with_the_fix(self) -> None:
+        self.assertIn("retention", doctor.CHECKS)
+        for language, finding, fix in (("de", "30 Tage", "gelöschte"), ("en", "30 days", "deleted")):
+            t = Translator(language)
+            for code, value in (("missing", "absent"), ("short", 30)):
+                self.code(value)
+                item = next(c for c in doctor.localized(doctor.run(self.home, self.now), t)["checks"]
+                            if c["id"] == "retention")
+                self.assertEqual(item["code"], code)
+                self.assertIn(finding, item["message"])
+                self.assertIn(f'"cleanupPeriodDays": {doctor.HISTORY_WEEKS * 7}', item["fix"])
+                self.assertIn(fix, item["fix"])
+                self.assertNotIn("doctor.", item["message"] + item["fix"])
+        self.settings({"cleanupPeriodDays": 90})
+        ok = next(c for c in doctor.localized(doctor.run(self.home, self.now), Translator("en"))["checks"]
+                  if c["id"] == "retention")
+        self.assertNotIn("fix", ok)
+
+    def test_the_check_is_part_of_the_run(self) -> None:
+        self.assertIn("retention", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
 
 
 class ReportTests(DoctorTestCase):

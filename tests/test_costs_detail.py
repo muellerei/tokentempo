@@ -75,7 +75,7 @@ class CostsDetailTests(TempHomeTestCase):
         self.assertNotIn("geheimer", paths.costs_cache_file().read_text())
 
     def test_json_export_has_the_costs(self) -> None:
-        data = json.loads(app.export_json(Config(), self.now))
+        data = json.loads(app.export_json(Config(app_costs=True), self.now))
         self.assertEqual(data["costs"], app.costs_detail(self.now))
         self.assertEqual(data["costs"]["window_days"], 7)
         self.assertEqual(sorted(data["costs"]["main"]["families"]), ["opus", "sonnet"])
@@ -88,8 +88,8 @@ class CostsDetailTests(TempHomeTestCase):
         self.assertIsNone(data["costs"])
 
     def test_json_export_without_costs_keeps_every_other_key(self) -> None:
-        with_costs = json.loads(app.export_json(Config(), self.now))
-        without = json.loads(app.export_json(Config(), self.now, costs=False))
+        with_costs = json.loads(app.export_json(Config(app_costs=True), self.now))
+        without = json.loads(app.export_json(Config(app_costs=True), self.now, costs=False))
         self.assertEqual(list(without), list(with_costs))
         self.assertEqual({k: v for k, v in without.items() if k != "costs"},
                          {k: v for k, v in with_costs.items() if k != "costs"})
@@ -102,11 +102,25 @@ class CostsDetailTests(TempHomeTestCase):
         app.export_json(Config(), self.now, costs=False)
         self.assertFalse(cache.exists())
 
-    def test_json_default_still_has_the_costs(self) -> None:
-        self.assertIsNotNone(json.loads(app.export_json(Config(), self.now))["costs"])
+    def test_json_with_app_costs_has_the_costs(self) -> None:
+        self.assertIsNotNone(json.loads(app.export_json(Config(app_costs=True), self.now))["costs"])
+
+    def test_json_default_has_no_costs_and_skips_the_report(self) -> None:
+        self.assertFalse(Config().app_costs)
+        with mock.patch("tokentempo.app.costs_detail") as spy:
+            data = json.loads(app.export_json(Config(), self.now))
+        self.assertEqual(spy.call_count, 0)
+        self.assertIn("costs", data)
+        self.assertIsNone(data["costs"])
+
+    def test_json_with_app_costs_and_costs_false_has_no_costs(self) -> None:
+        with mock.patch("tokentempo.app.costs_detail") as spy:
+            data = json.loads(app.export_json(Config(app_costs=True), self.now, costs=False))
+        self.assertEqual(spy.call_count, 0)
+        self.assertIsNone(data["costs"])
 
     def test_json_export_costs_is_null_when_the_report_fails(self) -> None:
         with mock.patch("tokentempo.costs.report", side_effect=OSError("unreadable")):
-            data = json.loads(app.export_json(Config(), self.now))
+            data = json.loads(app.export_json(Config(app_costs=True), self.now))
         self.assertIn("costs", data)
         self.assertIsNone(data["costs"])

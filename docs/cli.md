@@ -7,7 +7,7 @@ command shows its options with `--help`.
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
-| `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`); including `guard_stats` (guard) and `costs` (costs) |
+| `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`, as without the setting `app_costs`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
 | `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
@@ -384,7 +384,7 @@ the same object as `costs --json --days 7 --limit 5` (schema above, with `featur
 `roles_total`/`roles_omitted` for what the cut leaves out). It is the report the app window shows in its section "Costs", with the same sums (project path, branch, role, model family, tokens, no message text). The
 report lives for 15 minutes in `costs-cache.json`; within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If the report fails (histories or cache not readable or writable),
-`"costs": null` appears. `json --no-costs` does not build or read the report at all and always gives
+`"costs": null` appears. Without `app_costs true` (default `false`, `tokentempo config app_costs true`) the report is not built either and `costs` is always `null`. `json --no-costs` does not build or read the report at all and always gives
 `"costs": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
 hidden, because only the window shows the costs. Measured on a copy of the real data: cold cache 3.4 to 6.2 s, warm cache 0.06 s per call.
 

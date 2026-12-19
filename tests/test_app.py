@@ -454,7 +454,7 @@ class JsonContractTests(TempHomeTestCase):
         self.addCleanup(patcher.stop)
 
     def export(self) -> dict:
-        return json.loads(app.export_json(Config(), self.now))
+        return json.loads(app.export_json(Config(app_costs=True), self.now))
 
     def exports(self) -> "list[dict]":
         """An export with own weekly history (rhythm without `source`) and one with logs only (with `source`)."""

@@ -43,6 +43,7 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `agent_min_confidence` | below this [confidence](../GLOSSARY.md#confidence) (0 to 1) the budget does not influence the model choice | `0.5` |
 | `agent_max_accuracy_error` | upgrade only if the [accuracy](../GLOSSARY.md#accuracy) (`accuracy`) is at most this many percentage points (0 to 100) | `10.0` |
 | `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
+| `app_costs` | show the costs section in the Mac app; off, `json` does not compute the costs at all (`costs` is `null`) | `false` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
 comma-separated, `none` empties them.

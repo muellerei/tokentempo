@@ -56,10 +56,12 @@ def parse_timestamp(value: Any) -> Optional[int]:
     return None
 
 
-def _window(name: str, used: Any, resets_at: Any) -> Optional[Window]:
+def _window(name: str, used: Any, resets_at: Any, now: float) -> Optional[Window]:
     reset = parse_timestamp(resets_at)
     if reset is None or used is None or isinstance(used, bool):
         return None
+    if reset <= now:
+        return None  # a past reset says nothing about the current window; an idle session can still report one
     try:
         used_pct = float(used)
     except (TypeError, ValueError):
@@ -75,6 +77,7 @@ def parse_statusline(payload: Any, now: Optional[float] = None) -> Optional[Snap
     """
     if not isinstance(payload, dict):
         return None
+    current = now if now is not None else time.time()
     limits = payload.get("rate_limits")
     if not isinstance(limits, dict):
         return None
@@ -82,12 +85,12 @@ def parse_statusline(payload: Any, now: Optional[float] = None) -> Optional[Snap
     for name in (FIVE_HOUR, SEVEN_DAY):
         raw = limits.get(name)
         if isinstance(raw, dict):
-            window = _window(name, raw.get("used_percentage"), raw.get("resets_at"))
+            window = _window(name, raw.get("used_percentage"), raw.get("resets_at"), current)
             if window:
                 windows[name] = window
     if not windows:
         return None
-    return Snapshot(observed_at=int(now if now is not None else time.time()),
+    return Snapshot(observed_at=int(current),
                     source=SOURCE_STATUSLINE, windows=windows)
 
 
@@ -95,16 +98,17 @@ def parse_usage_response(payload: Any, now: Optional[float] = None) -> Snapshot:
     """Parse the response of the OAuth usage endpoint."""
     if not isinstance(payload, dict):
         raise SourceError("unexpected usage response")
+    current = now if now is not None else time.time()
     windows: Dict[str, Window] = {}
     for name in (FIVE_HOUR, SEVEN_DAY):
         raw = payload.get(name)
         if isinstance(raw, dict):
-            window = _window(name, raw.get("utilization"), raw.get("resets_at"))
+            window = _window(name, raw.get("utilization"), raw.get("resets_at"), current)
             if window:
                 windows[name] = window
     if not windows:
         raise SourceError("usage response contains no known windows")
-    return Snapshot(observed_at=int(now if now is not None else time.time()),
+    return Snapshot(observed_at=int(current),
                     source=SOURCE_API, windows=windows)
 
 
@@ -124,11 +128,10 @@ def read_shared_cache(candidates: Iterable[str], now: float, max_age_seconds: fl
             if now - mtime > max_age_seconds or not path.is_file():
                 continue
             payload = json.loads(path.read_text(encoding="utf-8"))
-            snapshot = parse_usage_response(payload, now=min(mtime, now))
+            snapshot = parse_usage_response(payload, now=now)  # drops windows that have already reset
+            snapshot.observed_at = int(min(mtime, now))
         except (OSError, ValueError, SourceError):
             continue
-        if not snapshot.active_windows(now):
-            continue  # every window already reset: stale content
         snapshot.source = SOURCE_SHARED_CACHE
         if best is None or snapshot.observed_at > best.observed_at:
             best = snapshot

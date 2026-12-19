@@ -31,7 +31,19 @@ class StatuslineTests(unittest.TestCase):
 
     def test_weekly_only(self) -> None:
         payload = {"rate_limits": {"seven_day": {"used_percentage": 10, "resets_at": 1738800000}}}
-        self.assertEqual(set(parse_statusline(payload).windows), {"seven_day"})
+        self.assertEqual(set(parse_statusline(payload, now=1738700000).windows), {"seven_day"})
+
+    def test_expired_window_is_dropped_and_valid_one_stays(self) -> None:
+        payload = {"rate_limits": {
+            "five_hour": {"used_percentage": 80, "resets_at": 1738420000},
+            "seven_day": {"used_percentage": 41, "resets_at": 1738800000},
+        }}
+        snap = parse_statusline(payload, now=1738420000)   # reset exactly now counts as expired
+        self.assertEqual(set(snap.windows), {"seven_day"})
+
+    def test_only_expired_windows_means_no_data(self) -> None:
+        payload = {"rate_limits": {"seven_day": {"used_percentage": 80, "resets_at": 1738400000}}}
+        self.assertIsNone(parse_statusline(payload, now=1738420000))
 
     def test_missing_rate_limits(self) -> None:
         self.assertIsNone(parse_statusline({"model": {"id": "x"}}))
@@ -44,13 +56,39 @@ class UsageResponseTests(unittest.TestCase):
         payload = {"five_hour": None,
                    "seven_day": {"utilization": 74.0, "resets_at": "2026-12-01T08:00:00Z"},
                    "seven_day_omelette": {"utilization": 7}}
-        snap = parse_usage_response(payload)
+        snap = parse_usage_response(payload, now=1796000000)
         self.assertEqual(set(snap.windows), {"seven_day"})
         self.assertEqual(snap.source, "api")
+
+    def test_expired_window_is_dropped_and_valid_one_stays(self) -> None:
+        payload = {"five_hour": {"utilization": 90, "resets_at": 1738420000},
+                   "seven_day": {"utilization": 10, "resets_at": 1738800000}}
+        snap = parse_usage_response(payload, now=1738420000)
+        self.assertEqual(set(snap.windows), {"seven_day"})
+
+    def test_only_expired_windows_is_an_error(self) -> None:
+        with self.assertRaises(SourceError):
+            parse_usage_response({"seven_day": {"utilization": 90, "resets_at": 1738400000}}, now=1738420000)
 
     def test_empty(self) -> None:
         with self.assertRaises(SourceError):
             parse_usage_response({"five_hour": None})
+
+
+class SharedCacheTests(TempHomeTestCase):
+    def test_expired_window_in_cache_is_dropped_and_valid_one_stays(self) -> None:
+        import json
+        import os
+        from pathlib import Path
+        from tokentempo.sources import read_shared_cache
+        now = 1796000000
+        path = Path(os.environ["TOKENTEMPO_HOME"]) / "other.json"
+        path.write_text(json.dumps({"five_hour": {"utilization": 90, "resets_at": now - 10},
+                                    "seven_day": {"utilization": 10, "resets_at": now + 86400}}))
+        os.utime(path, (now - 60, now - 60))
+        snap = read_shared_cache([str(path)], now, 1800)
+        self.assertEqual(set(snap.windows), {"seven_day"})
+        self.assertEqual(snap.observed_at, now - 60)
 
 
 class PlanTests(unittest.TestCase):

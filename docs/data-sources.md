@@ -14,7 +14,8 @@ Principle: **local first, network only as a rare last resort, no duplicate queri
 ### Who wins on a conflict?
 
 - **Same window** (reset time ±15 min): the **higher** value. Usage only rises within a window; lower values come from idle sessions or rounding.
-- **New window** (later reset time): the **newer** value, even if it is lower.
+- **New window** (reset time differs by more than 15 min): the **newer** value, even if it is lower.
+- **Expired window** (reset time not in the future): discarded on reading, whichever source it comes from. If no window is left, the reading counts as one without limits and the stored value stays.
 - **Big drop** (≥ 10 points, same reset time, e.g. an early reset): counts only once a second report confirms it ≥ 60 s later.
 - The source shown is the report that arrived last.
 
@@ -35,13 +36,13 @@ The statusline is the main source.
 
 ### Several sessions
 
-Every Claude Code session reports the values from its own last answer. A session that has been idle for a while therefore sends older, lower values. Rule (taken as an idea from Pace): **Within a window usage only rises.** A lower value with the same reset time (±15 min) is ignored. A drop of 10 points or more (early reset) counts only once a second report at least 60 seconds later confirms it.
+Every Claude Code session reports the values from its own last answer. A session that has been idle for a while therefore sends older, lower values. Rule (taken as an idea from Pace): **Within a window usage only rises.** A lower value with the same reset time (±15 min) is ignored. A window whose reset time has already passed is not taken over either: an idle session that still reports the old week cannot overwrite the new one. A drop of 10 points or more (early reset) counts only once a second report at least 60 seconds later confirms it.
 
 ## Rank 2: cache of other scripts
 
 - Docking point: If another statusline already queries the usage endpoint and stores the answer in a file, you enter that file in `shared_caches` (`tokentempo config shared_caches <path>`, several paths separated by commas). The default is the empty list. tokentempo only reads, never writes.
 - The raw answer of the usage endpoint is expected as JSON: per window `five_hour` and `seven_day` with `utilization` and `resets_at`.
-- The measurement time is the file's modification time. Files older than `stale_after_minutes` (30 min), unknown content or windows that have already expired are ignored. With several files the freshest wins.
+- The measurement time is the file's modification time. Files older than `stale_after_minutes` (30 min) and unknown content are ignored; windows that have already expired are dropped like for every source. With several files the freshest wins.
 - Note: Some scripts also reset the modification time when the query failed (`touch`). The cache then looks fresher than it is; because of the "higher value wins" rule this does no harm.
 
 ## Rank 3: usage endpoint (off)

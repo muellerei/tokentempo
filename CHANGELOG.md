@@ -10,6 +10,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
+- Ignore a reading whose reset has already passed, so an idle session can no longer overwrite the new week and skew the forecast and the guard.
 - Preserve legacy statusline ownership through partial or failed setup so teardown can remove the old command.
 - Allow guard setup when Claude Code's settings contain `"hooks": null`.
 - Prevent a collector from restoring the Homebrew fallback copy after teardown.

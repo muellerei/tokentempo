@@ -48,6 +48,25 @@ class StatuslineHookTests(TempHomeTestCase):
         self.assertEqual(len(Store(paths.database_file()).samples("seven_day")), 1)
 
 
+    def test_expired_reading_cannot_overwrite_the_new_week(self) -> None:
+        now = time.time()
+        resets = int(now + WEEK - 3600)
+        config = Config(language="en")
+        app.handle_statusline(statusline_payload(3, resets), config, now)
+        app.handle_statusline(statusline_payload(80, int(now - 3600)), config, now + 60)   # idle session, old week
+        self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 3)
+        out = app.handle_statusline(statusline_payload(4, resets), config, now + 120)
+        self.assertNotIn("brake", out)
+        forecast = json.loads(app.export_json(config, now + 120, costs=False))["week"]
+
+        paths.state_file().unlink()
+        paths.database_file().unlink()
+        app.handle_statusline(statusline_payload(3, resets), config, now)
+        app.handle_statusline(statusline_payload(4, resets), config, now + 120)
+        reference = json.loads(app.export_json(config, now + 120, costs=False))["week"]
+        self.assertEqual((forecast["status"], forecast["point"]), (reference["status"], reference["point"]))
+        self.assertNotIn(80.0, [s[1] for s in Store(paths.database_file()).samples("seven_day")])
+
     def test_idle_session_cannot_lower_the_value(self) -> None:
         now = time.time()
         resets = int(now + WEEK / 2)

@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app hides its cost section by default. `tokentempo config app_costs true` shows it again. With the setting off, `tokentempo json` skips the cost report (3 to 6 s on a cold cache). `tokentempo costs` and the MCP tool `costs` are unchanged.
+
 ### Fixed
 
 - Preserve legacy statusline ownership through partial or failed setup so teardown can remove the old command.

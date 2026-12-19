@@ -69,7 +69,7 @@ Details, options and troubleshooting: [docs/installation.md](docs/installation.m
 
 A limit that resets every week is a pace problem, and a number without a pace is hard to read. I found two things missing in the tools I looked at (compared [below](#how-it-differs)): a forecast that follows how you work, and a way for the agents you start to see the budget before they spend it.
 
-A straight line from 0 to 100 % ignores that most people do not work on Saturday. Measured on 8 earlier weeks, the straight line was off by 64 to 76 % against the final value ([ADR 0003](docs/adr/0003-the-plan-follows-a-learned-weekly-rhythm.md)). The learned [rhythm](GLOSSARY.md#rhythm) takes that into account.
+A straight line from 0 to 100 % ignores that most people do not work on Saturday. Measured on 8 earlier weeks of one account, the straight line was off by 64 to 76 % against the final value ([ADR 0003](docs/adr/0003-the-plan-follows-a-learned-weekly-rhythm.md)). The learned [rhythm](GLOSSARY.md#rhythm) takes that into account.
 
 **Built to be safe**
 
@@ -182,7 +182,7 @@ Behind the cells: "straight line" means used share divided by the share of the w
 
 - **macOS only,** 13 or newer; the login item needs `SMAppService`. The core is Python and would run elsewhere, but the app, `setup` and the data sources are written for the Mac.
 - **A Claude subscription used with Claude Code.** The statusline carries the limits only for subscription logins.
-- **The forecast needs weeks.** In the first week it rests on a rough rhythm from your logs. Measured on 8 earlier weeks, the error was 65 to 72 % in hours 1 to 3 of the week and 35 to 49 % in hours 4 to 6; the band says so.
+- **The forecast needs weeks.** In the first week it rests on a rough rhythm from your logs. Measured on 8 earlier weeks of one account, the error was 65 to 72 % in hours 1 to 3 of the week and 35 to 49 % in hours 4 to 6; the band says so.
 - **The cold start sees only the logs Claude Code still keeps.** By default it deletes after 30 days (`cleanupPeriodDays`), so a first start reads about 4 of the 12 weeks unless you raise the value; logs already deleted do not come back.
 - **The unofficial endpoint can change.** If it does, the statusline keeps working.
 - **The app is built locally** (Rust and `tauri-cli`), signed ad hoc and not notarized, so macOS shows "unidentified developer" ([ADR 0016](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)).
@@ -215,7 +215,7 @@ The decisions behind it, most of them out of a defect or a measurement. Each is 
 
 - [Statusline first, endpoint opt-in](docs/adr/0001-statusline-is-the-main-source-the-usage-endpoint-is-opt-in.md): the statusline is official and free, but whole percent and about a point behind; the endpoint costs a request per poll and a token.
 - [The `/usage` fallback was removed](docs/adr/0002-the-usage-fallback-was-removed.md): measured with Claude Code 2.1.337, print mode returns no percentages, and of 73 stored samples none came through it.
-- [A learned weekly rhythm](docs/adr/0003-the-plan-follows-a-learned-weekly-rhythm.md): the straight line was off by 64 to 76 % on 8 weeks.
+- [A learned weekly rhythm](docs/adr/0003-the-plan-follows-a-learned-weekly-rhythm.md): the straight line was off by 64 to 76 % on 8 weeks of one account.
 - [The week end is a blend](docs/adr/0004-the-week-end-is-forecast-from-a-blend.md): mean error 15.9 % against 27.2 % for the share alone and 52.0 % for the amount alone, on ten log weeks.
 - [The band narrows by days](docs/adr/0005-the-band-narrows-by-days-until-the-reset.md): widths from earlier weeks at the same hour rested on 2 to 7 weeks each, too thin.
 - [`reserve-like` estimates despite no model split](docs/adr/0006-reserve-like-estimates-despite-no-model-split.md): a missing split hits both sides alike, and the result is always labelled an estimate.

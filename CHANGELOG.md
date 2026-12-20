@@ -15,6 +15,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 ### Fixed
 
 - `tokentempo doctor` now warns when the wrapper `bin/tokentempo` in the data folder is missing or not executable. Before, the statusline stayed empty while `doctor` reported everything in order.
+- `tokentempo teardown` without `--purge` no longer claims to keep an app or a data folder that is not there. Without `~/Applications/TokenTempo.app` the line now reads `app: skipped (no app installed)`, without a data folder `data: skipped (no data folder)`; before, both said `kept <path>, --purge removes it`, for example on a fresh machine without the app.
 
 ## [0.3.0] - 2026-12-20
 

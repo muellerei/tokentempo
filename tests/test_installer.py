@@ -895,7 +895,6 @@ class TeardownTest(InstallerTestCase):
         self.assertTrue((self.lay.data / "history.sqlite3").exists())
         text = "\n".join(x.text for x in result.lines)
         self.assertIn(str(self.lay.data), text)
-        self.assertIn(str(self.lay.bundle), text)
 
     def test_a_foreign_statusline_with_tokentempo_in_its_command_is_kept(self) -> None:
         self.setup()
@@ -932,6 +931,17 @@ class TeardownTest(InstallerTestCase):
         self.assertEqual(again.code, 0)
         self.assertTrue(all(x.status in ("unchanged", "skipped") for x in again.lines if x.label),
                         [x.text for x in again.lines])
+
+    def test_teardown_names_only_an_app_and_a_data_folder_that_exist_as_kept(self) -> None:
+        empty = {x.label: x.text for x in self.teardown().lines if x.label}
+        self.assertEqual((empty["app"], empty["data"]),
+                         ("app: skipped (no app installed)", "data: skipped (no data folder)"))
+        self.setup()
+        self.lay.bundle.mkdir(parents=True)
+        kept = {x.label: x.text for x in self.teardown().lines if x.label}
+        self.assertEqual((kept["app"], kept["data"]),
+                         (f"app: skipped (kept {self.lay.bundle}, --purge removes it)",
+                          f"data: skipped (kept {self.lay.data}, --purge removes it)"))
 
     def test_purge_removes_data_the_app_and_its_folders(self) -> None:
         self.setup()

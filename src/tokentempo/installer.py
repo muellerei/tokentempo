@@ -775,6 +775,8 @@ def _teardown_steps(lay: Layout, purge: bool, dry_run: bool, runner: Runner, sle
         lines += [_remove("app data", folder, dry_run) for folder in lay.app_folders]
         lines.append(_remove("data", lay.data, dry_run))
     else:
-        lines.append(Line("app", "skipped", f"kept {lay.bundle}, --purge removes it"))
-        lines.append(Line("data", "skipped", f"kept {lay.data}, --purge removes it"))
+        lines.append(Line("app", "skipped", f"kept {lay.bundle}, --purge removes it"
+                          if os.path.lexists(lay.bundle) else "no app installed"))
+        lines.append(Line("data", "skipped", f"kept {lay.data}, --purge removes it"
+                          if os.path.lexists(lay.data) else "no data folder"))
     return lines

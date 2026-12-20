@@ -9,7 +9,7 @@ from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STAT
                                    WeekHistory, blend, error_for_day, forecast_linear, forecast_week, pace_factor,
                                    status_for, typical_estimated, typical_level, week_levels,
                                    week_levels_sourced)
-from tokentempo.forecast import _interp, measured_weeks
+from tokentempo.forecast import MAX_BLEND_WEEKS, _interp, measured_weeks
 from tokentempo.forecast import KnownPast, _backtest_errors
 from tokentempo import forecast as forecast_module, forecasts, paths
 from tokentempo.jsonio import write_json_atomic
@@ -291,6 +291,15 @@ class WeekForecastTests(unittest.TestCase):
                 self.assertIsNotNone(expected)
                 self.assertAlmostEqual(fc.typical_now, expected, places=6)
                 self.assertAlmostEqual(fc.typical_now, sum(_interp(w, 84) for w in levels) / len(levels), places=6)
+
+    def test_typical_weeks_counts_the_weeks_behind_typical_now(self) -> None:
+        now = RESET - WEEK / 2
+        window = Window("seven_day", 45.0, RESET)
+        for mids in ((40.0, 60.0), (25.0, 50.0, 100.0), (30.0,) * (MAX_BLEND_WEEKS + 2)):
+            with self.subTest(weeks=len(mids)):
+                fc = forecast_week(window, self._history(0, mids), now)
+                self.assertEqual(fc.typical_weeks, min(len(mids), MAX_BLEND_WEEKS))
+        self.assertIsNone(forecast_week(window, [], now).typical_weeks)
 
     def test_typical_now_is_marked_estimated_only_when_a_week_did_not_measure_this_hour(self) -> None:
         now = RESET - WEEK / 2

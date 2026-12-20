@@ -392,6 +392,16 @@ class OutputTests(TempHomeTestCase):
         week = json.loads(app.export_json(Config(), now))["week"]
         self.assertIs(week["typical_now_estimated"], False)
 
+    def test_json_carries_typical_weeks_with_typical_now(self) -> None:
+        now = time.time()
+        app.save_snapshot(Snapshot(int(now), "statusline", {"seven_day": Window("seven_day", 40, int(now + WEEK / 2)),
+                                                            "five_hour": Window("five_hour", 20, int(now + 3600))}), None)
+        data = json.loads(app.export_json(Config(), now))
+        self.assertIn("typical_weeks", data["week"])
+        self.assertIn("typical_weeks", data["five"])
+        self.assertEqual(data["week"]["typical_weeks"] is None, data["week"]["typical_now"] is None)
+        self.assertIsNone(data["five"]["typical_weeks"])
+
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
 

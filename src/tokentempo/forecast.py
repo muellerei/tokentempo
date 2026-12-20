@@ -102,6 +102,7 @@ class Forecast:
     pace_avg_24h: Optional[float] = None
     typical_now: Optional[float] = None
     typical_now_estimated: bool = False  # a week behind typical_now has no measurement at this hour
+    typical_weeks: Optional[int] = None  # how many weeks typical_now is the mean of; None without typical_now
     accuracy: Optional[float] = None
     weeks_of_history: int = 0
     confidence: float = 0.0  # 0..1, grows with every learned week
@@ -680,6 +681,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.point = result.curve[-1][1]
 
     result.typical_now = typical_level(past_levels, now_h)
+    result.typical_weeks = len(past_levels) if result.typical_now is not None else None
     result.typical_now_estimated = result.typical_now is not None and typical_estimated(sourced_levels, now_h)
     result.accuracy = _backtest(known)
     if result.accuracy is not None:

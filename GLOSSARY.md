@@ -92,7 +92,7 @@ _Avoid_: proportion
 The benchmark candidate that adds the typical rest to the usage so far and ignores how this week runs (the blend with beta 0).
 
 <a id="typical-level"></a>**typical level**:
-The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that a week behind it was not measured at that hour.
+The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that a week behind it was not measured at that hour, `typical_weeks` over how many weeks it is the mean.
 _Avoid_: usual, typical share
 
 <a id="fair-pace"></a>**fair pace**:
@@ -120,7 +120,7 @@ A past window with at least one sample of its own; its end is its last measureme
 _Avoid_: observed week, real week
 
 <a id="log-week"></a>**log week**:
-A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**. At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week (`LOG_WEEK_WEIGHT`). Its end appears in `estimated_weeks`.
+A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**. At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week in the **rhythm** (`LOG_WEEK_WEIGHT`); the **typical level** and the **blend** count it like a measured week. Its end appears in `estimated_weeks`.
 _Avoid_: estimated week (the list name only)
 
 <a id="k"></a>**k**:

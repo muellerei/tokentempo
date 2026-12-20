@@ -48,6 +48,13 @@ class DoctorTestCase(TempHomeTestCase):
         self.binary.write_text("#!/bin/sh\n")
         self.binary.chmod(0o755)
 
+    def plain_wrapper(self) -> None:
+        from tokentempo import installer
+        wrapper = installer.layout(self.home).wrapper
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text("#!/bin/sh\n")
+        wrapper.chmod(0o755)
+
     def settings(self, data: dict) -> None:
         (self.claude / "settings.json").write_text(json.dumps(data), encoding="utf-8")
 
@@ -133,6 +140,7 @@ class InstallRecordTests(DoctorTestCase):
 
     def test_with_a_record_it_is_ok_and_names_the_origin(self) -> None:
         (paths.data_dir() / "install.json").write_text(json.dumps({"version": 1, "origin": "clone"}))
+        self.plain_wrapper()
         result = self.check("install")
         self.assertEqual((result["status"], result["detail"]["origin"]), ("ok", "clone"))
 
@@ -159,6 +167,7 @@ class InstallOriginTests(DoctorTestCase):
             (base / "src/tokentempo/mod.py").write_text("X = 1\n")
 
     def record(self, origin: str = "homebrew") -> None:
+        self.plain_wrapper()
         (paths.data_dir() / "install.json").write_text(json.dumps(
             {"version": 1, "origin": origin, "origin_path": str(self.origin)}))
 
@@ -276,6 +285,7 @@ class InstallPythonTests(DoctorTestCase):
         lay = installer.layout(self.home)
         lay.wrapper.parent.mkdir(parents=True, exist_ok=True)
         lay.wrapper.write_text(installer.wrapper_text(lay, pythons))
+        os.chmod(lay.wrapper, 0o755)
 
     def test_the_remembered_python_is_there_and_named(self) -> None:
         first = self.python("python3")
@@ -331,13 +341,35 @@ class InstallPythonTests(DoctorTestCase):
         result = self.check("install")
         self.assertEqual((result["code"], result["detail"]["python"]), ("ok", odd))
 
-    def test_without_a_wrapper_or_without_a_loop_line_nothing_is_said_about_python(self) -> None:
+    def test_a_missing_or_stiff_wrapper_is_a_warning_with_its_path(self) -> None:
+        from tokentempo import installer
+        lay = installer.layout(self.home)
+        self.record()
+        result = self.check("install")
+        self.assertEqual((result["status"], result["code"]), ("warning", "wrapper_missing"))
+        self.assertEqual(result["detail"]["wrapper"], str(lay.wrapper))
+        lay.wrapper.parent.mkdir(parents=True, exist_ok=True)
+        lay.wrapper.write_text("#!/bin/sh\n")
+        os.chmod(lay.wrapper, 0o644)
+        self.assertEqual(self.check("install")["code"], "wrapper_missing")
+        os.chmod(lay.wrapper, 0o755)
+        self.assertEqual(self.check("install")["code"], "ok")
+
+    def test_without_an_install_record_a_missing_wrapper_stays_missing(self) -> None:
+        self.assertEqual(self.check("install")["code"], "missing")
+
+    def test_a_missing_wrapper_comes_before_no_python(self) -> None:
+        self.record(python=self.python("gone", present=False), origin="homebrew",
+                    origin_path=str(Path(self._tmp.name) / "nowhere"))
+        self.assertEqual(self.check("install")["code"], "wrapper_missing")
+
+    def test_without_a_loop_line_nothing_is_said_about_python(self) -> None:
         self.record(python=self.python("gone", present=False))
-        self.assertEqual(self.check("install")["code"], "ok")  # no wrapper
         from tokentempo import installer
         lay = installer.layout(self.home)
         lay.wrapper.parent.mkdir(parents=True, exist_ok=True)
         lay.wrapper.write_text("#!/bin/sh\nexec python3 /x/cli.py \"$@\"\n")  # before 0.2.0
+        os.chmod(lay.wrapper, 0o755)
         result = self.check("install")
         self.assertEqual((result["code"], result["detail"]["python"]), ("ok", ""))
         lay.wrapper.write_bytes(b"\xff\xfe\x00for PY in")  # not text
@@ -356,8 +388,9 @@ class InstallPythonTests(DoctorTestCase):
         for lang in ("de", "en"):
             t = Translator(lang)
             for key in ("doctor.install.ok.python", "doctor.install.python_missing", "doctor.install.python_missing.fix",
-                        "doctor.install.no_python", "doctor.install.no_python.fix"):
-                self.assertNotEqual(t(key, origin="o", core="c", python="p", remembered="r"), key, (lang, key))
+                        "doctor.install.no_python", "doctor.install.no_python.fix",
+                        "doctor.install.wrapper_missing", "doctor.install.wrapper_missing.fix"):
+                self.assertNotEqual(t(key, origin="o", core="c", python="p", remembered="r", wrapper="w"), key, (lang, key))
         first = self.python("python3")
         self.record(python=first)
         self.wrapper(first)

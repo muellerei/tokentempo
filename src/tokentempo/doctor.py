@@ -38,7 +38,8 @@ CODES: Dict[str, Dict[str, str]] = {
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
-    "install": {"ok": OK, "missing": WARNING, "origin_removed": WARNING, "copy_stale": WARNING,
+    "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
+                "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
 }
 CHECKS = tuple(CODES)
@@ -214,7 +215,10 @@ def check_install(ctx: Context) -> Dict[str, Any]:
     record = read_json(paths.data_dir() / "install.json", default=None)
     if not isinstance(record, dict):
         return _result("install", "missing")
-    candidates = _wrapper_pythons(layout(ctx.home).wrapper)
+    wrapper = layout(ctx.home).wrapper
+    if not _runnable(str(wrapper)):  # without the wrapper the statusline shows nothing, whatever else is fine
+        return _result("install", "wrapper_missing", wrapper=str(wrapper))
+    candidates = _wrapper_pythons(wrapper)
     chosen = next((p for p in candidates if _runnable(p)), "") if candidates else ""
     remembered = record.get("python")
     origin = record.get("origin")

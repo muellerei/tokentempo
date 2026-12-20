@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- `tokentempo doctor` now warns when the wrapper `bin/tokentempo` in the data folder is missing or not executable. Before, the statusline stayed empty while `doctor` reported everything in order.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

@@ -100,6 +100,40 @@ class ReportTests(StatsTestCase):
         self.assertEqual(costs.check_days(3650), 3650)
 
 
+class PeriodTests(StatsTestCase):
+    """A period from start to end counts half open (`start <= ts < end`); `days` keeps its filter."""
+
+    def test_the_start_counts_and_the_end_does_not(self) -> None:
+        start = int(self.now) - 5 * DAY
+        self.log({**self.start(), "ts": start - 1}, {**self.start(), "ts": start},
+                 {**self.start(), "ts": start + DAY}, {**self.start(), "ts": start + 2 * DAY})
+        data = guardstats.report(self.now, period=(start, start + 2 * DAY))
+        self.assertEqual(data["starts"], 2)
+        self.assertEqual(data["oldest_ts"], start)
+        self.assertEqual(guardstats.report(self.now, period=(start - 1, start + 2 * DAY))["starts"], 3)
+
+    def test_an_entry_on_the_boundary_counts_only_in_the_later_of_two_periods(self) -> None:
+        edge = int(self.now) - 3 * DAY
+        self.log({**self.start(), "ts": edge - 1}, {**self.start(), "ts": edge})
+        earlier = guardstats.report(self.now, period=(edge - 7 * DAY, edge))
+        later = guardstats.report(self.now, period=(edge, int(self.now)))
+        self.assertEqual((earlier["starts"], earlier["oldest_ts"]), (1, edge - 1))
+        self.assertEqual((later["starts"], later["oldest_ts"]), (1, edge))
+
+    def test_window_days_is_the_length_of_the_period(self) -> None:
+        start = int(self.now) - 5 * DAY
+        self.assertEqual(guardstats.report(self.now, period=(start, start + 3.5 * DAY))["window_days"], 3.5)
+
+    def test_an_invalid_period_raises(self) -> None:
+        for period in ((5, 5), (6, 5), (True, 5), (None, 5)):
+            with self.subTest(period=period), self.assertRaises(ValueError):
+                guardstats.report(self.now, period=period)
+
+    def test_days_still_counts_an_entry_in_the_future_never_and_the_end_inclusive(self) -> None:
+        self.log({**self.start(), "ts": self.now}, {**self.start(), "ts": self.now + 5})
+        self.assertEqual(guardstats.report(now=self.now)["starts"], 1)
+
+
 class AppOutputTests(StatsTestCase):
     def test_json_is_the_report_and_validates(self) -> None:
         self.log(self.start())
@@ -151,5 +185,6 @@ class AppOutputTests(StatsTestCase):
     def test_json_export_carries_guard_stats_also_without_snapshot(self) -> None:
         self.log(self.start(decision="hint"))
         data = json.loads(app.export_json(Config(), self.now))
-        self.assertEqual(data["guard_stats"], guardstats.report(now=self.now))
+        self.assertEqual(data["guard_stats"], {**guardstats.report(now=self.now), "since": int(self.now - 7 * DAY),
+                                               "until": int(self.now), "basis": "last_7_days"})
         self.assertEqual(data["guard_stats"]["decisions"]["hint"], 1)

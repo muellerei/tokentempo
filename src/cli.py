@@ -83,7 +83,7 @@ def main(argv: "list[str] | None" = None) -> int:
     collect = command("collect", "Run one background collector cycle (started by launchd).")
     collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
     json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
-    json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost report (\"costs\" is null)")
+    json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost reports (\"costs\" and \"costs_previous\" are null)")
     boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
     boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
     config = command("config", "Change a setting in config.json (see docs/settings.md).")

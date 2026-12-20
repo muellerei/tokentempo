@@ -91,7 +91,7 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 
 ![The tokentempo window: weekly limit with the bar, the course of the week with the band, daily budget and pace](docs/images/app.png)
 
-*The app with synthetic sample data. The window shows more below the cut: the 5-hour window, previous weeks and an hour-by-weekday heat map.*
+*The app with synthetic sample data. The window shows more below the cut: the 5-hour window, previous weeks and an hour-by-weekday heat map; costs and guard appear after you switch them on in the settings.*
 
 ## What it does not do
 

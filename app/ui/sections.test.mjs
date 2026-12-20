@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
-const helpers = ["txt", "TP", "word", "esc", "fmt", "int", "share", "spanText", "finite", "isObj"].map(name => {
+const helpers = ["txt", "TP", "word", "esc", "fmt", "int", "share", "spanText", "sinceWeek", "when", "finite", "isObj"].map(name => {
   const m = html.match(new RegExp(`^ *const ${name} = .*;$`, "m"));
   assert.ok(m, `helper ${name} not found in index.html`);
   return m[0];
@@ -120,4 +120,337 @@ test("guard and costs in English", () => {
   assert.match(english.costsSection(costs()), /app \/ no feature/);
   assert.match(english.costsSection(costs()), /<td class="wrap">unknown<\/td>/);
   assert.match(english.costsSection(costs()), /Last 7 days: <span class="num">312,000,000<\/span> weighted tokens/);
+});
+
+// Period in the headings: the core names it (since/until/basis), the page only formats it.
+const SINCE = 1795617680;
+const local = lang => {
+  const d = new Date(SINCE * 1000);
+  const day = (lang === "de" ? ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])[d.getDay()];
+  return `${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const weekForm = { since: SINCE, until: SINCE + 295000, basis: "week", window_days: 3.414 };
+const sevenForm = { since: 1795000000, until: 1795604800, basis: "last_7_days", window_days: 7 };
+
+test("heading for basis week names the start in words, German and English", () => {
+  assert.match(guardSection(guard(weekForm)), new RegExp(`Bremse: 11 Subagent-Starts seit ${local("de")}`));
+  assert.match(costsSection(costs(weekForm)), new RegExp(`Seit ${local("de")}: <span class="num">312\\.000\\.000</span> gewichtete Tokens`));
+  assert.match(english.guardSection(guard(weekForm)), new RegExp(`Guard: 11 subagent starts since ${local("en")}`));
+  assert.match(english.costsSection(costs(weekForm)), new RegExp(`Since ${local("en")}: <span class="num">312,000,000</span> weighted tokens`));
+  assert.doesNotMatch(costsSection(costs(weekForm)), /Letzte/);
+});
+
+test("heading for basis week also names the start in the empty notes", () => {
+  assert.match(guardSection(guard({ ...weekForm, starts: 0 })), new RegExp(`Keine Starts seit ${local("de")} protokolliert`));
+  assert.match(costsSection(costs({ ...weekForm, total_weighted: 0 })), new RegExp(`Keine Kosten seit ${local("de")}`));
+});
+
+test("heading for basis last_7_days reads last 7 days", () => {
+  assert.match(guardSection(guard(sevenForm)), /Bremse: 11 Subagent-Starts in den letzten 7 Tagen/);
+  assert.match(costsSection(costs(sevenForm)), /Letzte 7 Tage: /);
+  assert.match(english.costsSection(costs(sevenForm)), /Last 7 days: /);
+});
+
+test("without since and basis (older core) the heading comes from window_days as before", () => {
+  assert.match(guardSection(guard()), /Bremse: 11 Subagent-Starts in den letzten 7 Tagen/);
+  assert.match(costsSection(costs()), /Letzte 7 Tage: /);
+  assert.match(guardSection(guard({ basis: "week" })), /in den letzten 7 Tagen/);
+  assert.match(costsSection(costs({ basis: "week" })), /Letzte 7 Tage: /);
+});
+
+test("costs: two notes say what weighted means and that only Claude Code is seen", () => {
+  const de = costsSection(costs());
+  assert.match(de, /<p class="note">Gewichtet: Cache-Lesen zählt 0,1, alles andere wie Tokens\./);
+  assert.match(de, /Die Kosten zählen nur Claude Code, die Wochenprozente auch claude\.ai und die Desktop-App\. Die beiden Zahlen lassen sich deshalb nicht ineinander umrechnen\./);
+  const en = english.costsSection(costs());
+  assert.match(en, /Weighted: cache reads count 0\.1, everything else counts as tokens\./);
+  assert.match(en, /The costs count only Claude Code, the weekly percentage also claude\.ai and the desktop app\. So the two numbers do not convert into each other\./);
+});
+
+test("costs: the notes also stand under the empty note", () => {
+  assert.match(costsSection(costs({ total_weighted: 0 })), /Gewichtet: Cache-Lesen/);
+});
+
+// The week switch: one control above the first visible section, both sections change at once from the data
+// already read, nothing is stored.
+import { liveData, runPage } from "./pageharness.mjs";
+
+const stored = settings => ({ stored: { "tokentempo.settings": JSON.stringify(settings) } });
+const BOTH = stored({ showCosts: true, showGuard: true });
+const ONLY_GUARD = stored({ showCosts: false, showGuard: true });
+const ONLY_COSTS = stored({ showCosts: true, showGuard: false });
+const jsonReads = p => p.log.calls.filter(a => a[0] === "json").length;
+const hourOf = ts => {
+  const d = new Date(ts * 1000);
+  const day = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()];
+  return `${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const WEEK = 7 * 86400;
+
+test("switch: stands once above the first visible section, for both, only guard and only costs", async () => {
+  for (const [options, first, other] of [[BOTH, "Bremse", "Kosten"], [ONLY_GUARD, "Bremse", null], [ONLY_COSTS, "Kosten", null]]) {
+    const p = await runPage(() => liveData("de"), options);
+    const html = p.el("view").innerHTML;
+    assert.equal(html.split('id="weekCurrentBtn"').length, 2, "exactly one switch");
+    const at = html.indexOf('id="weekCurrentBtn"');
+    assert.ok(at < html.indexOf(`<h2>${first}</h2>`), `${first} comes after the switch`);
+    // nothing of a section stands between the switch and the first heading
+    assert.ok(!html.slice(at, html.indexOf(`<h2>${first}</h2>`)).includes("<h2>"), "switch sits directly above the first section");
+    assert.match(html, /Diese Woche/);
+    assert.match(html, /Vorwoche/);
+    if (other) assert.ok(html.indexOf(`<h2>${other}</h2>`) > html.indexOf(`<h2>${first}</h2>`));
+  }
+});
+
+test("switch: it is a group of two buttons, the current one pressed, reachable by keyboard", async () => {
+  const p = await runPage(() => liveData("de"), BOTH);
+  const html = p.el("view").innerHTML;
+  assert.match(html, /role="group" aria-label="Zeitraum"/);
+  assert.match(html, /<button type="button" id="weekCurrentBtn" aria-pressed="true">Diese Woche<\/button>/);
+  assert.match(html, /<button type="button" id="weekPreviousBtn" aria-pressed="false">Vorwoche<\/button>/);
+});
+
+test("switch: picking last week shows both sections of last week, with the real times in the headings", async () => {
+  const p = await runPage(() => liveData("de"), BOTH);
+  const d = liveData("de");
+  const from = hourOf(d.guard_stats_previous.since), until = hourOf(d.guard_stats_previous.until);
+  assert.equal(d.guard_stats_previous.until, d.week.starts_at);
+  assert.equal(d.guard_stats_previous.since, d.week.starts_at - WEEK);
+  p.log.calls.length = 0;
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  const html = p.el("view").innerHTML;
+  assert.match(html, new RegExp(`Bremse: ${d.guard_stats_previous.starts} Subagent-Starts in der Vorwoche \\(${from} bis ${until}\\)`));
+  assert.match(html, new RegExp(`Vorwoche \\(${from} bis ${until}\\): <span class="num">${d.costs_previous.total_weighted.toLocaleString("de-DE")}</span> gewichtete Tokens`));
+  assert.match(html, /<button type="button" id="weekPreviousBtn" aria-pressed="true">Vorwoche<\/button>/);
+  assert.doesNotMatch(html, /Seit /);
+  assert.equal(p.log.calls.length, 0, "no call to the core");
+  p.el("weekCurrentBtn").onclick();
+  await p.settle();
+  assert.match(p.el("view").innerHTML, /Subagent-Starts seit /);
+  assert.equal(p.log.calls.length, 0);
+});
+
+test("switch: the empty notes of last week name the period too", async () => {
+  const p = await runPage(() => {
+    const d = liveData("de");
+    d.guard_stats_previous = { ...d.guard_stats_previous, starts: 0 };
+    d.costs_previous = { ...d.costs_previous, total_weighted: 0 };
+    return d;
+  }, BOTH);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  const html = p.el("view").innerHTML;
+  assert.match(html, /Keine Starts in der Vorwoche \(\S+ \d\d:\d\d bis \S+ \d\d:\d\d\) protokolliert\./);
+  assert.match(html, /Keine Kosten in der Vorwoche \(\S+ \d\d:\d\d bis \S+ \d\d:\d\d\)\./);
+});
+
+test("switch: English texts", async () => {
+  const p = await runPage(() => liveData("en"), BOTH);
+  assert.match(p.el("view").innerHTML, /This week/);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  const html = p.el("view").innerHTML;
+  assert.match(html, />Last week<\/button>/);
+  assert.match(html, /Guard: \d+ subagent starts last week \([A-Za-z]{3} \d\d:\d\d to [A-Za-z]{3} \d\d:\d\d\)/);
+  assert.match(html, /Last week \([A-Za-z]{3} \d\d:\d\d to [A-Za-z]{3} \d\d:\d\d\): <span class="num">[\d,]+<\/span> weighted tokens/);
+});
+
+test("switch: last week survives the redraw of a tick, a new page starts on this week", async () => {
+  const p = await runPage(() => liveData("de"), BOTH);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  p.tick();
+  await p.settle();
+  assert.match(p.el("view").innerHTML, /in der Vorwoche \(/);
+  assert.match(p.el("view").innerHTML, /aria-pressed="true">Vorwoche/);
+  const fresh = await runPage(() => liveData("de"), BOTH);
+  assert.match(fresh.el("view").innerHTML, /aria-pressed="true">Diese Woche/);
+  assert.doesNotMatch(fresh.el("view").innerHTML, /in der Vorwoche \(/);
+});
+
+test("switch: absent when no section is visible", async () => {
+  const p = await runPage(() => liveData("de"), stored({ showCosts: false, showGuard: false }));
+  assert.doesNotMatch(p.el("view").innerHTML, /weekCurrentBtn/);
+});
+
+test("switch: absent for last_7_days, for a missing or null previous week, and then this week shows", async () => {
+  const cases = {
+    "basis last_7_days": d => { d.guard_stats_previous = null; d.costs_previous = null; d.guard_stats.basis = d.costs.basis = "last_7_days"; },
+    "fields missing (older core)": d => { delete d.guard_stats_previous; delete d.costs_previous; },
+    "costs failed": d => { d.costs_previous = null; },
+    "guard missing": d => { delete d.guard_stats_previous; },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const p = await runPage(() => { const d = liveData("de"); change(d); return d; }, BOTH);
+    const html = p.el("view").innerHTML;
+    assert.doesNotMatch(html, /weekCurrentBtn/, name);
+    assert.match(html, /<h2>Bremse<\/h2>/, name);
+    assert.doesNotMatch(html, /Vorwoche/, name);
+  }
+});
+
+test("switch: with only one section visible, the other section's missing previous week does not matter", async () => {
+  const p = await runPage(() => { const d = liveData("de"); d.costs_previous = null; return d; }, ONLY_GUARD);
+  assert.match(p.el("view").innerHTML, /weekCurrentBtn/);
+});
+
+test("switch: when the previous week disappears with a later read, this week shows again", async () => {
+  let n = 0;
+  const p = await runPage(() => { const d = liveData("de"); if (n++ > 0) { d.guard_stats_previous = null; d.costs_previous = null; } return d; }, BOTH);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  assert.match(p.el("view").innerHTML, /in der Vorwoche \(/);
+  p.tick();
+  await p.settle();
+  assert.doesNotMatch(p.el("view").innerHTML, /Vorwoche/);
+  assert.match(p.el("view").innerHTML, /Subagent-Starts seit /);
+});
+
+test("switch: data of the older form (window_days only) still draws without error", async () => {
+  const p = await runPage(() => {
+    const d = liveData("de");
+    for (const k of ["guard_stats", "costs"]) { delete d[k].since; delete d[k].until; delete d[k].basis; d[k].window_days = 7; }
+    delete d.guard_stats_previous; delete d.costs_previous;
+    return d;
+  }, BOTH);
+  const html = p.el("view").innerHTML;
+  assert.match(html, /in den letzten 7 Tagen/);
+  assert.match(html, /Letzte 7 Tage: /);
+  assert.equal(p.log.warnings.length, 0);
+});
+
+test("switch: sample data carries both previous weeks of the contract", () => {
+  const sample = JSON.parse(html.match(/id="sample-data">(.*?)<\/script>/s)[1]);
+  for (const k of ["guard_stats", "costs"]) {
+    const now = sample[k], before = sample[`${k}_previous`];
+    assert.equal(now.basis, "week");
+    assert.equal(now.until, sample.now);
+    assert.equal(before.basis, "week");
+    assert.equal(before.window_days, 7);
+    assert.equal(before.until, sample.week.starts_at);
+    assert.equal(before.since, sample.week.starts_at - WEEK);
+  }
+  assert.ok(sample.costs_previous.total_weighted > sample.costs.total_weighted);
+  assert.ok(sample.guard_stats_previous.starts > sample.guard_stats.starts);
+});
+
+// Show more: five rows per list, the rest on a button, the state in the page only.
+const FOLD = Number(html.match(/const LIST_FOLD = (\d+);/)[1]);
+const TOTAL = FOLD + 7, OMITTED = 40, OMITTED_SUM = 9000000;
+const manyFeatures = n => Array.from({ length: n }, (_, i) => ({ project: "/x/app", feature: `feat-${i + 1}`, kind: "feature", weighted: (n - i) * 1000000 }));
+const manyRoles = n => Array.from({ length: n }, (_, i) => ({ role: `role-${i + 1}`, family: "sonnet", agents: 3, weighted: (n - i) * 1000000 }));
+const many = (n = TOTAL, extra = {}) => costs({
+  features: manyFeatures(n), features_omitted: OMITTED, features_omitted_weighted: OMITTED_SUM,
+  roles: manyRoles(n), roles_omitted: OMITTED, roles_omitted_weighted: OMITTED_SUM,
+  ...extra,
+});
+const shownOf = (out, prefix) => (out.match(new RegExp(`${prefix}-\\d+`, "g")) || []).length;
+const dataWith = c => liveData("de", { costs: c, costs_previous: many(TOTAL, { total_weighted: 500000000 }) });
+
+test("more: a list longer than the fold shows the fold and a button with the rest count", () => {
+  const out = costsSection(many());
+  assert.equal(shownOf(out, "feat"), FOLD);
+  assert.equal(shownOf(out, "role"), FOLD);
+  assert.equal(out.split(`Mehr zeigen (${TOTAL - FOLD})`).length, 3, "one button per list");
+  assert.match(out, /<button type="button" id="featuresMoreBtn" aria-expanded="false">Mehr zeigen/);
+  assert.match(out, /<button type="button" id="rolesMoreBtn" aria-expanded="false">Mehr zeigen/);
+  assert.doesNotMatch(out, /weitere/, "no rest row while folded");
+});
+
+test("more: open shows every row, a rest row with both numbers and the button to fold", () => {
+  const out = costsSection(many(), false, { features: true });
+  assert.equal(shownOf(out, "feat"), TOTAL);
+  assert.equal(shownOf(out, "role"), FOLD, "roles stay folded");
+  assert.match(out, new RegExp(`${OMITTED} weitere, zusammen ${OMITTED_SUM.toLocaleString("de-DE")}`));
+  assert.match(out, /<button type="button" id="featuresMoreBtn" aria-expanded="true">Weniger zeigen<\/button>/);
+  assert.match(out, /id="rolesMoreBtn" aria-expanded="false">Mehr zeigen/);
+  const both = costsSection(many(), false, { features: true, roles: true });
+  assert.equal(shownOf(both, "role"), TOTAL);
+  assert.equal(both.split("weitere, zusammen").length, 3);
+});
+
+test("more: without the omitted sum the rest row has only the count", () => {
+  const out = costsSection(many(TOTAL, { features_omitted_weighted: undefined }), false, { features: true });
+  assert.match(out, new RegExp(`${OMITTED} weitere<`));
+  assert.doesNotMatch(out.slice(0, out.indexOf('<p class="sub">Größte Posten je Rolle')), /zusammen/);
+});
+
+test("more: with nothing omitted there is no rest row", () => {
+  const out = costsSection(many(TOTAL, { features_omitted: 0, features_omitted_weighted: 0 }), false, { features: true });
+  assert.equal(shownOf(out, "feat"), TOTAL);
+  assert.doesNotMatch(out.slice(0, out.indexOf('<p class="sub">Größte Posten je Rolle')), /weitere/);
+});
+
+test("more: a list within the fold keeps the old hint and has no button (older core)", () => {
+  const out = costsSection(many(FOLD));
+  assert.equal(shownOf(out, "feat"), FOLD);
+  assert.doesNotMatch(out, /MoreBtn/);
+  assert.equal(out.split(`+${OMITTED} weitere`).length, 3, "hint under both lists");
+  assert.doesNotThrow(() => costsSection(many(FOLD), false, { features: true, roles: true }));
+});
+
+test("more: English texts", () => {
+  const out = english.costsSection(many(), false, { features: true });
+  assert.match(out, new RegExp(`${OMITTED} more, together ${OMITTED_SUM.toLocaleString("en-US")}`));
+  assert.match(out, />Show less</);
+  assert.match(out, new RegExp(`Show more \\(${TOTAL - FOLD}\\)`));
+});
+
+test("more: names from the data stay escaped", () => {
+  const c = many();
+  c.features[TOTAL - 1].feature = "<b>x</b>";
+  const out = costsSection(c, false, { features: true });
+  assert.doesNotMatch(out, /<b>x/);
+  assert.match(out, /&lt;b&gt;x&lt;\/b&gt;/);
+});
+
+test("more: the click opens and folds one list from the data in hand, without the core", async () => {
+  const p = await runPage(() => dataWith(many()), ONLY_COSTS);
+  assert.equal(shownOf(p.el("view").innerHTML, "feat"), FOLD);
+  p.log.calls.length = 0;
+  p.el("featuresMoreBtn").onclick();
+  await p.settle();
+  let html = p.el("view").innerHTML;
+  assert.equal(shownOf(html, "feat"), TOTAL);
+  assert.equal(shownOf(html, "role"), FOLD, "roles are separate");
+  assert.match(html, /weitere, zusammen/);
+  assert.equal(p.log.calls.length, 0, "no call to the core");
+  p.el("rolesMoreBtn").onclick();
+  await p.settle();
+  assert.equal(shownOf(p.el("view").innerHTML, "role"), TOTAL);
+  p.el("featuresMoreBtn").onclick();
+  await p.settle();
+  html = p.el("view").innerHTML;
+  assert.equal(shownOf(html, "feat"), FOLD);
+  assert.equal(shownOf(html, "role"), TOTAL, "folding one list leaves the other");
+  assert.equal(p.log.calls.length, 0);
+});
+
+test("more: open survives the redraw of a tick and the switch to last week, a new page starts folded", async () => {
+  const p = await runPage(() => dataWith(many()), BOTH);
+  p.el("featuresMoreBtn").onclick();
+  await p.settle();
+  p.tick();
+  await p.settle();
+  assert.equal(shownOf(p.el("view").innerHTML, "feat"), TOTAL);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  assert.match(p.el("view").innerHTML, /in der Vorwoche \(/);
+  assert.equal(shownOf(p.el("view").innerHTML, "feat"), TOTAL);
+  assert.match(p.el("view").innerHTML, /id="featuresMoreBtn" aria-expanded="true"/);
+  const fresh = await runPage(() => dataWith(many()), BOTH);
+  assert.equal(shownOf(fresh.el("view").innerHTML, "feat"), FOLD);
+});
+
+test("more: the sample data shows the button in the preview", async () => {
+  const sample = JSON.parse(html.match(/id="sample-data">(.*?)<\/script>/s)[1]);
+  for (const k of ["costs", "costs_previous"]) {
+    const c = sample[k];
+    assert.ok(c.features.length > FOLD, `${k} features`);
+    assert.ok(c.features_omitted > 0 && c.features_omitted_weighted > 0);
+    assert.ok(c.features.reduce((a, f) => a + f.weighted, 0) + c.features_omitted_weighted <= c.total_weighted, `${k} sums`);
+    assert.ok(c.roles.reduce((a, r) => a + r.weighted, 0) + (c.roles_omitted_weighted || 0) <= c.total_weighted);
+    assert.match(costsSection(c), /id="featuresMoreBtn"/);
+  }
 });

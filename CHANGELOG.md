@@ -7,10 +7,13 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 ### Added
 
 - `tokentempo doctor` has a new check, `retention`: it warns when `cleanupPeriodDays` in `~/.claude/settings.json` is missing or below 84 days. Claude Code deletes session logs after 30 days by default, so the cold start would see only about 4 of the 12 weeks it reads. The fix names `"cleanupPeriodDays": 90` and says that logs already deleted do not come back. Reference: [docs/cli.md](docs/cli.md#doctor-checking-the-setup).
+- The Mac app has a switch "This week | Last week" above the guard and costs sections. It changes both at once without asking the core again, is not stored, and is absent when the app counts the last 7 days. `tokentempo json` gives `costs_previous` and `guard_stats_previous` for the 7 days before the start of the week (`null` without a week, and `costs_previous` with `--no-costs`). `json` reads the logs once for both weeks, and last week stays in the cache until a new week begins.
 
 ### Changed
 
-- The Mac app hides its cost section by default. `tokentempo config app_costs true` shows it again. With the setting off, `tokentempo json` skips the cost report (3 to 6 s on a cold cache). `tokentempo costs` and the MCP tool `costs` are unchanged.
+- In the Mac app, the costs lists per feature and per role show 5 rows and a button "Show more (N)" instead of "+N more". Opened, a list shows up to 50 rows and a last row "N more, together X" with the weighted sum of the rest; the state stays until the app is restarted. `tokentempo json` delivers up to 50 rows per list and the new fields `features_omitted_weighted` and `roles_omitted_weighted`; `costs --json` and the MCP tool `costs` are unchanged.
+- The Mac app hides the Costs and Guard sections by default; two checkboxes in its settings show them. While the costs are off, the app asks for `json --no-costs` and does not calculate them (3 to 6 s on a cold cache). `tokentempo costs` and the MCP tool `costs` are unchanged.
+- In the Mac app, costs and guard count from the start of the subscription week instead of over the last 7 days; the headings name the period ("since Mon 10:00"). Without a known week they keep the last 7 days. `tokentempo json` gives both sections `since`, `until` and `basis` for it (`costs` had `since` before), `version` stays 2. The CLI commands `costs` and `guard-stats` and the MCP tools are unchanged.
 
 ### Fixed
 

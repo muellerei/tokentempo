@@ -26,13 +26,19 @@ def _label(value: object) -> str:
     return nonempty_str(value) or MISSING
 
 
-def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str, Any]:
+def report(now: Optional[float] = None, days: object = DEFAULT_DAYS,
+           period: Optional["tuple[float, float]"] = None) -> Dict[str, Any]:
     """Starts of the last ``days`` days per decision, requested family and level, and decision by family.
 
+    ``period`` (start and end in Unix seconds) replaces ``days`` and counts ``start <= ts < end``.
     Raises ValueError for an invalid window (checked here for every caller).
     """
-    days = costs.check_days(days, MAX_DAYS)
     current = now if now is not None else time.time()
+    if period is not None:
+        begin, end = costs.check_period(*period)
+        days = costs.period_days(begin, end)
+    else:
+        days = costs.check_days(days, MAX_DAYS)
     decisions = {name: 0 for name in DECISIONS}
     families: Dict[str, int] = {}
     levels: Dict[str, int] = {}
@@ -41,7 +47,12 @@ def report(now: Optional[float] = None, days: object = DEFAULT_DAYS) -> Dict[str
     oldest: Optional[float] = None
     for line in read_jsonl(paths.guard_log_file()):
         ts = line.get("ts")
-        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= current - ts <= days * 86400:
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            continue
+        if period is not None:
+            if not begin <= ts < end:
+                continue
+        elif not 0 <= current - ts <= days * 86400:
             continue
         decision = line.get("decision")
         decision = decision if decision in DECISIONS else MISSING

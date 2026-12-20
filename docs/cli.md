@@ -7,7 +7,7 @@ command shows its options with `--help`.
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
-| `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost report (`costs` is `null`, as without the setting `app_costs`); including `guard_stats` (guard) and `costs` (costs) |
+| `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
 | `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
@@ -60,8 +60,10 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `rhythm.days` | number | days with data, see `rhythm`: fields |
 | `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
 | `rhythm.own_days` | number | present only with `"logs"`, see `rhythm`: fields |
-| `guard_stats` | object | look back at the guard of the last 7 days, schema in the section `guard-stats` |
-| `costs` | object or `null` | compact cost report, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
+| `guard_stats` | object or `null` | look back at the guard over `window_days` up to now, schema in the section `guard-stats`, plus `since`, `until` and `basis` (see "Field `costs` in `json`"); `null` if the report fails |
+| `costs` | object or `null` | compact cost report over `window_days` up to now, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
+| `guard_stats_previous` | object or `null` | the same look back over the week before the current one (`[week.starts_at − 7 d, week.starts_at)`), same fields as `guard_stats`; `null` without `week` (`basis: "last_7_days"`) or if the report fails |
+| `costs_previous` | object or `null` | the same cost report over that previous week, same fields as `costs`; `null` without `week`, if the report fails, and also with `--no-costs` |
 
 ### `week` and `five`: fields of the forecast
 
@@ -110,7 +112,8 @@ The table names `week.…` and `five.…` in one line; the interface reads both 
 
 `version` is the schema of `json` (2 today). As with `budget --json`: A field that is dropped, renamed or changes
 type or meaning raises `version`. A new field does not raise it; the interface ignores fields it
-does not know. A contract test (`tests/test_app.py`) compares the field names of these tables with the output
+does not know. So `until` and `basis` in `costs` and `guard_stats`, and the new `costs_previous` and `guard_stats_previous`, leave `version` at 2: `costs` stays a report over `window_days` up to now, only
+the length of that window is no longer always 7 days. A contract test (`tests/test_app.py`) compares the field names of these tables with the output
 and fails as soon as one of the two sides has one more field.
 
 ## Calls of the Mac app
@@ -244,12 +247,14 @@ one that actually ran according to the transcript, not the requested one.
 | Field | Meaning |
 |---|---|
 | `generated_at`, `since`, `window_days`, `files` | as with `--baseline` |
+| `until`, `basis` | only in `json`: end of the period (Unix seconds) and what the period is, see "Field `costs` in `json`" |
 | `total_weighted`, `raw` | sums over everything: weighted (whole number) and raw per token kind |
 | `families.<family>` | sum per model family (`weighted`, `raw`), over all items |
 | `main`, `subagent` | sum per main session and subagents (`weighted`, `raw`), over all items; inside it `families` with the same sums per model family |
 | `limit`, `filter` | the cut applied and the filters (`project`, `branch`, each `null` without a filter) |
 | `features_total`, `features_omitted` | number of all feature items and how many are missing because of `limit` |
 | `roles_total`, `roles_omitted` | the same for `roles[]` |
+| `features_omitted_weighted`, `roles_omitted_weighted` | only in `json` (`costs` and `costs_previous`): the weighted tokens (whole number) of the rows left out of `features[]` and `roles[]`, summed over the full list before the cut; `0` if nothing is left out. `costs --json` and the MCP tool `costs` do not carry them |
 | `features[]` | per project and branch, descending by `weighted` |
 | `features[].project` | working directory of the session (`cwd`), `null` if unknown |
 | `features[].feature` | branch name, `null` for `no_feature` and `no_branch` |
@@ -379,14 +384,29 @@ not with percentage points.
 
 ### Field `costs` in `json`
 
-`json` contains under `costs` the compact cost report of the last 7 days with at most 5 entries per list, so
-the same object as `costs --json --days 7 --limit 5` (schema above, with `features_total`/`features_omitted` and
-`roles_total`/`roles_omitted` for what the cut leaves out). It is the report the app window shows in its section "Costs", with the same sums (project path, branch, role, model family, tokens, no message text). The
-report lives for 15 minutes in `costs-cache.json`; within that time `json` does not reread the histories, the costs
-then lag by up to 15 minutes. If the report fails (histories or cache not readable or writable),
-`"costs": null` appears. Without `app_costs true` (default `false`, `tokentempo config app_costs true`) the report is not built either and `costs` is always `null`. `json --no-costs` does not build or read the report at all and always gives
-`"costs": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
-hidden, because only the window shows the costs. Measured on a copy of the real data: cold cache 3.4 to 6.2 s, warm cache 0.06 s per call.
+`json` contains under `costs` the compact cost report over the period of the app window with at most 50 entries per list, so
+the same object as `costs --json --limit 50` for that period (schema above, with `features_total`/`features_omitted` and
+`roles_total`/`roles_omitted` for what the cut leaves out), plus `features_omitted_weighted` and `roles_omitted_weighted`,
+the weighted tokens of those left-out rows, which the app needs for its summary row. The period is the current subscription week, from
+`week.starts_at` up to now (`basis: "week"`), counted half open (`since <= time < until`): an entry exactly on the start
+counts, one second before does not. Without `week` (no measurement, a measurement without a week window, or the reset
+has passed and there is no new measurement yet) it is the last 7 days (`basis: "last_7_days"`). `window_days` is the length of the
+period in days, a fraction rounded to 3 places (3.5, not only whole days). `since` and `until` are the period in Unix seconds
+(`until` is the time of the build), `basis` says which of the two cases applies. `guard_stats` carries the same three
+fields over the same period; its other fields are those of `guard-stats`. `costs_previous` and `guard_stats_previous`
+are the same two reports over the week before: `[week.starts_at − 7 d, week.starts_at)`, half open, so an entry exactly on
+`week.starts_at` counts only in the current week; `window_days` is 7, `until` is `week.starts_at`, `basis` is `"week"`. Without
+`week` both are `null`. The logs are read once for both weeks, so `files` and `generated_at` are the same in `costs` and
+`costs_previous` after a rebuild of both. It is the report the app window shows in
+its sections "Costs" and "Guard", with the same sums (project path, branch, role, model family, tokens, no message text). The
+current cost report lives for 15 minutes in `costs-cache.json`, keyed by `since`: it is valid only for the same `since`, so a reset
+does not leave sums of the old week under the new period. The previous week is complete and stays valid as long as its `since`
+is the same, without an expiry; when only the current report has expired, only its period is read. A cache of an older form
+(one entry without `current` and `previous`, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
+then lag by up to 15 minutes. If a report fails (histories or cache not readable or writable, or an invalid period with start not
+before end), `"costs": null` appears; an invalid current period leaves the previous week as it is. `json --no-costs` does not build or read the reports at all and always gives
+`"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
+hidden and while the costs are off in its settings, because only the window shows the costs. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list).
 
 ## `guard-stats`: looking back at the guard
 
@@ -395,7 +415,7 @@ per requested model family and per level (`level`) at the start. Window: `--days
 log is kept; fractions allowed, invalid values are a parser error). Without `--json` a short table (language by
 the setting `language`), with `--json` the schema below. Reads only `ts`, `decision`, `family` and `level` of every
 line, never task text, session or type. The same object is delivered by the MCP tool `guard_stats` (input `days`),
-the field `guard_stats` of `json` (window 7 days) and the section "Guard" of the app window.
+the field `guard_stats` of `json` (over `window_days` up to now, see "Field `costs` in `json`") and the section "Guard" of the app window.
 
 | Field | Meaning |
 |---|---|
@@ -407,6 +427,7 @@ the field `guard_stats` of `json` (window 7 days) and the section "Guard" of the
 | `families` | starts per requested model family (`family`; `unknown` means: model not determinable) |
 | `levels` | starts per level in the tightest window at the start (`level`; `unknown` means: budget unknown, `missing`: field missing in the line) |
 | `decision_by_family` | decision × family; only decisions with at least one start |
+| `since`, `until`, `basis` | only in `json`: the period in Unix seconds and its basis (`week` or `last_7_days`), see "Field `costs` in `json`" |
 
 Lines from the time before the field `decision` count under `missing`, as does a missing value for `family` or
 `level`. `missing` and the real `unknown` stay separate. If `decisions.missing` still counts, it comes from lines before the change; after 35 days it is gone.

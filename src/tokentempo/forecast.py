@@ -750,5 +750,5 @@ def rhythm(samples: Sequence[Sample], now: Optional[float] = None) -> Optional[D
     if not days_seen:
         return None
     first = min(s[0] for s in samples)
-    weeks = max(1.0, (current_time - first) / (7 * 86400))
+    weeks = max(1.0, (current_time - first) / (WEEK_HOURS * 3600))
     return {"matrix": [[v / weeks for v in row] for row in totals], "days": len(days_seen)}

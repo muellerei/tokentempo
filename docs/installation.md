@@ -71,7 +71,7 @@ TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 ```
 
 `doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,
-the guard, `budget.json`, the statusline, the skill link, the guard log and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
+the guard, `budget.json`, the statusline, the skill link, the guard log, the log retention (`cleanupPeriodDays` in Claude Code's settings) and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
 entering the hook it shows a warning until a subagent has been started in a newly started session: A session that
 is already running does not know the new hook. Details: [cli.md](cli.md).
 

@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import app  # noqa: E402
-from tokentempo.config import Config, load_config, save_config  # noqa: E402
+from tokentempo import paths  # noqa: E402
+from tokentempo.config import load_config  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
 COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard", "setup", "teardown")
@@ -104,22 +105,26 @@ class JsonCommandTests(TempHomeTestCase):
         self.assertIsNone(data["costs"])
         self.assertEqual(data["version"], 2)
 
-    def test_without_the_option_the_report_is_called_with_app_costs(self) -> None:
-        save_config(Config(app_costs=True))
-        with mock.patch("tokentempo.app.costs_detail", return_value={"x": 1}) as spy:
+    def test_without_the_option_the_report_is_called(self) -> None:
+        with mock.patch("tokentempo.app.costs_detail", return_value=({"x": 1}, None)) as spy:
             data = json.loads(run("json"))
         self.assertEqual(spy.call_count, 1)
         self.assertEqual(data["costs"], {"x": 1})
 
-    def test_without_app_costs_the_report_is_not_called(self) -> None:
-        with mock.patch("tokentempo.app.costs_detail") as spy:
+    def test_an_unknown_entry_in_config_is_ignored(self) -> None:
+        removed = "removed_setting"
+        paths.config_file().parent.mkdir(parents=True, exist_ok=True)
+        paths.config_file().write_text(json.dumps({removed: False, "language": "de"}))
+        self.assertEqual(load_config().language, "de")
+        with mock.patch("tokentempo.app.costs_detail", return_value=({"x": 1}, None)) as spy:
             data = json.loads(run("json"))
-        self.assertEqual(spy.call_count, 0)
-        self.assertIsNone(data["costs"])
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(data["costs"], {"x": 1})
 
-    def test_config_sets_app_costs(self) -> None:
-        run("config", "app_costs", "true")
-        self.assertTrue(load_config().app_costs)
+    def test_config_refuses_an_unknown_setting(self) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            cli.main(["config", "removed_setting", "true"])
+        self.assertIn("unknown setting", str(raised.exception))
 
 
 class GuardStatsCommandTests(TempHomeTestCase):

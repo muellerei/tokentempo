@@ -52,6 +52,21 @@ def check_days(days: object, maximum: float = MAX_DAYS) -> float:
     return days
 
 
+def check_period(since: object, until: object) -> "tuple[float, float]":
+    """The one place that validates a period given by start and end (Unix seconds, ``since < until``); raises ValueError."""
+    for value in (since, until):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) == float("inf"):
+            raise ValueError(f"invalid period: {since!r} to {until!r} (start and end must be numbers)")
+    if not since < until:  # type: ignore[operator]
+        raise ValueError(f"invalid period: {since!r} to {until!r} (the start must be before the end)")
+    return since, until  # type: ignore[return-value]
+
+
+def period_days(since: float, until: float) -> float:
+    """Length of a period in days, to 3 places."""
+    return whole_days(round((until - since) / 86400, 3))
+
+
 def whole_days(days: float) -> float:
     """A whole number of days as int (7, not 7.0), a fraction as it is."""
     return int(days) if float(days).is_integer() else days
@@ -267,38 +282,23 @@ def resolve_project(project: str) -> str:
     return os.path.abspath(os.path.expanduser(project))
 
 
-def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
-           days: float = REPORT_DAYS, project: Optional[str] = None,
-           branch: Optional[str] = None, rounded: bool = True) -> Dict[str, Any]:
-    """Weighted and raw tokens per project and branch (split by main/subagent and model family) and per role.
+class _Tally:
+    """The sums of one report: per project and branch, per role, per model family."""
 
-    Weighted tokens come out as whole numbers; with ``rounded=False`` they stay exact, for callers that sum
-    them and round once.
+    def __init__(self, log: Dict[str, Dict[str, Any]], cache: Dict[Path, Tuple[str, Dict[str, Any]]]) -> None:
+        self.log, self.cache = log, cache
+        self.features: Dict[Tuple[Optional[str], str, Optional[str]], Dict[str, Any]] = {}
+        self.roles: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.whole = _bucket()
+        self.by_family: Dict[str, Dict[str, Any]] = {}
+        self.by_part = {"main": _bucket(), "subagent": _bucket()}
+        self.part_families: Dict[str, Dict[str, Dict[str, Any]]] = {"main": {}, "subagent": {}}
 
-    ``project`` (the directory or anything inside or around it, as for the estimate) and ``branch`` keep only
-    the matching entries; every sum, including the totals, is over those.
-    """
-    current = now if now is not None else time.time()
-    since = current - days * 86400
-    log = _guard_log()
-    cache: Dict[Path, Tuple[str, Dict[str, Any]]] = {}
-    features: Dict[Tuple[Optional[str], str, Optional[str]], Dict[str, Any]] = {}
-    roles: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    whole = _bucket()
-    by_family: Dict[str, Dict[str, Any]] = {}
-    by_part = {"main": _bucket(), "subagent": _bucket()}
-    part_families: Dict[str, Dict[str, Dict[str, Any]]] = {"main": {}, "subagent": {}}
-    base = resolve_project(project) if project else None
-    log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), since))
-    for entry in sessionlogs.unique_usage(log_files, since, current):
-        if base is not None and not _related(entry.project, base):
-            continue
-        if branch is not None and entry.branch != branch:
-            continue
+    def add(self, entry: sessionlogs.UsageEntry) -> None:
         family = model_family(entry.model)
         kind, label = _feature_label(entry.branch)
         # Keyed by kind as well: with no branch name, no_feature and no_branch would fall together.
-        feature = features.setdefault((entry.project, kind, label), {
+        feature = self.features.setdefault((entry.project, kind, label), {
             "project": entry.project, "feature": label, "kind": kind, "total": _bucket(),
             "main": {"total": _bucket(), "families": {}}, "subagent": {"total": _bucket(), "families": {}}})
         part = feature["subagent" if entry.sidechain else "main"]
@@ -306,9 +306,9 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
         _add(part["total"], entry)
         _add(part["families"].setdefault(family, _bucket()), entry)
         if entry.sidechain:
-            role, start = _agent_role(entry.path, log, cache)
-            slot = roles.setdefault((role, family), {"role": role, "family": family, **_bucket(), "agents": set(),
-                                                       "levels": {}, "requested": {}, "factors": []})
+            role, start = _agent_role(entry.path, self.log, self.cache)
+            slot = self.roles.setdefault((role, family), {"role": role, "family": family, **_bucket(), "agents": set(),
+                                                            "levels": {}, "requested": {}, "factors": []})
             _add(slot, entry)
             first_line = entry.path is not None and entry.path not in slot["agents"]
             slot["agents"].add(entry.path)
@@ -318,33 +318,91 @@ def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
                         counts[start[field]] = counts.get(start[field], 0) + 1
                 if start.get("factor") is not None:
                     slot["factors"].append(start["factor"])
-        _add(whole, entry)
-        _add(by_family.setdefault(family, _bucket()), entry)
+        _add(self.whole, entry)
+        _add(self.by_family.setdefault(family, _bucket()), entry)
         name = "subagent" if entry.sidechain else "main"
-        _add(by_part[name], entry)
-        _add(part_families[name].setdefault(family, _bucket()), entry)
-    feature_list = []
-    for feature in sorted(features.values(), key=lambda f: -f["total"]["weighted"]):
-        item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
-                **_totals(feature["total"])}
-        for name in ("main", "subagent"):
-            part = feature[name]
-            item[name] = {**_totals(part["total"]),
-                          "families": {fam: _totals(b) for fam, b in sorted(part["families"].items())}}
-        feature_list.append(item)
-    role_list = []
-    for slot in sorted(roles.values(), key=lambda slot: -slot["weighted"]):
-        role_list.append({"role": slot["role"], "family": slot["family"], "agents": len(slot["agents"]),
-                          **_totals(slot), "levels": dict(sorted(slot["levels"].items())),
-                          "requested": dict(sorted(slot["requested"].items())),
-                          "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
-    result = {"generated_at": int(current), "since": int(since), "window_days": whole_days(days),
-              "files": len(log_files), "total_weighted": whole["weighted"], "raw": whole["raw"],
-              "families": _families(by_family),
-              "main": {**_totals(by_part["main"]), "families": _families(part_families["main"])},
-              "subagent": {**_totals(by_part["subagent"]), "families": _families(part_families["subagent"])},
-              "features": feature_list, "roles": role_list}
-    return _whole(result) if rounded else result
+        _add(self.by_part[name], entry)
+        _add(self.part_families[name].setdefault(family, _bucket()), entry)
+
+    def result(self, current: float, since: float, window_days: float, files: int, rounded: bool) -> Dict[str, Any]:
+        feature_list = []
+        for feature in sorted(self.features.values(), key=lambda f: -f["total"]["weighted"]):
+            item = {"project": feature["project"], "feature": feature["feature"], "kind": feature["kind"],
+                    **_totals(feature["total"])}
+            for name in ("main", "subagent"):
+                part = feature[name]
+                item[name] = {**_totals(part["total"]),
+                              "families": {fam: _totals(b) for fam, b in sorted(part["families"].items())}}
+            feature_list.append(item)
+        role_list = []
+        for slot in sorted(self.roles.values(), key=lambda slot: -slot["weighted"]):
+            role_list.append({"role": slot["role"], "family": slot["family"], "agents": len(slot["agents"]),
+                              **_totals(slot), "levels": dict(sorted(slot["levels"].items())),
+                              "requested": dict(sorted(slot["requested"].items())),
+                              "factor_median": round(statistics.median(slot["factors"]), 4) if slot["factors"] else None})
+        result = {"generated_at": int(current), "since": int(since), "window_days": window_days,
+                  "files": files, "total_weighted": self.whole["weighted"], "raw": self.whole["raw"],
+                  "families": _families(self.by_family),
+                  "main": {**_totals(self.by_part["main"]), "families": _families(self.part_families["main"])},
+                  "subagent": {**_totals(self.by_part["subagent"]),
+                               "families": _families(self.part_families["subagent"])},
+                  "features": feature_list, "roles": role_list}
+        return _whole(result) if rounded else result
+
+
+def report(now: Optional[float] = None, roots: Optional[List[Path]] = None,
+           days: float = REPORT_DAYS, project: Optional[str] = None,
+           branch: Optional[str] = None, rounded: bool = True,
+           period: Optional["tuple[float, float]"] = None) -> Dict[str, Any]:
+    """Weighted and raw tokens per project and branch (split by main/subagent and model family) and per role.
+
+    Weighted tokens come out as whole numbers; with ``rounded=False`` they stay exact, for callers that sum
+    them and round once.
+
+    ``project`` (the directory or anything inside or around it, as for the estimate) and ``branch`` keep only
+    the matching entries; every sum, including the totals, is over those.
+
+    ``period`` (start and end in Unix seconds) replaces ``days``: it counts ``start <= ts < end``, half open, so
+    that two periods side by side count every entry once. ``days`` counts up to and including ``now``.
+    """
+    current = now if now is not None else time.time()
+    if period is not None:
+        return _reports([check_period(*period)], current, roots, project, branch, rounded)[0]
+    return _reports([(current - days * 86400, current)], current, roots, project, branch, rounded,
+                    window_days=whole_days(days), half_open=False)[0]
+
+
+def report_periods(periods: List["tuple[float, float]"], now: Optional[float] = None,
+                   roots: Optional[List[Path]] = None, rounded: bool = True) -> List[Dict[str, Any]]:
+    """One report per half open period (as ``report(period=...)``), from a single pass over the logs.
+
+    The log files are read once for all periods, not once per period; ``files`` and ``generated_at`` are the
+    same in every report. Raises ValueError if a period is invalid.
+    """
+    current = now if now is not None else time.time()
+    return _reports([check_period(*period) for period in periods], current, roots, None, None, rounded)
+
+
+def _reports(spans: List["tuple[float, float]"], current: float, roots: Optional[List[Path]],
+             project: Optional[str], branch: Optional[str], rounded: bool,
+             window_days: Optional[float] = None, half_open: bool = True) -> List[Dict[str, Any]]:
+    log = _guard_log()
+    cache: Dict[Path, Tuple[str, Dict[str, Any]]] = {}
+    tallies = [_Tally(log, cache) for _ in spans]
+    base = resolve_project(project) if project else None
+    first, last = min(s[0] for s in spans), max(s[1] for s in spans)
+    log_files = list(sessionlogs.iter_log_files(roots if roots is not None else sessionlogs.log_roots(), first))
+    for entry in sessionlogs.unique_usage(log_files, first, last):
+        if base is not None and not _related(entry.project, base):
+            continue
+        if branch is not None and entry.branch != branch:
+            continue
+        for (since, until), tally in zip(spans, tallies):
+            if entry.ts >= since and (entry.ts < until if half_open else entry.ts <= until):
+                tally.add(entry)
+    return [tally.result(current, since, window_days if window_days is not None else period_days(since, until),
+                         len(log_files), rounded)
+            for (since, until), tally in zip(spans, tallies)]
 
 
 def limited(data: Dict[str, Any], limit: int = DEFAULT_LIMIT, project: Optional[str] = None,

@@ -9,7 +9,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, paths
+from tokentempo import app, costs, guardstats, paths, sessionlogs
 from tokentempo.config import Config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -399,7 +399,7 @@ class OutputTests(TempHomeTestCase):
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
 # Objects with changing keys (or with sub-fields the doc describes only in prose) count as one field: their parent.
 # In `json` that holds for `costs` and `guard_stats`, which have their own sections and tests.
-MAPS = {"json": ("costs", "guard_stats"), "guard_stats": ("decisions", "families", "levels", "decision_by_family"),
+MAPS = {"json": ("costs", "guard_stats", "costs_previous", "guard_stats_previous"), "guard_stats": ("decisions", "families", "levels", "decision_by_family"),
         "costs": ("raw", "families", "main", "subagent", "filter", "features[].raw", "features[].main",
                   "features[].subagent", "roles[].raw", "roles[].levels", "roles[].requested")}
 
@@ -448,6 +448,206 @@ def exported_fields(data: dict, maps: "tuple[str, ...]" = (), prefix: str = "") 
     return names
 
 
+class AppTextsTests(unittest.TestCase):
+    def test_the_weight_in_the_note_is_the_one_the_costs_use(self) -> None:
+        source = (Path(__file__).resolve().parent.parent / "app" / "ui" / "texts.js").read_text(encoding="utf-8")
+        weight = str(sessionlogs.CACHE_READ_WEIGHT)
+        notes = re.findall(r'"app\.cd\.note\.weighted": "([^"]*)"', source)
+        self.assertEqual(len(notes), 2)
+        self.assertIn(weight.replace(".", ","), notes[0])  # German
+        self.assertIn(weight, notes[1])  # English
+
+
+class ExportPeriodTests(TempHomeTestCase):
+    """`costs` and `guard_stats` of `json` count from the start of the week, without a week the last 7 days."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = float(int(time.time()))
+        self.reset = int(self.now + 3 * DAY)
+        self.starts = self.reset - 7 * DAY
+        self.root = Path(self._tmp.name) / "logs"
+        write_lines(self.root / "proj" / "s1.jsonl", [
+            response(self.starts - 1, "b0", "claude-opus-5-5", branch="before"),
+            response(self.starts, "b1", "claude-opus-5-5", branch="onstart"),
+            response(self.now - DAY, "b2", "claude-opus-5-5", branch="inside")])
+        with paths.guard_log_file().open("w", encoding="utf-8") as handle:
+            for ts in (self.starts - 1, self.starts, self.now - DAY):
+                handle.write(json.dumps({"ts": ts, "decision": "none", "family": "sonnet", "level": "onpace"}) + "\n")
+        patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def measure(self, seven_day_reset: "int | None") -> None:
+        windows = {"five_hour": Window("five_hour", 22, int(self.now + 7800))}
+        if seven_day_reset is not None:
+            windows["seven_day"] = Window("seven_day", 45, seven_day_reset)
+        app.save_snapshot(Snapshot(int(self.now), "statusline", windows, plan="Max"), None)
+
+    def export(self, **kw: object) -> dict:
+        return json.loads(app.export_json(Config(), self.now, **kw))
+
+    def features(self, data: dict) -> "set[str]":
+        return {f["feature"] for f in data["costs"]["features"]}
+
+    def test_with_a_week_both_sections_count_from_its_start(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        self.assertEqual(data["version"], 2)
+        for name in ("costs", "guard_stats"):
+            self.assertEqual((data[name]["since"], data[name]["until"], data[name]["basis"]),
+                             (self.starts, int(self.now), "week"), name)
+            self.assertEqual(data[name]["window_days"], 4)
+        self.assertEqual(data["week"]["starts_at"], self.starts)
+
+    def test_an_entry_on_the_start_counts_and_one_second_before_does_not(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        self.assertEqual(self.features(data), {"onstart", "inside"})
+        self.assertEqual(data["guard_stats"]["starts"], 2)
+
+    def test_the_sums_are_those_of_the_reports_for_the_same_period(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        period = (self.starts, int(self.now))
+        self.assertEqual(data["costs"]["total_weighted"], costs.report(self.now, period=period)["total_weighted"])
+        expected = guardstats.report(self.now, period=period)
+        self.assertEqual({k: data["guard_stats"][k] for k in expected}, expected)
+
+    def test_the_window_days_are_a_fraction_with_three_places(self) -> None:
+        self.measure(self.reset)
+        self.now += 0.3 * DAY + 7
+        data = self.export()
+        self.assertEqual(data["costs"]["window_days"], round((int(self.now) - self.starts) / DAY, 3))
+        self.assertEqual(data["guard_stats"]["window_days"], data["costs"]["window_days"])
+
+    def test_without_a_week_the_last_7_days_count(self) -> None:
+        for reset in (None, int(self.now - 60)):  # no week window; the week is over and not measured again
+            with self.subTest(seven_day_reset=reset):
+                self.measure(reset)
+                data = self.export()
+                self.assertIsNone(data["week"])
+                for name in ("costs", "guard_stats"):
+                    self.assertEqual((data[name]["basis"], data[name]["window_days"]), ("last_7_days", 7), name)
+                    self.assertEqual(data[name]["until"], int(self.now))
+                self.assertEqual(data["costs"]["since"], int(self.now - 7 * DAY))
+                self.assertEqual(data["guard_stats"]["since"], int(self.now - 7 * DAY))
+
+    def test_without_a_week_both_sections_count_the_same_half_open_period(self) -> None:
+        write_lines(self.root / "proj" / "s2.jsonl", [
+            response(self.now, "c1", "claude-opus-5-5", branch="atnow"),
+            response(self.now - 7 * DAY, "c2", "claude-opus-5-5", branch="atedge"),
+            response(self.now - 7 * DAY - 1, "c3", "claude-opus-5-5", branch="beyond")])
+        with paths.guard_log_file().open("a", encoding="utf-8") as handle:
+            for ts in (self.now, self.now - 7 * DAY, self.now - 7 * DAY - 1):
+                handle.write(json.dumps({"ts": ts, "decision": "none", "family": "sonnet", "level": "onpace"}) + "\n")
+        data = self.export()
+        self.assertEqual({f["feature"] for f in data["costs"]["features"]}, {"onstart", "inside", "before", "atedge"})
+        self.assertEqual(data["guard_stats"]["starts"], 4)  # the three of the setup plus the one on the edge
+        self.assertEqual((data["costs"]["since"], data["costs"]["until"]),
+                         (data["guard_stats"]["since"], data["guard_stats"]["until"]))
+
+    def test_without_a_measurement_the_last_7_days_count(self) -> None:
+        data = self.export()
+        self.assertIsNone(data["snapshot"])
+        self.assertEqual((data["costs"]["basis"], data["guard_stats"]["basis"]), ("last_7_days", "last_7_days"))
+
+    def test_an_invalid_period_gives_null_sections_and_keeps_every_other_field(self) -> None:
+        self.measure(self.reset)
+        good = self.export()
+        bad = self.export_with_start(int(self.now))
+        self.assertIsNone(bad["costs"])
+        self.assertIsNone(bad["guard_stats"])
+        sections = ("costs", "guard_stats", "costs_previous", "guard_stats_previous", "week", "five")
+        self.assertEqual({k: v for k, v in bad.items() if k not in sections},
+                         {k: v for k, v in good.items() if k not in sections})
+        self.assertIsNotNone(bad["week"])
+        self.assertIsNotNone(bad["costs_previous"])  # the week before the start is a valid period on its own
+        self.assertIsNotNone(bad["guard_stats_previous"])
+
+    def test_with_a_week_the_previous_week_counts_the_seven_days_before_its_start(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        for name in ("costs_previous", "guard_stats_previous"):
+            self.assertEqual((data[name]["since"], data[name]["until"], data[name]["basis"], data[name]["window_days"]),
+                             (self.starts - 7 * DAY, self.starts, "week", 7), name)
+        self.assertEqual(self.features_of(data["costs_previous"]), {"before"})
+        self.assertEqual(data["guard_stats_previous"]["starts"], 1)
+
+    def features_of(self, report: dict) -> "set[str]":
+        return {f["feature"] for f in report["features"]}
+
+    def test_the_previous_sections_have_the_fields_of_the_current_ones(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        for name in ("costs", "guard_stats"):
+            self.assertEqual(list(data[name + "_previous"]), list(data[name]), name)
+
+    def test_the_previous_sums_are_those_of_the_reports_for_the_same_period(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        period = (self.starts - 7 * DAY, self.starts)
+        self.assertEqual(data["costs_previous"]["total_weighted"], costs.report(self.now, period=period)["total_weighted"])
+        expected = guardstats.report(self.now, period=period)
+        self.assertEqual({k: data["guard_stats_previous"][k] for k in expected}, expected)
+
+    def test_both_weeks_carry_the_same_files_and_generated_at(self) -> None:
+        self.measure(self.reset)
+        data = self.export()
+        self.assertEqual((data["costs"]["files"], data["costs"]["generated_at"]),
+                         (data["costs_previous"]["files"], data["costs_previous"]["generated_at"]))
+
+    def test_without_a_week_there_is_no_previous_week(self) -> None:
+        for reset in (None, int(self.now - 60)):
+            with self.subTest(seven_day_reset=reset):
+                self.measure(reset)
+                data = self.export()
+                self.assertIsNone(data["costs_previous"])
+                self.assertIsNone(data["guard_stats_previous"])
+        self.assertIsNone(self.export()["costs_previous"])
+
+    def test_no_costs_makes_both_cost_fields_null_and_keeps_both_guard_sections(self) -> None:
+        self.measure(self.reset)
+        data = self.export(costs=False)
+        self.assertIsNone(data["costs"])
+        self.assertIsNone(data["costs_previous"])
+        self.assertEqual((data["guard_stats"]["basis"], data["guard_stats_previous"]["basis"]), ("week", "week"))
+
+    def test_an_invalid_period_keeps_the_previous_guard_complete(self) -> None:
+        self.measure(self.reset)
+        bad = self.export_with_start(int(self.now))
+        self.assertIsNone(bad["guard_stats"])
+        self.assertEqual(bad["guard_stats_previous"]["basis"], "week")
+
+    def test_a_failing_guard_report_gives_null_in_both_weeks(self) -> None:
+        self.measure(self.reset)
+        with mock.patch("tokentempo.guardstats.report", side_effect=OSError("unreadable")):
+            data = self.export()
+        self.assertIsNone(data["guard_stats_previous"])
+
+    def export_with_start(self, starts_at: int) -> dict:
+        """An export whose week starts at `starts_at` (a period from there to now is empty or reversed)."""
+        original = app._forecast_dict
+
+        def moved(fc: object, resets_at: int, _starts: int) -> dict:
+            return original(fc, resets_at, starts_at)  # type: ignore[arg-type]
+        with mock.patch.object(app, "_forecast_dict", moved):
+            return self.export()
+
+    def test_a_failing_guard_report_gives_null_and_keeps_the_costs(self) -> None:
+        self.measure(self.reset)
+        with mock.patch("tokentempo.guardstats.report", side_effect=OSError("unreadable")):
+            data = self.export()
+        self.assertIsNone(data["guard_stats"])
+        self.assertIsNotNone(data["costs"])
+
+    def test_no_costs_keeps_the_guard_section_and_skips_the_report(self) -> None:
+        self.measure(self.reset)
+        data = self.export(costs=False)
+        self.assertIsNone(data["costs"])
+        self.assertEqual(data["guard_stats"]["basis"], "week")
+
+
 class JsonContractTests(TempHomeTestCase):
     """`tokentempo json` and its description in docs/cli.md must not drift apart."""
 
@@ -473,7 +673,7 @@ class JsonContractTests(TempHomeTestCase):
         self.addCleanup(patcher.stop)
 
     def export(self) -> dict:
-        return json.loads(app.export_json(Config(app_costs=True), self.now))
+        return json.loads(app.export_json(Config(), self.now))
 
     def exports(self) -> "list[dict]":
         """An export with own weekly history (rhythm without `source`) and one with logs only (with `source`)."""

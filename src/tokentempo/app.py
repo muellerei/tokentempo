@@ -9,11 +9,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, paths
 from .config import Config, load_config, parse_float, save_config
-from .forecast import MIN_WEEKS_STAGE3, completed_weeks, STATUS_EARLY, Forecast
+from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
@@ -398,25 +398,104 @@ def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float) ->
 # ---------------------------------------------------------------- costs
 
 COSTS_CACHE_SECONDS = 15 * 60
-COSTS_DETAIL_DAYS = 7
-COSTS_DETAIL_LIMIT = 5
+COSTS_DETAIL_LIMIT = 50
+BASIS_WEEK = "week"
+BASIS_LAST_7_DAYS = "last_7_days"
 
 
-def costs_detail(now: float) -> Optional[Dict[str, object]]:
-    """Compact costs report for the app (field `costs` of `json`); reading the logs takes seconds, so it is cached for 15 minutes.
+WEEK_SECONDS = WEEK_HOURS * 3600
 
-    The cache holds the same sums as `costs --json` (project, branch, role, tokens), no message text.
-    A missing, damaged or future-dated cache is rebuilt; a failing rebuild gives no section.
+
+def detail_spans(now: float, period: Optional["tuple[float, float]"] = None
+                 ) -> "tuple[tuple[float, float], Optional[tuple[float, float]], str]":
+    """The half open spans `[start, end)` of the current and the previous week in `json`, and the ``basis`` of both.
+
+    With the current ``period`` (from the start of the week) the previous week is the one right before its start;
+    without, the current span is the last 7 days up to ``now`` and there is no previous one.
     """
+    if period is None:
+        return (now - WEEK_SECONDS, now), None, BASIS_LAST_7_DAYS
+    return period, (period[0] - WEEK_SECONDS, period[0]), BASIS_WEEK
+
+
+_COSTS_FIELDS = {"main", "subagent", "features", "roles", "total_weighted", "window_days",
+                 "features_omitted_weighted", "roles_omitted_weighted"}  # an entry without the last two has 5 rows: rebuilt
+
+
+def _cached_costs(saved: object, slot: str, key: Optional[float], now: float,
+                  max_age: Optional[float]) -> Optional[Dict[str, Any]]:
+    """The cached entry (`saved_at`, `since`, `data`) of ``slot`` if it is for the start ``key``, not future-dated, not older than ``max_age``."""
+    entry = saved.get(slot) if isinstance(saved, dict) else None
+    if not (isinstance(entry, dict) and "since" in entry and entry["since"] == key
+            and isinstance(entry.get("saved_at"), (int, float)) and isinstance(entry.get("data"), dict)):
+        return None
+    age = now - entry["saved_at"]
+    data = entry["data"]
+    if age < 0 or (max_age is not None and age >= max_age):
+        return None
+    if (_COSTS_FIELDS <= set(data) and isinstance(data["main"], dict) and isinstance(data["subagent"], dict)):
+        return entry
+    return None
+
+
+def _detail_report(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The compact form of the app: ``COSTS_DETAIL_LIMIT`` rows per list, plus the weighted sum of the rows left out
+    (summed from the full list before the cut, only here: `costs --json` and the MCP tool do not carry it)."""
+    result = costs.limited(data, COSTS_DETAIL_LIMIT)
+    for name in ("features", "roles"):
+        result[f"{name}_omitted_weighted"] = round(sum(row["weighted"] for row in data[name][COSTS_DETAIL_LIMIT:]))
+    return result
+
+
+def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
+                 ) -> "tuple[Optional[Dict[str, object]], Optional[Dict[str, object]]]":
+    """Compact costs reports for the app (fields `costs` and `costs_previous` of `json`): the current period and the
+    seven days before its start. Reading the logs takes seconds, so both are cached.
+
+    Without ``period`` the current report covers the last 7 days (`basis: last_7_days`) and there is no previous one;
+    with one it covers the period and the previous week is ``[start - 7 d, start)`` (`basis: week`).
+    ``costs-cache.json`` holds one entry per report with the start of its period as key, the same sums as
+    `costs --json` (project, branch, role, tokens), no message text. The current report is valid for 15 minutes and
+    only for the same start, so that after a reset the sums of the old week do not stay under the new heading; the
+    rolling 7 days have no fixed start and are keyed by `null`. The previous week is complete and stays valid as
+    long as its start is the same. What is missing is read in one pass over the logs, from the earliest start of
+    the missing reports; if only the current one is, that is the current week alone. A missing, damaged,
+    future-dated or old-form cache (no `current` entry) is rebuilt; a failing rebuild gives no report.
+    """
+    span, previous_span, basis = detail_spans(now, period)
+    keys = {"current": None if period is None else period[0], "previous": previous_span[0] if previous_span else None}
     saved = read_json(paths.costs_cache_file(), default=None)
-    if (isinstance(saved, dict) and isinstance(saved.get("saved_at"), (int, float))
-            and 0 <= now - saved["saved_at"] < COSTS_CACHE_SECONDS and isinstance(saved.get("data"), dict)
-            and {"main", "subagent", "features", "roles", "total_weighted", "window_days"} <= set(saved["data"])
-            and isinstance(saved["data"]["main"], dict) and isinstance(saved["data"]["subagent"], dict)):
-        return saved["data"]
+    entries = {"current": _cached_costs(saved, "current", keys["current"], now, COSTS_CACHE_SECONDS),
+               "previous": _cached_costs(saved, "previous", keys["previous"], now, None) if previous_span else None}
+    rebuild = []
+    for slot, wanted in (("current", span), ("previous", previous_span)):
+        if wanted is None or entries[slot] is not None:
+            continue
+        try:
+            costs.check_period(*wanted)
+        except ValueError:
+            continue  # an invalid period gives no report, the other one is still built
+        rebuild.append((slot, wanted))
+    if rebuild:
+        try:
+            reports = costs.report_periods([wanted for _, wanted in rebuild], now=now)
+            for (slot, wanted), data in zip(rebuild, reports):
+                data = _detail_report(data)
+                data.update({"until": int(wanted[1]), "basis": basis})
+                entries[slot] = {"saved_at": int(now), "since": keys[slot], "data": data}
+            write_json_atomic(paths.costs_cache_file(), entries)
+        except (OSError, ValueError):
+            return None, None
+    current, previous = entries["current"], entries["previous"]
+    return (current["data"] if current else None), (previous["data"] if previous else None)
+
+
+def guard_stats_detail(now: float, period: Optional["tuple[float, float]"] = None) -> Optional[Dict[str, object]]:
+    """Guard statistics for `json` over the same period as the costs; an invalid period gives no section."""
     try:
-        data = costs_report(COSTS_DETAIL_DAYS, COSTS_DETAIL_LIMIT, now=now)
-        write_json_atomic(paths.costs_cache_file(), {"saved_at": int(now), "data": data})
+        span, _, basis = detail_spans(now, period)
+        data = guardstats.report(now, period=span)
+        data.update({"since": int(span[0]), "until": int(span[1]), "basis": basis})
     except (OSError, ValueError):
         return None
     return data
@@ -470,8 +549,7 @@ def _rhythm_output(data: Optional[Dict[str, object]]) -> Optional[Dict[str, obje
 def export_json(config: Optional[Config] = None, now: Optional[float] = None, costs: bool = True) -> str:
     """Everything a UI needs, as JSON (used by the desktop app).
 
-    The slow cost report is only computed with `app_costs` set and `costs` true; otherwise the field is `null`,
-    as when the report fails."""
+    Without `costs` the slow cost report is skipped and the field is `null`, as when the report fails."""
     config = config or load_config()
     current = now if now is not None else time.time()
     snapshot = load_snapshot()
@@ -480,7 +558,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
-                                 "guard_stats": guardstats.report(current), "costs": costs_detail(current) if costs and config.app_costs else None}
+                                 "guard_stats": None, "guard_stats_previous": None,
+                                 "costs": None, "costs_previous": None}
     collector = read_json(paths.collector_state_file(), default={}) or {}
     result["collector"] = {k: collector.get(k) for k in ("last_run", "last_outcome", "next_poll_at")}
     if snapshot is not None:
@@ -496,6 +575,12 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
             w = snapshot.windows[FIVE_HOUR]
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
         result["rhythm"] = _rhythm_output(rhythm_data)
+    # Costs and guard count from the start of the week; without a week the last 7 days.
+    period = (result["week"]["starts_at"], int(current)) if result["week"] else None  # type: ignore[index]
+    previous = detail_spans(current, period)[1]
+    result["guard_stats"] = guard_stats_detail(current, period)
+    result["guard_stats_previous"] = guard_stats_detail(current, previous) if previous else None
+    result["costs"], result["costs_previous"] = costs_detail(current, period) if costs else (None, None)
     return json.dumps(result, ensure_ascii=False)
 
 

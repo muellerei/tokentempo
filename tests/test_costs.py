@@ -9,6 +9,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, iso, response, synthetic_week
 
@@ -475,6 +476,108 @@ class CompactTests(Fixture):
     def test_default_output_is_small(self) -> None:
         self.many(300)
         self.assertLess(len(self.run_cli("--json")), 40000)
+
+
+class PeriodTests(Fixture):
+    """A period from start to end counts half open (`since <= ts < until`); `days` stays as it was."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.start = int(self.now) - 10 * DAY
+        write_lines(self.root / "proj" / "edge.jsonl", [
+            response(self.start - 1, "e0", "claude-opus-5-5", branch="edge"),   # one second before
+            response(self.start, "e1", "claude-opus-5-5", branch="edge"),       # exactly on the start
+            response(self.start + DAY, "e2", "claude-opus-5-5", branch="edge"),
+            response(self.start + 2 * DAY, "e3", "claude-opus-5-5", branch="edge")])  # exactly on the end
+
+    def edge(self, period: tuple) -> int:
+        """Entries of the branch `edge` in the period (every entry weighs the same)."""
+        one = costs.report(now=self.now, roots=[self.root], rounded=False,
+                           period=(self.start + DAY, self.start + DAY + 1))["total_weighted"]
+        data = costs.report(now=self.now, roots=[self.root], rounded=False, period=period)
+        found = [f for f in data["features"] if f["feature"] == "edge"]
+        return round(found[0]["weighted"] / one) if found else 0
+
+    def test_the_start_counts_and_the_end_does_not(self) -> None:
+        self.assertEqual(self.edge((self.start, self.start + 2 * DAY)), 2)
+
+    def test_the_entry_one_second_before_the_start_does_not_count(self) -> None:
+        self.assertEqual(self.edge((self.start - 1, self.start + 2 * DAY)), 3)
+        self.assertEqual(self.edge((self.start, self.start + 2 * DAY)), 2)
+
+    def test_period_fields(self) -> None:
+        data = costs.report(now=self.now, roots=[self.root], period=(self.start, self.start + 3.5 * DAY))
+        self.assertEqual((data["since"], data["window_days"]), (self.start, 3.5))
+
+    def test_window_days_has_three_places(self) -> None:
+        data = costs.report(now=self.now, roots=[self.root], period=(0, 100000))
+        self.assertEqual(data["window_days"], 1.157)
+
+    def test_an_invalid_period_raises(self) -> None:
+        for period in ((5, 5), (6, 5), (True, 5), ("a", 5), (float("nan"), 5), (1, float("inf"))):
+            with self.subTest(period=period), self.assertRaises(ValueError):
+                costs.report(now=self.now, roots=[self.root], period=period)
+
+    def test_days_still_counts_up_to_and_including_now(self) -> None:
+        write_lines(self.root / "proj" / "now.jsonl", [response(self.now, "n1", "claude-opus-5-5", branch="onnow")])
+        data = costs.report(now=self.now, roots=[self.root], days=1.5)
+        self.assertIn("onnow", [f["feature"] for f in data["features"]])
+        self.assertEqual(data["window_days"], 1.5)
+
+
+class PeriodsTests(Fixture):
+    """Several half open periods in one pass give the reports of the single calls."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.edge = int(self.now) - 5 * DAY
+        write_lines(self.root / "proj" / "edge.jsonl", [
+            response(self.edge - DAY, "p0", "claude-opus-5-5", branch="early"),
+            response(self.edge - 1, "p1", "claude-opus-5-5", branch="before"),
+            response(self.edge, "p2", "claude-opus-5-5", branch="onedge"),
+            response(self.edge + DAY, "p3", "claude-opus-5-5", branch="later")])
+        self.periods = [(self.edge - 7 * DAY, self.edge), (self.edge, int(self.now))]
+
+    def branches(self, data: dict) -> set:
+        return {f["feature"] for f in data["features"]}
+
+    def test_each_report_equals_the_single_call(self) -> None:
+        both = costs.report_periods(self.periods, now=self.now, roots=[self.root])
+        for period, data in zip(self.periods, both):
+            single = costs.report(now=self.now, roots=[self.root], period=period)
+            self.assertEqual({k: v for k, v in data.items() if k != "files"},
+                             {k: v for k, v in single.items() if k != "files"})
+
+    def test_an_entry_on_the_boundary_counts_only_in_the_later_period(self) -> None:
+        earlier, later = costs.report_periods(self.periods, now=self.now, roots=[self.root])
+        self.assertIn("onedge", self.branches(later))
+        self.assertNotIn("onedge", self.branches(earlier))
+
+    def test_the_entry_one_second_before_counts_only_in_the_earlier_period(self) -> None:
+        earlier, later = costs.report_periods(self.periods, now=self.now, roots=[self.root])
+        self.assertIn("before", self.branches(earlier))
+        self.assertNotIn("before", self.branches(later))
+
+    def test_the_reports_share_files_and_generated_at(self) -> None:
+        earlier, later = costs.report_periods(self.periods, now=self.now, roots=[self.root])
+        self.assertEqual((earlier["files"], earlier["generated_at"]), (later["files"], later["generated_at"]))
+
+    def test_each_log_file_is_read_once(self) -> None:
+        from collections import Counter
+        reads: Counter = Counter()
+        real = costs.sessionlogs.iter_usage
+
+        def counting(path):
+            reads[path] += 1
+            return real(path)
+        with mock.patch("tokentempo.sessionlogs.iter_usage", counting):
+            costs.report_periods(self.periods, now=self.now, roots=[self.root])
+        self.assertTrue(reads)
+        self.assertEqual(max(reads.values()), 1)
+
+    def test_an_invalid_period_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            costs.report_periods([self.periods[0], (5, 5)], now=self.now, roots=[self.root])
 
 
 class ReserveTests(TempHomeTestCase):

@@ -218,14 +218,20 @@ test("a failed read keeps the language of the last good answer", async () => {
 });
 
 test("guard and costs words follow the language, singular and plural", async () => {
-  const one = { ...liveData("en"), guard_stats: { ...sample.guard_stats, window_days: 1, starts: 1 },
-    costs: { ...sample.costs, window_days: 1 } };
-  const en = await runPage(one);
+  const one = { ...liveData("en"), guard_stats: { ...sample.guard_stats, window_days: 1, starts: 1, basis: "last_7_days" },
+    costs: { ...sample.costs, window_days: 1, basis: "last_7_days" } };
+  const shown = { stored: { "tokentempo.settings": JSON.stringify({ showCosts: true, showGuard: true }) } };
+  const en = await runPage(one, shown);
   assert.match(en.el("view").innerHTML, /Guard: 1 subagent start in the last 24 hours/);
   assert.match(en.el("view").innerHTML, /Last 24 hours: <span class="num">312,000,000<\/span> weighted tokens/);
-  const de = await runPage(liveData("de"));
+  const seven = { ...liveData("de"), guard_stats: { ...sample.guard_stats, window_days: 7, basis: "last_7_days" },
+    costs: { ...sample.costs, window_days: 7, basis: "last_7_days" } };
+  const de = await runPage(seven, shown);
   assert.match(de.el("view").innerHTML, /Bremse: 11 Subagent-Starts in den letzten 7 Tagen/);
   assert.match(de.el("view").innerHTML, /Letzte 7 Tage: <span class="num">312\.000\.000<\/span> gewichtete Tokens/);
+  const week = await runPage(liveData("de"), shown);
+  assert.match(week.el("view").innerHTML, /Bremse: 11 Subagent-Starts seit (Mo|Di|Mi|Do|Fr|Sa|So) \d\d:\d\d/);
+  assert.match(week.el("view").innerHTML, /Seit (Mo|Di|Mi|Do|Fr|Sa|So) \d\d:\d\d: <span class="num">312\.000\.000<\/span> gewichtete Tokens/);
 });
 
 // Every key the page asks for with txt(...) is read from the source: a literal must exist in both languages, a
@@ -251,4 +257,67 @@ test("every key the page uses exists in German and English", () => {
       assert.ok(Object.keys(STRINGS[lang]).some(k => pattern.test(k)), `${lang} lacks ${key}`);
     }
   }
+});
+
+test("the checkboxes for costs and guard have texts in both languages", async () => {
+  assert.equal(STRINGS.de["app.settings.show_costs"], "Kosten zeigen");
+  assert.equal(STRINGS.de["app.settings.show_guard"], "Bremse zeigen");
+  assert.equal(STRINGS.en["app.settings.show_costs"], "Show costs");
+  assert.equal(STRINGS.en["app.settings.show_guard"], "Show guard");
+  for (const [language, labels] of [["de", ["Kosten zeigen", "Bremse zeigen"]], ["en", ["Show costs", "Show guard"]]]) {
+    const dlg = await openSettings(await runPage(liveData(language)));
+    for (const label of labels) assert.ok(dlg.includes(label), `${language}: ${label}`);
+  }
+});
+
+test("the period and cost notes have texts in both languages", () => {
+  assert.equal(STRINGS.de["app.gs.period.since"], "seit {when}");
+  assert.equal(STRINGS.en["app.gs.period.since"], "since {when}");
+  assert.equal(STRINGS.de["app.cd.title.since"], "Seit {when}: {total} gewichtete Tokens");
+  assert.equal(STRINGS.en["app.cd.title.since"], "Since {when}: {total} weighted tokens");
+  assert.equal(STRINGS.de["app.cd.empty.since"], "Keine Kosten seit {when}.");
+  assert.equal(STRINGS.en["app.cd.empty.since"], "No costs since {when}.");
+  assert.equal(STRINGS.de["app.cd.note.weighted"], "Gewichtet: Cache-Lesen zählt 0,1, alles andere wie Tokens.");
+  assert.equal(STRINGS.en["app.cd.note.weighted"], "Weighted: cache reads count 0.1, everything else counts as tokens.");
+  assert.equal(STRINGS.de["app.cd.note.scope"], "Die Kosten zählen nur Claude Code, die Wochenprozente auch claude.ai und die Desktop-App. Die beiden Zahlen lassen sich deshalb nicht ineinander umrechnen.");
+  assert.equal(STRINGS.en["app.cd.note.scope"], "The costs count only Claude Code, the weekly percentage also claude.ai and the desktop app. So the two numbers do not convert into each other.");
+});
+
+test("the week switch texts exist in both languages, with their placeholders", () => {
+  const expected = {
+    "app.week.group": ["Zeitraum", "Period"],
+    "app.week.current": ["Diese Woche", "This week"],
+    "app.week.previous": ["Vorwoche", "Last week"],
+    "app.gs.period.previous": ["in der Vorwoche ({from} bis {until})", "last week ({from} to {until})"],
+    "app.cd.title.previous": ["Vorwoche ({from} bis {until}): {total} gewichtete Tokens", "Last week ({from} to {until}): {total} weighted tokens"],
+    "app.cd.empty.previous": ["Keine Kosten in der Vorwoche ({from} bis {until}).", "No costs last week ({from} to {until})."],
+  };
+  for (const [key, [de, en]] of Object.entries(expected)) {
+    assert.equal(STRINGS.de[key], de, key);
+    assert.equal(STRINGS.en[key], en, key);
+  }
+});
+
+test("last week in both languages shows no placeholder or key left over", async () => {
+  const shown = { stored: { "tokentempo.settings": JSON.stringify({ showCosts: true, showGuard: true }) } };
+  for (const language of ["de", "en"]) {
+    const p = await runPage(() => liveData(language), shown);
+    p.el("weekPreviousBtn").onclick();
+    await p.settle();
+    const text = p.el("view").innerHTML.replace(/<[^>]*>/g, " ");
+    assert.doesNotMatch(text, /\{[a-z]+\}/, language);
+    assert.doesNotMatch(text, RAW_KEY, language);
+    assert.doesNotMatch(text, /undefined|NaN|null/, language);
+  }
+});
+
+test("the texts of the fold button and the rest row exist in both languages", () => {
+  assert.equal(STRINGS.de["app.cd.show_more"], "Mehr zeigen ({n})");
+  assert.equal(STRINGS.en["app.cd.show_more"], "Show more ({n})");
+  assert.equal(STRINGS.de["app.cd.show_less"], "Weniger zeigen");
+  assert.equal(STRINGS.en["app.cd.show_less"], "Show less");
+  assert.equal(STRINGS.de["app.cd.rest"], "{n} weitere, zusammen {sum}");
+  assert.equal(STRINGS.en["app.cd.rest"], "{n} more, together {sum}");
+  assert.equal(STRINGS.de["app.cd.rest_count"], "{n} weitere");
+  assert.equal(STRINGS.en["app.cd.rest_count"], "{n} more");
 });

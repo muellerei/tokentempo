@@ -49,7 +49,7 @@ export async function runPage(data, options = {}) {
       if (args[0] === "config" && options.onConfig) options.onConfig(args);
       if (args[0] === "json") {
         const d = structuredClone(typeof data === "function" ? data() : data);
-        if (args.includes("--no-costs")) d.costs = null; // what the core prints with the option
+        if (args.includes("--no-costs")) { d.costs = null; d.costs_previous = null; } // what the core prints with the option
         return { code: 0, stdout: JSON.stringify(d), stderr: "" };
       }
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };

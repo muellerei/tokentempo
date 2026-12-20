@@ -54,8 +54,6 @@ class Config:
     agent_max_accuracy_error: float = 10.0
     # Append a warning segment to the Claude Code statusline when the budget gets tight.
     statusline_warning: bool = True
-    # Show the cost section in the desktop app. Off by default: `tokentempo json` then skips the slow report.
-    app_costs: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

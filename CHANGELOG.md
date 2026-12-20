@@ -39,7 +39,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - Installed with Homebrew, the wrapper runs the core from the Homebrew folder ([origin](GLOSSARY.md#origin)), so `brew upgrade` takes effect on the next call. After `brew uninstall` it falls back to the copy in the data folder. `setup` also copies a built `TokenTempo.app` to `~/Applications`.
 - The Mac app compares its version with the core's (`core_version` in `tokentempo json`) and asks you to run `tokentempo setup` when they differ. For a newer schema than it knows it shows only that hint, not values it would misread.
 - `doctor` checks the installation (`install`): a missing install record, a Homebrew origin that is gone, a fallback copy that differs from the origin, an app older than the core, and a missing Python. The check `statusline` no longer passes a foreign command that merely contains the word `tokentempo`.
-- Every release carries the Mac app as `TokenTempo-<version>-universal.zip` next to the source archive: built for Apple silicon and Intel, signed ad hoc, checked before and after packing, with its SHA-256 and a provenance attestation. Decision: [ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md); steps: [docs/architecture.md](docs/architecture.md#release).
+- Every release carries its own source archive `tokentempo-<version>.tar.gz`, with its SHA-256 and a provenance attestation. The release also builds the Mac app for Apple silicon and Intel and checks it, but does not publish it yet: you build the app with `app/build.sh`. Decision: [ADR 0025](docs/adr/0025-the-first-releases-ship-the-source-only.md); steps: [docs/architecture.md](docs/architecture.md#release).
 - The skill links to the glossary with an absolute URL, because it is read from a copy that holds only `src/` and `skills/`.
 - `setup` and `teardown` leave the collector of another installation alone and report `collector: kept (not ours)`. `setup --replace-collector` replaces it.
 
@@ -57,7 +57,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - After `install.sh --core-only` (the app build) or a `setup` interrupted before the statusline step, a later full `setup` never took over an older statusline, and `teardown` left it pointing at a removed wrapper. The install record now marks the statusline as open until a full run has handled it.
 - `teardown` removed every equivalent guard hook once it had written one. An equivalent hook from someone else now stays.
 - `teardown` left the `.new-*` and `.old-*` folders of an interrupted swap behind. It removes them now.
-- The release workflow builds with a read token and no signing token; publishing and the attestation run in a second job that only handles the finished zip.
+- The release workflow builds with a read token and no signing token; publishing and the attestation run in a second job that builds nothing.
 - The hint for a missing `claude` quotes the path of the wrapper, which holds a space in the default location.
 
 ## [0.1.0-beta.1] - 2026-12-10

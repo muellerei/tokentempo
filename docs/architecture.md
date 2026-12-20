@@ -256,25 +256,25 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1, 3, 4 and 5) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only, no OIDC token, and hands the zip on as an artifact. The job `publish` (steps 2, 6 and 7) holds the rights to publish and to sign, runs only our own steps and first compares the SHA-256 of the downloaded zip with the one `build` measured. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1, 3, 4 and 5) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 6 and 7) holds the rights to publish and to sign, runs only our own steps and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
 2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
 3. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin`, Tauri command line 2.13.0 installed with `--locked`). The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`.
 4. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`) and the version.
-5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the notes as well.
-6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive and the zip.
-7. `gh release create` publishes both files. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
+5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the Homebrew formula ([ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
+6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive.
+7. `gh release create` publishes the source archive. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
 
-Whoever distrusts the zip checks where it comes from:
+Whoever distrusts the source archive checks where it comes from:
 
 ```bash
-gh attestation verify TokenTempo-<version>-universal.zip --repo muellerei/tokentempo --source-ref refs/tags/v<version>
+gh attestation verify tokentempo-<version>.tar.gz --repo muellerei/tokentempo --source-ref refs/tags/v<version>
 ```
 
-The check passes only for a file built by this repository's workflow from that tag; `--source-ref` is what pins the tag, without it a zip from a rehearsal or another branch passes as well. The Homebrew formula does not run it; it checks the SHA-256 ([ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md)).
+The check passes only for a file made by this repository's workflow from that tag; `--source-ref` is what pins the tag.
 
-**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 3 to 5), lets a read-only job `rehearsal` attest the zip (step 6, for the zip only), publishes nothing and keeps the zip as the artifact `TokenTempo-<version>-universal` of the run. A rehearsal does not come from a tag, so the check with `--source-ref refs/tags/v<version>` fails for its zip on purpose; verify it with `--source-ref refs/heads/<branch>` instead.
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 1, 3, 4 and 5) and publishes nothing; the zip ends with the runner.
 
 ## Tests
 

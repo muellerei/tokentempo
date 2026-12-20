@@ -1,4 +1,5 @@
-"""release.yml: the job that runs foreign build code holds no right to publish or to sign."""
+"""release.yml: the job that runs foreign build code holds no right to publish or to sign, and the built app
+stays on the runner until the formula carries it (ADR 0025)."""
 import re
 import unittest
 from pathlib import Path
@@ -26,14 +27,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
         for right in ("contents: write", "id-token", "attestations", "gh release"):
             self.assertNotIn(right, build)
 
-    def test_only_the_jobs_after_the_build_sign_or_publish_and_none_of_them_builds(self) -> None:
+    def test_only_the_job_after_the_build_signs_or_publishes_and_it_does_not_build(self) -> None:
         after = {name: text for name, text in jobs().items() if name != "build"}
-        self.assertEqual(sorted(after), ["publish", "rehearsal"])
-        for name, text in after.items():
-            self.assertIn("needs: build", text, name)
-            self.assertNotIn("cargo", text, name)
+        self.assertEqual(sorted(after), ["publish"])
+        self.assertIn("needs: build", after["publish"])
+        self.assertNotIn("cargo", after["publish"])
         self.assertIn("contents: write", after["publish"])
-        self.assertNotIn("contents: write", after["rehearsal"])
+
+    def test_the_built_app_leaves_the_runner_in_no_form(self) -> None:
+        # No artifact of the run and no asset of the release: a binary needs the licence notices of its crates.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        for step in ("upload-artifact", "download-artifact"):
+            self.assertNotIn(step, text)
+        publish = jobs()["publish"]
+        self.assertNotIn(".zip", publish)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" "tokentempo-$VERSION.tar.gz" \\\n', publish)
 
     def test_the_build_job_leaves_no_token_in_the_checkout(self) -> None:
         self.assertIn("persist-credentials: false", jobs()["build"])

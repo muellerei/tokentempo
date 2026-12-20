@@ -39,6 +39,7 @@
 | Place | Contents |
 |---|---|
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | empty marker: the first start has happened |
+| `~/Library/Application Support/io.github.muellerei.tokentempo/window.json` | size of the window in points and its position, nothing else |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification), WebKit caches |
 | Login item with the system (`SMAppService`, visible in "Login Items") | only if "Launch at login" is on |
 

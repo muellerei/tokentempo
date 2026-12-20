@@ -1,0 +1,58 @@
+// The window starts hidden; the page has the shell restore it (size, place) and shows it first thing, before any
+// question to the core, and again when that did not work.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { liveData, runPage } from "./pageharness.mjs";
+
+const count = (log, what) => log.order.filter(x => x === what).length;
+const calls = page => JSON.parse(JSON.stringify(page.log.windowCalls));
+const hideOnBlurOff = { "tokentempo.settings": JSON.stringify({ hideOnBlur: false }) };
+
+test("restore and show come first, before the page asks the core anything", async () => {
+  const { log } = await runPage(liveData("en"));
+  assert.deepEqual(log.order.slice(0, 3), ["restore", "show", "coreInstalled"]);
+  assert.equal(count(log, "show"), 1, "shown once when the first attempt worked");
+});
+
+test("restore takes no argument: the shell does not know the hide on blur setting", async () => {
+  assert.deepEqual(calls(await runPage(liveData("en"))), [[]]);
+  assert.deepEqual(calls(await runPage(liveData("en"), { stored: hideOnBlurOff })), [[]]);
+});
+
+test("without the core the window is restored and shown too", async () => {
+  const { log } = await runPage(liveData("en"), { installed: false });
+  assert.deepEqual(log.order, ["restore", "show", "coreInstalled"]);
+});
+
+test("a failing restore does not keep the window hidden", async () => {
+  const { log } = await runPage(liveData("en"), { restoreFails: true });
+  assert.ok(count(log, "show") >= 1);
+  assert.ok(log.order.indexOf("show") < log.order.indexOf("coreInstalled"));
+});
+
+test("a refused first show is tried again at the end, with the core", async () => {
+  const { log } = await runPage(liveData("en"), { showFailsOnce: true });
+  assert.equal(count(log, "show"), 2);
+  assert.equal(count(log, "restore"), 2);
+  assert.equal(log.order.at(-1), "show", "the second try comes after the startup work");
+});
+
+test("a refused first show is tried again at the end, without the core", async () => {
+  const { log } = await runPage(liveData("en"), { showFailsOnce: true, installed: false });
+  assert.deepEqual(log.order, ["restore", "show", "coreInstalled", "restore", "show"]);
+});
+
+test("a failing startup does not leave the window hidden", async () => {
+  const { log } = await runPage(liveData("en"), { showFailsOnce: true, coreFails: true });
+  assert.equal(count(log, "show"), 2);
+});
+
+test("the page does not place the window at start: restore does", async () => {
+  const { log } = await runPage(liveData("en"));
+  assert.deepEqual(log.order.slice(0, 2), ["restore", "show"]);
+});
+
+test("with hide on blur off the window is not placed either", async () => {
+  const { log } = await runPage(liveData("en"), { stored: hideOnBlurOff });
+  assert.deepEqual(log.order.slice(0, 2), ["restore", "show"]);
+});

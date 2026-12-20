@@ -572,7 +572,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false };
-  const APP_VERSION = "34";
+  const APP_VERSION = "41";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -849,7 +849,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     // window: treat that as the closing click instead of reopening it right away.
     if (Date.now() - hiddenByBlurAt < 500) return;
     if (windowShown()) { await desktop.window.hide().catch(() => {}); return; }
-    await desktop.window.place({ anchor: "top_right", margin: 8 }).catch(() => {});
+    // The shell's show places the window: where it was remembered, else under the symbol.
     await desktop.window.show().catch(() => {});
   }
 
@@ -1002,7 +1002,20 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       render(SAMPLE, { banner: txt("app.sample.browser") });
       return;
     }
-    await start();
+    // The window starts hidden: the shell sizes and places it in restore, then it shows, before anything waits on the core.
+    let shown = await reveal();
+    try {
+      await start();
+    } finally {
+      // Only when the first try failed: a window the user hid meanwhile must stay hidden.
+      if (!shown) await reveal();
+    }
+  }
+
+  // True when the window is visible. A window that cannot be restored must not keep it hidden.
+  async function reveal() {
+    await desktop.window.restore().catch(() => {});
+    return desktop.window.show().then(() => true, () => false);
   }
 
   boot();

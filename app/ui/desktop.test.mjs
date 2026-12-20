@@ -263,19 +263,22 @@ test("unknown shell events are ignored", async () => {
   env.emit(undefined);
 });
 
-test("window.show, hide and place map to the commands window_show, window_hide, window_place", async () => {
+test("window.show and hide map to the commands window_show and window_hide", async () => {
   const env = load(async () => null);
   const d = await desktopOf(env);
   await d.window.show();
   await d.window.hide();
-  await d.window.place({ anchor: "top_right", margin: 8 });
-  await d.window.place();
   assert.deepEqual(env.calls, [
     ["window_show", null],
     ["window_hide", null],
-    ["window_place", { anchor: "top_right", margin: 8 }],
-    ["window_place", { anchor: "top_right", margin: 0 }],
   ]);
+});
+
+test("window.restore maps to window_restore and hands nothing over", async () => {
+  const env = load(async () => null);
+  const d = await desktopOf(env);
+  await d.window.restore();
+  assert.deepEqual(env.calls, [["window_restore", null]]);
 });
 
 test("only desktop.js knows window.__TAURI__", () => {
@@ -336,14 +339,6 @@ test("index.html: setup hint is the terminal command without a button", () => {
   assert.equal(setupTexts.length, 2, "German and English");
   for (const t of setupTexts) assert.ok(t.includes("tokentempo setup"), "names the command next to ./install.sh");
   assert.ok(!html.includes('id="installBtn"'));
-});
-
-test("index.html: togglePopover places the window before it shows it", () => {
-  const fn = html.match(/async function togglePopover\(\) \{[\s\S]*?\n  \}\n/);
-  assert.ok(fn, "togglePopover not found");
-  const place = fn[0].indexOf("window.place(");
-  const show = fn[0].indexOf("window.show(");
-  assert.ok(place > 0 && show > place, "place must come before show");
 });
 
 test("index.html: drag strip is a Tauri drag region", () => {

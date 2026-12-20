@@ -81,7 +81,7 @@
       window: {
         show: () => call("window_show"),
         hide: () => call("window_hide"),
-        place: ({ anchor = "top_right", margin = 0 } = {}) => call("window_place", { anchor, margin }),
+        restore: () => call("window_restore"),
       },
       app: { dock: { setBadge: text => call("dock_set_badge", { text }) }, version: appVersion },
       autostart: { get: () => call("autostart_get"), set: on => call("autostart_set", { on }) },

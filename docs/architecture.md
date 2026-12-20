@@ -202,6 +202,7 @@ Outside the data folder the Mac app creates only:
 | `~/Applications/TokenTempo.app` | the built app (`app/build.sh`, or copied by `tokentempo setup` from an origin that holds a bundle) |
 | Login item (no path: registered with the system through `SMAppService`) | setting "Launch at login"; state and switching come from the system |
 | `~/Library/Application Support/io.github.muellerei.tokentempo/first-run-done` | marker of the first start: Without it the app switches the login on once |
+| `~/Library/Application Support/io.github.muellerei.tokentempo/window.json` | the remembered window in logical points: `width`, `height`, and `x`, `y` once you have moved the window (the setting hide on blur does not matter); a missing or damaged file, or one without `x`, `y`, means 480 × 820 under the symbol |
 | `~/Library/WebKit/io.github.muellerei.tokentempo`, `~/Library/Caches/io.github.muellerei.tokentempo` | the interface's storage (display settings, last state for the notification) and caches |
 
 `tokentempo teardown` (`uninstall.sh`) always removes the login item, with `--purge` also the other places of the table.

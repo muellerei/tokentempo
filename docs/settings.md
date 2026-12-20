@@ -8,7 +8,7 @@
 | Menu bar: direction arrow, usage, forecast, 5-hour value | each on/off | on |
 | Values in the menu bar | always / only when action is needed | always |
 | Click on the menu bar item | show and hide the window / open menu | window |
-| Hide the window on a click elsewhere or Esc | on/off | on |
+| Hide the window on a click elsewhere or Esc (on: it hides; off: it stays until you hide it; either way it keeps its size and place) | on/off | on |
 | Badge on the Dock icon | off / only when action is needed / arrow only / arrow and percent | arrow only |
 | Launch at login | on/off | on (at the first start) |
 | Show guard (section "Guard") | on/off | off |

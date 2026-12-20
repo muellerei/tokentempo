@@ -33,7 +33,7 @@ const canvas = () => ({
 // false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content;
 // `options.appVersion` and `options.appVersionFails` play the version the app reports about itself.
 export async function runPage(data, options = {}) {
-  const log = { calls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
+  const log = { calls: [], order: [], windowCalls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
   const elements = {};
   const form = element("form");
   const get = id => (elements[id] ??= element(id));
@@ -45,6 +45,7 @@ export async function runPage(data, options = {}) {
   const desktop = {
     core: async args => {
       log.calls.push(args);
+      log.order.push("core");
       if (options.coreFails) throw new Error("call not allowed");
       if (args[0] === "config" && options.onConfig) options.onConfig(args);
       if (args[0] === "json") {
@@ -54,9 +55,22 @@ export async function runPage(data, options = {}) {
       }
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },
-    coreInstalled: async () => options.installed !== false,
+    coreInstalled: async () => { log.order.push("coreInstalled"); return options.installed !== false; },
     tray: { set: async o => { log.trays.push(o); return options.trayAccepts ? options.trayAccepts() : true; } },
-    window: { show: async () => {}, hide: async () => {}, place: async () => {} },
+    // `options.restoreFails` and `options.showFailsOnce` play a shell that refuses the first restore or show.
+    window: {
+      show: async () => {
+        log.order.push("show");
+        if (options.showFailsOnce && log.order.filter(x => x === "show").length === 1) throw new Error("no window");
+      },
+      hide: async () => {},
+      // The arguments are logged: restore takes none, the shell knows nothing of the settings.
+      restore: async (...args) => {
+        log.order.push("restore");
+        log.windowCalls.push(args);
+        if (options.restoreFails) throw new Error("no size");
+      },
+    },
     app: {
       dock: { setBadge: async t => { log.badges.push(t); } },
       // `options.appVersion` is what the app says about itself (default 0.2.0); `appVersionFails` plays a shell that cannot tell.

@@ -10,6 +10,7 @@ pub mod system;
 pub mod ticker;
 pub mod tray;
 pub mod window;
+pub mod windowstate;
 
 use crate::events::dispatch;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -33,14 +34,14 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(window::Popover::default())
+        .manage(window::MainWindow::default())
         .invoke_handler(tauri::generate_handler![
             commands::core,
             commands::core_installed,
             commands::tray_set,
             commands::window_show,
             commands::window_hide,
-            commands::window_place,
+            commands::window_restore,
             commands::dock_set_badge,
             commands::notification_show,
             commands::shortcut_register,
@@ -57,6 +58,8 @@ pub fn run() {
                     eprintln!("autostart: {e}");
                 }
             }
+            window::note_screens(app.handle());
+            window::show_if_not_restored(app.handle());
             // The refresh clock: the UI timer is throttled while the window is hidden.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -69,9 +72,14 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Closing (including Cmd+W) hides the window; the app keeps running.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                WindowEvent::Resized(size) => window::resized(window, *size),
+                WindowEvent::Moved(position) => window::moved(window, *position),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
@@ -79,11 +87,13 @@ pub fn run() {
 
     app.run(|app, event| {
         // Click on the Dock icon brings the window back.
-        if let RunEvent::Reopen { .. } = event {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
+        match event {
+            RunEvent::Reopen { .. } => {
+                let _ = window::show(app);
             }
+            // A move or resize from the last half second would otherwise be lost.
+            RunEvent::Exit => window::flush(app),
+            _ => {}
         }
     });
 }

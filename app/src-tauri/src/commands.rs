@@ -35,9 +35,10 @@ pub fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
     window::hide(&app)
 }
 
+/// Puts the window where it was remembered (under the symbol without a remembered position).
 #[tauri::command]
-pub fn window_place(app: tauri::AppHandle, anchor: String, margin: f64) -> Result<(), String> {
-    window::place(&app, &anchor, margin)
+pub fn window_restore(app: tauri::AppHandle) -> Result<(), String> {
+    window::restore(&app)
 }
 
 #[tauri::command]

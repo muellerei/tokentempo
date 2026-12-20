@@ -115,9 +115,9 @@ In the cloned folder, or from anywhere with the installed program (`"$TT"` as in
 ```
 
 `uninstall.sh` runs `tokentempo teardown` from the installed copy (so it works without the clone). `teardown` quits a running Mac app, removes the recorded installation entries, and asks the app to unregister its login item with `--unregister-login-item`. If it cannot unregister the item, follow the warning and remove it in System Settings > General > Login Items. `--dry-run` shows what it would remove. With `--purge` it also deletes the data folder (only if it holds `install.json` or the usage history, otherwise `data: failed` and nothing is removed), `~/Applications/TokenTempo.app` and the
-app's own data (`io.github.muellerei.tokentempo` under `Application Support`, `WebKit` and `Caches`, and
-`~/Library/Preferences/io.github.muellerei.tokentempo.plist`: marker for the first start, display settings and the position
-of the menu bar item). The closing lines name the deleted locations. If the collector cannot be unloaded, teardown keeps the LaunchAgent plist, program files and install record and exits with an error so you can retry. The MCP entry, the skill link and the guard hook that `setup` wrote (`--mcp`, `--skill-link`, `--guard`) go with it; an entry you made by hand, or one a rollout tool wrote, stays (`kept (not ours)`) and you take it back yourself (the same holds for a collector that another installation loaded):
+app's own data (`io.github.muellerei.tokentempo` under `Application Support` with the marker for the first start and the remembered window size and position in `window.json`, the same name under `WebKit` and `Caches`, and
+`~/Library/Preferences/io.github.muellerei.tokentempo.plist`; together they hold the display settings and the position
+of the menu bar item as well). The closing lines name the deleted locations. If the collector cannot be unloaded, teardown keeps the LaunchAgent plist, program files and install record and exits with an error so you can retry. The MCP entry, the skill link and the guard hook that `setup` wrote (`--mcp`, `--skill-link`, `--guard`) go with it; an entry you made by hand, or one a rollout tool wrote, stays (`kept (not ours)`) and you take it back yourself (the same holds for a collector that another installation loaded):
 
 ```bash
 claude mcp remove --scope user tokentempo

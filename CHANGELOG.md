@@ -8,6 +8,8 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 - `tokentempo doctor` has a new check, `retention`: it warns when `cleanupPeriodDays` in `~/.claude/settings.json` is missing or below 84 days. Claude Code deletes session logs after 30 days by default, so the cold start would see only about 4 of the 12 weeks it reads. The fix names `"cleanupPeriodDays": 90` and says that logs already deleted do not come back. Reference: [docs/cli.md](docs/cli.md#doctor-checking-the-setup).
 - The Mac app has a switch "This week | Last week" above the guard and costs sections. It changes both at once without asking the core again, is not stored, and is absent when the app counts the last 7 days. `tokentempo json` gives `costs_previous` and `guard_stats_previous` for the 7 days before the start of the week (`null` without a week, and `costs_previous` with `--no-costs`). `json` reads the logs once for both weeks, and last week stays in the cache until a new week begins.
+- The Mac app remembers the size of its window across hiding and restarts (`window.json` in its data folder, written 500 ms after the last resize). The window starts hidden and appears once its size is set, so it no longer jumps; if the interface does not answer within 3 seconds, the app shows the window itself. Without a remembered place (as long as you have not moved it) it appears under the menu bar symbol right from the start instead of in the middle of the screen. The size is limited to the usable area of the screen and stays at least 380 points wide and 360 points high (a window dragged down to a sliver would otherwise be stored and open nearly invisible), unless the screen is lower.
+- The Mac app also remembers where its window is, whatever the setting "Hide the window on a click elsewhere or Esc" says; the setting only decides whether the window hides (`x` and `y` in `window.json`, written when you stop moving it). A click on the symbol shows or hides the window without moving it; without a remembered place (as long as you have not moved it) it opens under the symbol. If the screen it was on is gone, the window opens under the symbol and the remembered position comes back with the screen; a window that hangs partly over a screen edge is pushed back onto the screen.
 
 ### Changed
 
@@ -17,6 +19,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
+- With screens of different resolution (Retina and an external display), the Mac app placed the window under the menu bar symbol at the wrong spot or on the wrong screen: it mixed the pixels of one screen with the scale factor of another. It now places in points with the factor of the screen the symbol is on; when a pixel value would fit two screens, the position of the pointer at the click decides, and without that evidence the window goes top right.
 - Ignore a reading whose reset has already passed, so an idle session can no longer overwrite the new week and skew the forecast and the guard.
 - Preserve legacy statusline ownership through partial or failed setup so teardown can remove the old command.
 - Allow guard setup when Claude Code's settings contain `"hooks": null`.

@@ -12,7 +12,8 @@
         "width": 480,
         "height": 820,
         "minWidth": 380,
-        "visible": true,
+        "minHeight": 360,
+        "visible": false,
         "decorations": false,
         "resizable": true
       }

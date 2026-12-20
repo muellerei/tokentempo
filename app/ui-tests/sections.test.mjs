@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+const html = readFileSync(new URL("../ui/index.html", import.meta.url), "utf8");
 const helpers = ["txt", "TP", "word", "esc", "fmt", "int", "share", "spanText", "sinceWeek", "when", "finite", "isObj"].map(name => {
   const m = html.match(new RegExp(`^ *const ${name} = .*;$`, "m"));
   assert.ok(m, `helper ${name} not found in index.html`);
@@ -16,7 +16,7 @@ const end = html.indexOf("// ---------------------------------------------------
 assert.ok(start > 0 && end > start, "sections not found in index.html");
 const win = { window: null };
 win.window = win;
-vm.runInNewContext(readFileSync(new URL("texts.js", import.meta.url), "utf8"), win);
+vm.runInNewContext(readFileSync(new URL("../ui/texts.js", import.meta.url), "utf8"), win);
 const load = lang => vm.runInNewContext(`${helpers.join("\n")}\n${html.slice(start, end)}\n({ guardSection, costsSection });`, { I18N: win.texts.create(lang) });
 const { guardSection, costsSection } = load("de");
 const english = load("en");

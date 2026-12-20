@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const here = new URL(".", import.meta.url);
+const here = new URL("../ui/", import.meta.url);
 const adapterSrc = readFileSync(new URL("desktop.js", here), "utf8");
 const html = readFileSync(new URL("index.html", here), "utf8");
 const texts = readFileSync(new URL("texts.js", here), "utf8");

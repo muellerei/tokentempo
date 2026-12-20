@@ -5,13 +5,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+const html = readFileSync(new URL("../ui/index.html", import.meta.url), "utf8");
 const start = html.indexOf("function weeksChart(");
 const end = html.indexOf("function rhythmChart(");
 assert.ok(start > 0 && end > start, "weeksChart not found in index.html");
 const win = { window: null };
 win.window = win;
-vm.runInNewContext(readFileSync(new URL("texts.js", import.meta.url), "utf8"), win);
+vm.runInNewContext(readFileSync(new URL("../ui/texts.js", import.meta.url), "utf8"), win);
 const I18N = win.texts.create("de");
 const { weeksChart } = vm.runInNewContext(`const txt = (k, v) => I18N.t(k, v);\n${html.slice(start, end)}\n({ weeksChart });`, { I18N });
 

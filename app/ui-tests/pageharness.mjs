@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const here = new URL(".", import.meta.url);
+const here = new URL("../ui/", import.meta.url);
 const read = name => readFileSync(new URL(name, here), "utf8");
 export const html = read("index.html");
 const sampleText = html.match(/id="sample-data">(.*?)<\/script>/s)[1];

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { html, liveData, openSettings, runPage, sample } from "./pageharness.mjs";
 
-const here = new URL(".", import.meta.url);
+const here = new URL("../ui/", import.meta.url);
 const win = {};
 win.window = win;
 vm.runInNewContext(readFileSync(new URL("texts.js", here), "utf8"), win);

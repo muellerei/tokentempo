@@ -50,7 +50,7 @@ ALLOWED = [
     ("app/src-tauri/src/menu.rs", '"Quit TokenTempo"'),
 
     ("app/src-tauri/src/system.rs", 'title("TokenTempo")'),
-    ("app/ui/desktop.test.mjs", 'label: "TokenTempo"'),
+    ("app/ui-tests/desktop.test.mjs", 'label: "TokenTempo"'),
     ("app/ui/index.html", "<title>TokenTempo</title>"),
     ("app/ui/index.html", '"TokenTempo ?"'),
     ("app/ui/index.html", 'label: "TokenTempo"'),
@@ -68,9 +68,9 @@ ALLOWED = [
     ("app/ui/texts.js", "Quit TokenTempo"),
     ("app/ui/texts.js", "Klick: TokenTempo ein- und ausblenden"),
     ("app/ui/texts.js", "Click: show or hide TokenTempo"),
-    ("app/ui/language.test.mjs", "TokenTempo app shows real values"),
-    ("app/ui/language.test.mjs", '"TokenTempo ausblenden", "Andere ausblenden", "TokenTempo beenden"'),
-    ("app/ui/language.test.mjs", '"Hide TokenTempo", "Hide Others", "Quit TokenTempo"'),
+    ("app/ui-tests/language.test.mjs", "TokenTempo app shows real values"),
+    ("app/ui-tests/language.test.mjs", '"TokenTempo ausblenden", "Andere ausblenden", "TokenTempo beenden"'),
+    ("app/ui-tests/language.test.mjs", '"Hide TokenTempo", "Hide Others", "Quit TokenTempo"'),
     ("docs/settings.md", 'the "TokenTempo" menu'),
     ("docs/features.md", '"TokenTempo > '),
     # the glossary entry that defines the spelling rule

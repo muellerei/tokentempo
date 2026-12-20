@@ -84,7 +84,7 @@ test("the adapter hands out the version of the app", async () => {
   win.window = win;
   win.addEventListener = () => {};
   win.__TAURI__ = { core: { invoke: async () => null }, app: { getVersion: async () => "0.2.0" } };
-  vm.runInNewContext(readFileSync(new URL("desktop.js", import.meta.url), "utf8"), win);
+  vm.runInNewContext(readFileSync(new URL("../ui/desktop.js", import.meta.url), "utf8"), win);
   const d = await win.claude.use("desktop");
   assert.equal(await d.app.version(), "0.2.0");
 });
@@ -94,7 +94,7 @@ test("the adapter turns a failing getVersion into an Error", async () => {
   win.window = win;
   win.addEventListener = () => {};
   win.__TAURI__ = { core: { invoke: async () => null }, app: { getVersion: async () => { throw "denied"; } } };
-  vm.runInNewContext(readFileSync(new URL("desktop.js", import.meta.url), "utf8"), win);
+  vm.runInNewContext(readFileSync(new URL("../ui/desktop.js", import.meta.url), "utf8"), win);
   const d = await win.claude.use("desktop");
   await assert.rejects(() => d.app.version(), e => e.message === "denied");
 });

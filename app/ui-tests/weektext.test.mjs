@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const here = new URL(".", import.meta.url);
+const here = new URL("../ui/", import.meta.url);
 const src = readFileSync(new URL("weektext.js", here), "utf8");
 const html = readFileSync(new URL("index.html", here), "utf8");
 const win = {};

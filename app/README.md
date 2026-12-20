@@ -26,15 +26,15 @@ identifier after the next build.
 Tests:
 
     cd app/src-tauri && cargo test      # list of core calls, time limit, process group, permissions
-    cd app/ui && node --test            # adapter desktop.js against a fake shell, the page, texts and language
+    cd app/ui-tests && node --test      # adapter desktop.js against a fake shell, the page, texts and language
 
 ## Layout
 
 - `ui/index.html`: the interface, no bundler, loaded by the shell as `frontendDist`
-- `ui/desktop.js`: adapter that builds the `desktop` object from what the shell offers (the only file that knows `window.__TAURI__`); test: `ui/desktop.test.mjs`
-- `ui/texts.js`: dictionary of the app texts in German and English; the language comes from the core (`language` in `tokentempo json`), never from the browser; test: `ui/language.test.mjs`
-- `ui/weektext.js`: the sentence under the week bar as a pure function, word for word the same as in the core; test: `ui/weektext.test.mjs`
-- `ui/pageharness.mjs`: runs the real page in a bare context with a fake `desktop` object, for the page tests (`sections.test.mjs`, `weekschart.test.mjs`, `clickable.test.mjs`)
+- `ui/desktop.js`: adapter that builds the `desktop` object from what the shell offers (the only file that knows `window.__TAURI__`); test: `ui-tests/desktop.test.mjs`
+- `ui/texts.js`: dictionary of the app texts in German and English; the language comes from the core (`language` in `tokentempo json`), never from the browser; test: `ui-tests/language.test.mjs`
+- `ui/weektext.js`: the sentence under the week bar as a pure function, word for word the same as in the core; test: `ui-tests/weektext.test.mjs`
+- `ui-tests/pageharness.mjs`: runs the real page in a bare context with a fake `desktop` object, for the page tests (`sections.test.mjs`, `weekschart.test.mjs`, `clickable.test.mjs`)
 - `src-tauri/src/core.rs`: the fixed list of core calls, no shell, with a time limit and process group (no Tauri, testable)
 - `src-tauri/src/commands.rs`: thin Tauri commands; `lib.rs` assembles the app (plugins, menu, ticker, first start); `events.rs`: events from the shell to the page
 - `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: menu bar item and the window under the icon; `icon.rs`: tray image from a PNG data URL; `menu.rs`: the tray menu as the page sends it; `appmenu.rs`: app menu; `system.rs`: Dock badge, notification, the shortcut `⌥⇧T`

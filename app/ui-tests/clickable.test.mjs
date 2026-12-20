@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+const html = readFileSync(new URL("../ui/index.html", import.meta.url), "utf8");
 
 test("the zero-size defs <svg> does not take mouse events", () => {
   const holders = [...html.matchAll(/<svg\b[^>]*width="0"[^>]*height="0"[^>]*>/g)].map(m => m[0]);

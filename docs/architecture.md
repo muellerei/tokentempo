@@ -160,7 +160,7 @@ the statusline, only once a day in `collect`.
 | `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version; used by the release and testable alone |
 | `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
-| `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, sentence text `weektext.js`, tests), `src-tauri/` (shell in Rust), `build.sh` |
+| `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, texts `texts.js`, sentence text `weektext.js`; the folder the app bundles), `ui-tests/` (tests of the interface), `src-tauri/` (shell in Rust), `build.sh` |
 | `docs/` | this documentation |
 
 ### After the installation
@@ -281,7 +281,7 @@ The check passes only for a file made by this repository's workflow from that ta
 ```bash
 cd tests && python3 -m unittest            # core
 cd app/src-tauri && cargo test             # shell: list of core calls, timeout, process group, permissions
-cd app/ui && node --test                   # adapter desktop.js against a rebuilt shell
+cd app/ui-tests && node --test             # adapter desktop.js against a rebuilt shell
 ```
 
 The Python tests run with Python 3.9 and newer, without network and without real Claude data. `TempHomeTestCase` gives every test its

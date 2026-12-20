@@ -8,6 +8,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 - `brew install muellerei/tap/tokentempo` installs the core from the release archive of `0.2.0`, and `tokentempo setup` does the rest. The formula carries no Mac app yet: until `0.3.0` the app comes only from a clone (`app/build.sh`). [docs/installation.md](docs/installation.md#with-homebrew)
 
+### Changed
+
+- The app no longer contains the test files of its interface: they moved from `app/ui` to `app/ui-tests`, so the app bundle holds only `index.html` and the scripts it loads.
+
 ## [0.2.0] - 2026-12-20
 
 Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands. The Mac app can show the costs and the guard of the subscription week, and it remembers where you put its window.

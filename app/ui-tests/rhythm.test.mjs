@@ -5,13 +5,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
+const html = readFileSync(new URL("../ui/index.html", import.meta.url), "utf8");
 const start = html.indexOf("function rhythmChart(");
 const end = html.indexOf("// ------", start);
 assert.ok(start > 0 && end > start, "rhythmChart not found in index.html");
 const win = { window: null };
 win.window = win;
-vm.runInNewContext(readFileSync(new URL("texts.js", import.meta.url), "utf8"), win);
+vm.runInNewContext(readFileSync(new URL("../ui/texts.js", import.meta.url), "utf8"), win);
 
 const chartFor = lang => {
   const I18N = win.texts.create(lang);

@@ -6,11 +6,11 @@ An agent can follow [agent-install.md](agent-install.md) step by step instead.
 
 - macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew). With the formula no clone and no compiler are needed.
 - Claude Code with a Pro, Max or Ultra subscription, used in the terminal.
-- For the Mac app: macOS 13 or newer (the login item needs `SMAppService`), Rust (`rustc` 1.94.0 when the first version was built) and the Tauri command line (`cargo install tauri-cli`, 2.13.0). Until `0.3.0` the app is built locally, not distributed, and the formula does not carry it.
+- For the Mac app: macOS 13 or newer (the login item needs `SMAppService`). With Homebrew the app comes ready built and needs nothing else. Only building it from a clone needs Rust (`rustc` 1.94.0 when the first version was built) and the Tauri command line (`cargo install tauri-cli`, 2.13.0).
 
 ## Install or update the core
 
-There are two ways. Homebrew is the first; the clone is the second, and until `0.3.0` the only one for the Mac app.
+There are two ways. Homebrew is the first and carries the core and the ready-built Mac app; the clone is the second, and the only one that builds the app itself.
 
 ### With Homebrew
 
@@ -21,7 +21,7 @@ tokentempo setup
 
 The formula puts the core under Homebrew's own folder and `tokentempo` on your `PATH`; `setup` then does what is described below, with the Homebrew folder as the [origin](../GLOSSARY.md#origin). It does not need a clone. The statusline, the hook and the collector start the core from there through the wrapper `bin/tokentempo` in the data folder, so after `brew upgrade tokentempo` the new version runs on the next call; run `tokentempo setup` again when you want the fallback copy renewed at once (while the collector runs, it is renewed on its own within 15 minutes). If the Homebrew folder is gone (`brew uninstall`), the wrapper starts the copy in the data folder. Run `tokentempo teardown` before `brew uninstall tokentempo`; if you forgot, `"$HOME/Library/Application Support/tokentempo/bin/tokentempo" teardown` still works.
 
-The formula carries the core only. The Mac app is not part of it before `0.3.0`: `setup` ends with `app: skipped (no app built)`, and the app comes from the clone (see [Installing the app](#installing-the-app)). An app you built earlier stays where it is.
+The formula also carries the Mac app, built and signed by the release workflow and universal for Apple silicon and Intel. It lies inside the formula's folder as `TokenTempo.app`, and `setup` copies it to `~/Applications/TokenTempo.app` and reports `app: <path> ok`. A bundle in `~/Applications` cannot be a link into the Homebrew folder, because its path would be gone after `brew upgrade`; that is why `setup` copies it, and why you run `tokentempo setup` again after `brew upgrade tokentempo` to update the app (the app's settings and `doctor` tell you when its version differs from the core's). The formula signs nothing itself: the signature is ad hoc with the fixed identifier `io.github.muellerei.tokentempo` ([ADR 0016](adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)), and `codesign --verify --deep --strict` on the installed app succeeds. A file that Homebrew downloads carries no quarantine mark (`xattr -l` shows none, on the bundle in the Homebrew folder and on the copy), so macOS does not check the app when it starts. Whoever trusts the formula trusts the app, and [ADR 0024](adr/0024-the-formula-ships-the-app-prebuilt.md) names the checks that protect the supply chain. The zip `TokenTempo-<version>-universal.zip` under Releases is the file the formula downloads; use it to check where the app comes from with `gh attestation verify` (see [architecture.md](architecture.md#release)), not as a separate way to install, because the app does nothing without the core. An app you built from a clone is replaced by the one from the formula at the next `setup`.
 
 ### From a clone
 
@@ -93,7 +93,7 @@ is already running does not know the new hook. Details: [cli.md](cli.md).
 ## Installing the app
 
 The Mac app is a Tauri shell (Tauri 2.13.0) around the interface `app/ui/index.html`. It needs the installed
-core (see above), calls it only through `tokentempo json`, `collect --force` and `config`, and is built locally:
+core (see above) and calls it only through `tokentempo json`, `collect --force` and `config`. With Homebrew it is already installed by `tokentempo setup` (see above), and nothing here is needed. From a clone it is built locally, which needs Rust and the Tauri command line:
 
 ```bash
 app/build.sh     # run in the repo folder

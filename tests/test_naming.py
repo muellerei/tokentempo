@@ -35,6 +35,10 @@ ALLOWED = [
     ("CHANGELOG.md", "TokenTempo-<version>"),
     ("docs/architecture.md", "TokenTempo-<version>"),
     ("docs/adr/0024-the-formula-ships-the-app-prebuilt.md", "TokenTempo-<version>"),
+    # the docs on installing the ready-built app name the bundle, the zip and the release file
+    ("README.md", "TokenTempo-<version>"),
+    ("docs/installation.md", "TokenTempo-<version>"),
+    ("docs/agent-install.md", "TokenTempo.app"),
     # login item and notification entry carry the app name in System Settings
     ("app/README.md", 'login item "TokenTempo"'),
     ("app/README.md", '"Badge app icon" for TokenTempo'),

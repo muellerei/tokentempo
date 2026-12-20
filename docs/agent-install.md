@@ -2,7 +2,7 @@
 
 This guide is for an agent that installs tokentempo on a Mac for a user and starts with no knowledge of the project. Work through the steps in order. Every step gives the command and what you should see. If something is missing or a step fails, say so to the user and stop at that point. Do not install missing tools or change settings on your own, except where a step says so.
 
-There are two ways to get the core: Homebrew first, a clone second. Use Homebrew if `brew --version` works. The clone is the way for the Mac app until `0.3.0`, and for development. Everything happens in the user's account. `tokentempo setup` (which `install.sh` runs) writes to `~/Library/Application Support/tokentempo`, `~/Library/LaunchAgents`, `~/Applications` (only if a built app is at hand) and `~/.claude/settings.json` (the statusline entry, with a backup). The MCP server, the guard hook and the skill link are written only when you pass `--mcp`, `--guard` and `--skill-link`; the user decides on those. Terms such as [guard](../GLOSSARY.md#guard) and factor are defined in the [glossary](../GLOSSARY.md). Background and options: [installation.md](installation.md).
+There are two ways to get the core: Homebrew first, a clone second. Use Homebrew if `brew --version` works. The clone is for development and for building the Mac app yourself; with Homebrew the app comes ready built. Everything happens in the user's account. `tokentempo setup` (which `install.sh` runs) writes to `~/Library/Application Support/tokentempo`, `~/Library/LaunchAgents`, `~/Applications` (the app: from the formula, or from a clone you built) and `~/.claude/settings.json` (the statusline entry, with a backup). The MCP server, the guard hook and the skill link are written only when you pass `--mcp`, `--guard` and `--skill-link`; the user decides on those. Terms such as [guard](../GLOSSARY.md#guard) and factor are defined in the [glossary](../GLOSSARY.md). Background and options: [installation.md](installation.md).
 
 With the clone the program is not on `PATH`; with Homebrew `tokentempo` is, but the commands below use the installed program in the data folder either way. In every command below `TT` stands for it:
 
@@ -25,7 +25,7 @@ You also need Python 3.9 or newer. `tokentempo setup` (through `install.sh`) loo
 
 A Claude Code subscription (Pro, Max or Ultra) cannot be checked by a command. Ask the user if you do not know.
 
-Only if the user wants the Mac app, which until `0.3.0` comes only from the clone (the formula carries the core):
+Only if the user builds the Mac app from a clone. The Homebrew formula brings the app ready built, so with Homebrew skip these checks (no Rust, no `tauri-cli`):
 
 ```bash
 rustc --version              # for example rustc 1.94.0
@@ -33,7 +33,7 @@ cargo tauri --version        # for example tauri-cli 2.13.0
 df -h .                      # free space; the Rust build folder reached 8.8 GB in one build
 ```
 
-If `cargo tauri` is missing, the fix is `cargo install tauri-cli`. If Rust is missing, tell the user to install it. Do either only after the user agrees. The app is optional; the core, the statusline and the agent tools work without it.
+If `cargo tauri` is missing, the fix is `cargo install tauri-cli`. If Rust is missing, tell the user to install it. Do either only after the user agrees. The app is optional; the core, the statusline and the agent tools work without it. Do not install Rust for the Homebrew route.
 
 Expected: every command prints a version. Report anything missing before you go on.
 
@@ -46,7 +46,7 @@ brew install muellerei/tap/tokentempo
 tokentempo setup --dry-run     # shows the plan and writes nothing
 ```
 
-Without Homebrew, or for the Mac app, clone instead. `./install.sh` runs `tokentempo setup` from the clone. Run it in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). Look first at what it would do; this writes nothing:
+Without Homebrew, or to build the Mac app yourself, clone instead. `./install.sh` runs `tokentempo setup` from the clone. Run it in a terminal, in the clone, not from inside an app (macOS protects the Documents folder from background processes). Look first at what it would do; this writes nothing:
 
 ```bash
 git clone https://github.com/muellerei/tokentempo.git
@@ -79,7 +79,7 @@ Done. Use Claude Code once; the statusline shows your usage after the first answ
 
 With Homebrew the `origin` line names the Homebrew folder (`/opt/homebrew/Cellar/tokentempo/<version>/libexec`) instead of the clone. With the same inputs, a second run of `tokentempo setup` leaves the installed files intact. Optional steps can still say `skipped`. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `tokentempo setup` once more from a terminal window (`./install.sh` in a clone). Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
 
-For the Mac app (only on request, from the clone; the Homebrew formula does not carry it before `0.3.0`):
+With Homebrew the app is already there: `tokentempo setup` copies the ready-built `TokenTempo.app` to `~/Applications` and the last line reads `app: /Users/<user>/Applications/TokenTempo.app ok` instead of `app: skipped (no app built)` (after `brew upgrade tokentempo`, run `tokentempo setup` again to update it). The app is signed ad hoc and not notarized; a file Homebrew downloads carries no quarantine mark, so macOS does not check it. Tell the user once that whoever trusts the formula trusts the app. Building the app from the clone (only on request, needs Rust and `tauri-cli`):
 
 ```bash
 app/build.sh

@@ -8,10 +8,12 @@ of tokentempo and replaces the earlier Claude artifact.
 
 - macOS 13 or newer (the login item needs `SMAppService`).
 - The core is installed (`tokentempo setup`, or `install.sh` in the clone; see `docs/installation.md`). Without it the app shows sample data and the commands to install it.
-- Rust (`cargo`, `rustc`) and the Tauri command line: `cargo install tauri-cli`. Versions: `cargo tauri --version`,
-  libraries in `src-tauri/Cargo.lock`.
+- To build it yourself: Rust (`cargo`, `rustc`) and the Tauri command line: `cargo install tauri-cli`. Versions: `cargo tauri --version`,
+  libraries in `src-tauri/Cargo.lock`. Not needed with Homebrew: the formula brings the app ready built, and `tokentempo setup` copies it to `~/Applications/TokenTempo.app`.
 
 ## Build and start
+
+With Homebrew there is nothing to build: the release workflow builds the app universal and signs it ad hoc, and the formula installs it (`docs/installation.md`). The rest of this section is for building it from a clone.
 
     app/build.sh
 

@@ -44,7 +44,7 @@ Needs macOS 13 or newer, Python 3.9 or newer and [Claude Code](https://code.clau
 
 [The guide](docs/agent-install.md) checks what is already there, installs, and checks the result. `doctor` exits 0 when everything is ready.
 
-With Homebrew (the core: statusline and collector, the guard and the MCP server by switch as below; the Mac app is not part of the formula before `0.3.0` and comes only from a clone until then):
+With Homebrew (the core: statusline and collector, the guard and the MCP server by switch as below, and the Mac app, ready built):
 
 ```bash
 brew install muellerei/tap/tokentempo
@@ -52,6 +52,8 @@ tokentempo setup            # one line per step, writes only what changed; --dry
 ```
 
 Homebrew keeps the program in its own folder. The statusline and the collector run a small wrapper in the data folder that starts the core from there, so `brew upgrade tokentempo` takes effect on the next call. Before `brew uninstall tokentempo`, run `tokentempo teardown`.
+
+The formula brings the Mac app ready built (universal, for Apple silicon and Intel), so Rust is not needed. `tokentempo setup` copies it to `~/Applications/TokenTempo.app`; run `tokentempo setup` again after `brew upgrade tokentempo` to update that copy. The app is signed ad hoc and not notarized, and a file that Homebrew downloads carries no quarantine mark, so macOS does not check the app when it starts: whoever trusts the formula trusts the app. The zip `TokenTempo-<version>-universal.zip` under Releases is the file the formula downloads. It is there so you can check where the app comes from (`gh attestation verify`, see [docs/architecture.md](docs/architecture.md#release)); the app alone does not work without the core.
 
 By hand, in a clone:
 
@@ -62,7 +64,7 @@ git clone https://github.com/muellerei/tokentempo.git && cd tokentempo
 app/build.sh                # optional: builds the Mac app, installs ~/Applications/TokenTempo.app
 ```
 
-`install.sh` runs `tokentempo setup` from the clone; once installed you can run `tokentempo setup` yourself (it prints one line per step and writes only what changed). The app needs Rust and `cargo install tauri-cli`, and until `0.3.0` it comes only from the clone (`app/build.sh`). `setup` backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the guard, the MCP server nor the skill link unless you ask with a switch, once:
+`install.sh` runs `tokentempo setup` from the clone; once installed you can run `tokentempo setup` yourself (it prints one line per step and writes only what changed). The app is built from the clone with `app/build.sh`, which needs Rust and `cargo install tauri-cli`; with Homebrew you do not build it. `setup` backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the guard, the MCP server nor the skill link unless you ask with a switch, once:
 
 ```bash
 ./install.sh --guard --mcp --skill-link     # tokentempo setup --guard --mcp --skill-link
@@ -196,7 +198,7 @@ Behind the cells: "straight line" means used share divided by the share of the w
 - **The forecast needs weeks.** In the first week it rests on a rough rhythm from your logs. Measured on 8 earlier weeks of one account, the error was 65 to 72 % in hours 1 to 3 of the week and 35 to 49 % in hours 4 to 6; the band says so.
 - **The cold start sees only the logs Claude Code still keeps.** By default it deletes after 30 days (`cleanupPeriodDays`), so a first start reads about 4 of the 12 weeks unless you raise the value; logs already deleted do not come back.
 - **The unofficial endpoint can change.** If it does, the statusline keeps working.
-- **The app is built locally** (Rust and `tauri-cli`), signed ad hoc and not notarized, so macOS shows "unidentified developer" ([ADR 0016](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)).
+- **The app is signed ad hoc and not notarized** ([ADR 0016](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)): it has no developer ID. Installed with Homebrew it carries no quarantine mark (`xattr -l` shows none), so macOS does not check it when it starts ([ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md)).
 - **The guard needs Claude Code's `Agent` event.** An environment that does not pass that event on to hooks runs without the guard.
 
 Known limits of what is read: [docs/privacy.md](docs/privacy.md#known-limits).

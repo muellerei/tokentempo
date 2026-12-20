@@ -262,7 +262,7 @@ A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `maco
 2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
 3. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin`, Tauri command line 2.13.0 installed with `--locked`). The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`.
 4. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`) and the version.
-5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the Homebrew formula ([ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
+5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the app in the Homebrew formula (`0.3.0`; [ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
 6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive.
 7. `gh release create` publishes the source archive. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
 

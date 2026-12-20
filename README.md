@@ -44,6 +44,15 @@ Needs macOS 13 or newer, Python 3.9 or newer and [Claude Code](https://code.clau
 
 [The guide](docs/agent-install.md) checks what is already there, installs, and checks the result. `doctor` exits 0 when everything is ready.
 
+With Homebrew (the core: statusline and collector, the guard and the MCP server by switch as below; the Mac app is not part of the formula before `0.3.0` and comes only from a clone until then):
+
+```bash
+brew install muellerei/tap/tokentempo
+tokentempo setup            # one line per step, writes only what changed; --dry-run shows the plan first
+```
+
+Homebrew keeps the program in its own folder. The statusline and the collector run a small wrapper in the data folder that starts the core from there, so `brew upgrade tokentempo` takes effect on the next call. Before `brew uninstall tokentempo`, run `tokentempo teardown`.
+
 By hand, in a clone:
 
 ```bash
@@ -53,7 +62,7 @@ git clone https://github.com/muellerei/tokentempo.git && cd tokentempo
 app/build.sh                # optional: builds the Mac app, installs ~/Applications/TokenTempo.app
 ```
 
-`install.sh` runs `tokentempo setup` from the clone; once installed you can run `tokentempo setup` yourself (it prints one line per step and writes only what changed). The app needs Rust and `cargo install tauri-cli`. `setup` backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the guard, the MCP server nor the skill link unless you ask with a switch, once:
+`install.sh` runs `tokentempo setup` from the clone; once installed you can run `tokentempo setup` yourself (it prints one line per step and writes only what changed). The app needs Rust and `cargo install tauri-cli`, and until `0.3.0` it comes only from the clone (`app/build.sh`). `setup` backs up `~/.claude/settings.json` first and chains a statusline you already have. It registers neither the guard, the MCP server nor the skill link unless you ask with a switch, once:
 
 ```bash
 ./install.sh --guard --mcp --skill-link     # tokentempo setup --guard --mcp --skill-link
@@ -61,7 +70,7 @@ app/build.sh                # optional: builds the Mac app, installs ~/Applicati
 
 `--mcp` is a switch of its own because the server gives every connected agent the project paths of your projects ([privacy](docs/privacy.md)). The skill needs `--skill-link` (or `npx skills add muellerei/tokentempo`): Claude Code does not take skills from an MCP server yet.
 
-The program is not on your `PATH`: it lives at `~/Library/Application Support/tokentempo/bin/tokentempo`. This README writes `tokentempo` for short; run it by that path, or add `alias tokentempo="$HOME/Library/Application Support/tokentempo/bin/tokentempo"` to your shell profile.
+Installed from a clone, the program is not on your `PATH`: it lives at `~/Library/Application Support/tokentempo/bin/tokentempo`. This README writes `tokentempo` for short; run it by that path, or add `alias tokentempo="$HOME/Library/Application Support/tokentempo/bin/tokentempo"` to your shell profile.
 
 Details, options and troubleshooting: [docs/installation.md](docs/installation.md).
 
@@ -203,6 +212,8 @@ tokentempo has been tried by hand on the setup below and on no other. It most li
 The gaps are macOS 13, 14 and 26, Intel Macs, other plans and a fresh account. A short "works on my Mac" with the output of `tokentempo doctor` helps most; [CONTRIBUTING.md](CONTRIBUTING.md) says how.
 
 ## Uninstall
+
+With Homebrew run `tokentempo teardown` first, then `brew uninstall tokentempo`. From a clone:
 
 ```bash
 ./uninstall.sh           # tokentempo teardown: keeps the usage history

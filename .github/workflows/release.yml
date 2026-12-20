@@ -5,7 +5,7 @@ name: release
 # SHA-256 in the notes and a provenance attestation. Before that, the Mac app is built universal from the tag
 # and checked, packed into a zip and checked again, so a tag whose app does not build publishes nothing. The
 # zip stays on the runner: a published binary needs the licence notices of its crates, and it comes together
-# with the Homebrew formula (docs/adr/0025-the-first-releases-ship-the-source-only.md).
+# with the app in the Homebrew formula (`0.3.0`; docs/adr/0025-the-first-releases-ship-the-source-only.md).
 #
 # A manual run (workflow_dispatch) is the rehearsal: the same build and checks, but no tag and no release.
 # Run it before a real tag.

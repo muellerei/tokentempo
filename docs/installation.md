@@ -4,11 +4,26 @@ An agent can follow [agent-install.md](agent-install.md) step by step instead.
 
 ## Requirements
 
-- macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew).
+- macOS with Python 3.9+ (Xcode Command Line Tools or Homebrew). With the formula no clone and no compiler are needed.
 - Claude Code with a Pro, Max or Ultra subscription, used in the terminal.
-- For the Mac app: macOS 13 or newer (the login item needs `SMAppService`), Rust (`rustc` 1.94.0 when the first version was built) and the Tauri command line (`cargo install tauri-cli`, 2.13.0). The app is built locally, not distributed.
+- For the Mac app: macOS 13 or newer (the login item needs `SMAppService`), Rust (`rustc` 1.94.0 when the first version was built) and the Tauri command line (`cargo install tauri-cli`, 2.13.0). Until `0.3.0` the app is built locally, not distributed, and the formula does not carry it.
 
 ## Install or update the core
+
+There are two ways. Homebrew is the first; the clone is the second, and until `0.3.0` the only one for the Mac app.
+
+### With Homebrew
+
+```bash
+brew install muellerei/tap/tokentempo
+tokentempo setup
+```
+
+The formula puts the core under Homebrew's own folder and `tokentempo` on your `PATH`; `setup` then does what is described below, with the Homebrew folder as the [origin](../GLOSSARY.md#origin). It does not need a clone. The statusline, the hook and the collector start the core from there through the wrapper `bin/tokentempo` in the data folder, so after `brew upgrade tokentempo` the new version runs on the next call; run `tokentempo setup` again when you want the fallback copy renewed at once (while the collector runs, it is renewed on its own within 15 minutes). If the Homebrew folder is gone (`brew uninstall`), the wrapper starts the copy in the data folder. Run `tokentempo teardown` before `brew uninstall tokentempo`; if you forgot, `"$HOME/Library/Application Support/tokentempo/bin/tokentempo" teardown` still works.
+
+The formula carries the core only. The Mac app is not part of it before `0.3.0`: `setup` ends with `app: skipped (no app built)`, and the app comes from the clone (see [Installing the app](#installing-the-app)). An app you built earlier stays where it is.
+
+### From a clone
 
 In the terminal, in the cloned folder (not from the app, macOS protects the Documents folder):
 
@@ -107,7 +122,7 @@ double notifications and double queries.
 
 ## Uninstalling
 
-In the cloned folder, or from anywhere with the installed program (`"$TT"` as in [Checking](#checking)):
+With Homebrew run `tokentempo teardown` first (`--purge` as below), then `brew uninstall tokentempo`. In the cloned folder, or from anywhere with the installed program (`"$TT"` as in [Checking](#checking)):
 
 ```bash
 ./uninstall.sh          # data stays; same as: tokentempo teardown

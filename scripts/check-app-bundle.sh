@@ -1,5 +1,6 @@
 #!/bin/bash
-# Judges a built TokenTempo.app: fixed identifier, valid signature, both architectures, expected version.
+# Judges a built TokenTempo.app: fixed identifier, valid signature, both architectures, expected version, and the
+# file of licence notices (always required, there is no switch: the script judges an app that is handed on).
 # Usage: check-app-bundle.sh <TokenTempo.app> <version>
 # Exit 0 when everything holds. Otherwise exit 1 with one line per error on stderr, so the release
 # workflow and a local run say the same thing. No `set -e`: all errors are collected, not only the first.
@@ -54,6 +55,12 @@ done
 actual="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)"
 if [ "$actual" != "$version" ]; then
     fail "version is ${actual:-missing}, expected $version"
+fi
+
+# The licences of the crates in the app ask for their notices to go with the binary. The file comes into the bundle
+# before Tauri signs it (bundle.resources), so a file added later breaks the signature check above.
+if [ ! -s "$app/Contents/Resources/LICENSES.txt" ]; then
+    fail "Contents/Resources/LICENSES.txt is missing or empty"
 fi
 
 exit "$errors"

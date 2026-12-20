@@ -3,9 +3,10 @@ name: release
 # A pushed tag v* publishes the GitHub release with one asset: our own source archive from `git archive`
 # (GitHub's automatic tag archives do not promise a fixed hash, and the Homebrew formula needs one), with its
 # SHA-256 in the notes and a provenance attestation. Before that, the Mac app is built universal from the tag
-# and checked, packed into a zip and checked again, so a tag whose app does not build publishes nothing. The
-# zip stays on the runner: a published binary needs the licence notices of its crates, and it comes together
-# with the app in the Homebrew formula (`0.3.0`; docs/adr/0025-the-first-releases-ship-the-source-only.md).
+# with the licence notices of its crates inside (docs/adr/0026-licence-notices-come-from-cargo-about.md) and
+# checked, packed into a zip and checked again, so a tag whose app does not build publishes nothing. The zip
+# stays on the runner until it comes together with the app in the Homebrew formula (`0.3.0`;
+# docs/adr/0025-the-first-releases-ship-the-source-only.md).
 #
 # A manual run (workflow_dispatch) is the rehearsal: the same build and checks, but no tag and no release.
 # Run it before a real tag.
@@ -67,14 +68,35 @@ jobs:
       - name: Tauri command line
         # Fixed version, the one the app was built with locally. --locked takes the crate versions from its own lock file.
         run: cargo install tauri-cli --locked --version 2.13.0
+      - name: Licence notice generator
+        # Fixed version. Without the feature `cli` no program is built; 0.9.3 needs Rust 1.88.0.
+        run: cargo install --locked --features cli --version 0.9.3 cargo-about
       - name: Cargo.lock of the app is up to date
         # A build would resolve new crates for a stale lock file and still succeed; the release must not.
         run: cargo metadata --locked --format-version 1 > /dev/null
         working-directory: app/src-tauri
-      - name: Build the app, universal
-        # The signature comes from tauri.conf.json (ad hoc, fixed identifier, like app/build.sh).
+      - name: Licence notices of the crates in the app
+        # Made from Cargo.lock on every build and not kept in the repository. cargo-about stops at a licence
+        # that is not on the list in about.toml; it does not stop at a text it could not find, the check does.
+        # The own licence goes first.
         working-directory: app/src-tauri
-        run: cargo tauri build --bundles app --target universal-apple-darwin
+        run: |
+          out=target/licence-notices
+          mkdir -p "$out"
+          cargo about generate --locked --fail --config about.toml --format json --output-file "$out/about.json"
+          cargo about generate --locked --fail --config about.toml --output-file "$out/crates.txt" about.hbs
+          { cat ../../LICENSE; printf '\n\n'; cat "$out/crates.txt"; } > "$out/LICENSES.txt"
+          python3 ../../scripts/check-licence-notices.py --about-json "$out/about.json" \
+            --notices "$out/LICENSES.txt" --license ../../LICENSE --manifest-path Cargo.toml
+      - name: Build the app, universal
+        # The signature comes from tauri.conf.json (ad hoc, fixed identifier, like app/build.sh). The licence
+        # notices come into the bundle before it is signed (a file added later breaks the signature); the map
+        # form puts the file at Contents/Resources/LICENSES.txt, the list form would put it under _up_/.
+        # app/build.sh builds without them: that app is not handed on.
+        working-directory: app/src-tauri
+        run: |
+          cargo tauri build --bundles app --target universal-apple-darwin \
+            --config '{"bundle":{"resources":{"target/licence-notices/LICENSES.txt":"LICENSES.txt"}}}'
       - name: Check the built app
         run: scripts/check-app-bundle.sh app/src-tauri/target/universal-apple-darwin/release/bundle/macos/TokenTempo.app "$VERSION"
       - name: Pack, unpack and check the zip itself

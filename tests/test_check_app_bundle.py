@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check-app-bundle.sh"
 IDENTIFIER = "io.github.muellerei.tokentempo"
 VERSION = "1.2.3"
+NOTICES = "Contents/Resources/LICENSES.txt"
 
 TOOLS = ("codesign", "lipo", "clang")
 MISSING = [tool for tool in TOOLS if shutil.which(tool) is None]
@@ -66,9 +67,12 @@ class CheckAppBundleTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def bundle(self, program=None, version=VERSION, identifier=IDENTIFIER, sign=True, plist_id=None):
+    def bundle(self, program=None, version=VERSION, identifier=IDENTIFIER, sign=True, plist_id=None,
+               notices="MIT License\n"):
         """A signed mini bundle; `identifier=None` signs without -i
-        (codesign then takes the identifier from the plist, so `plist_id` names it), `sign=False` leaves it unsigned."""
+        (codesign then takes the identifier from the plist, so `plist_id` names it), `sign=False` leaves it unsigned.
+        `notices` is the text of the licence file in the bundle, `None` leaves the file out. The file goes in before
+        signing, like in the real build."""
         type(self).count += 1
         app = Path(self.tmp.name) / f"app{self.count}" / "TokenTempo.app"
         (app / "Contents" / "MacOS").mkdir(parents=True)
@@ -76,6 +80,9 @@ class CheckAppBundleTest(unittest.TestCase):
         with open(app / "Contents" / "Info.plist", "wb") as handle:
             plistlib.dump({"CFBundleExecutable": "TokenTempo", "CFBundleIdentifier": plist_id or IDENTIFIER,
                            "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL"}, handle)
+        if notices is not None:
+            (app / NOTICES).parent.mkdir(parents=True)
+            (app / NOTICES).write_text(notices, encoding="utf-8")
         if sign:
             command = ["codesign", "--force", "-s", "-"]
             if identifier:
@@ -141,13 +148,35 @@ class CheckAppBundleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
 
     def test_every_error_gets_its_own_line(self):
-        result = run(self.bundle(identifier="com.example.other", program=self.thin["arm64"]), "9.9.9")
+        result = run(self.bundle(identifier="com.example.other", program=self.thin["arm64"], notices=None), "9.9.9")
         self.assertEqual(result.returncode, 1)
         lines = result.stderr.splitlines()
-        self.assertEqual(len(lines), 3, result.stderr)
+        self.assertEqual(len(lines), 4, result.stderr)
+        self.assertTrue(any("LICENSES.txt" in line for line in lines))
         self.assertTrue(any(IDENTIFIER in line for line in lines))
         self.assertTrue(any("x86_64" in line for line in lines))
         self.assertTrue(any("9.9.9" in line for line in lines))
+
+    def test_a_bundle_without_the_licence_notices_fails(self):
+        result = run(self.bundle(notices=None), VERSION)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn("LICENSES.txt", result.stderr)
+
+    def test_an_empty_licence_file_fails(self):
+        result = run(self.bundle(notices=""), VERSION)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn("LICENSES.txt", result.stderr)
+
+    def test_a_licence_file_added_after_signing_fails(self):
+        # the file has to be in the bundle before Tauri signs, or the seal breaks
+        app = self.bundle(notices=None)
+        (app / NOTICES).parent.mkdir(parents=True)
+        (app / NOTICES).write_text("MIT License\n", encoding="utf-8")
+        result = run(app, VERSION)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("signature", result.stderr)
 
     def test_missing_arguments_fail(self):
         self.assertEqual(run().returncode, 1)

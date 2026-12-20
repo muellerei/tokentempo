@@ -1,0 +1,22 @@
+{{!-- scripts/check-licence-notices.py reads the "  * <name> <version>" lines and the "Source code of this
+     version" line below; change them together. --}}
+Third-party licence notices for the Rust crates in this app.
+
+These crates are part of the program. Each licence text below is followed by the crates that come under it
+(name, version, home of the project).
+
+{{#each licenses}}
+================================================================================
+{{name}} ({{id}})
+
+Used by:
+{{#each used_by}}
+  * {{crate.name}} {{crate.version}}{{#if crate.repository}} {{crate.repository}}{{/if}}
+{{#if (eq ../id "MPL-2.0")}}
+    Source code of this version: https://crates.io/crates/{{crate.name}}/{{crate.version}}
+{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

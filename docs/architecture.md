@@ -157,7 +157,8 @@ the statusline, only once a day in `collect`.
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
 | `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
-| `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version; used by the release and testable alone |
+| `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version, the file of licence notices; used by the release and testable alone |
+| `scripts/check-licence-notices.py` | checks the file of licence notices against `cargo tree` of both targets: every crate, a text of its own for every needed part of its licence, no placeholder, a source line for MPL-2.0 ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)) |
 | `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, texts `texts.js`, sentence text `weektext.js`; the folder the app bundles), `ui-tests/` (tests of the interface), `src-tauri/` (shell in Rust), `build.sh` |
@@ -256,15 +257,16 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1, 3, 4 and 5) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 6 and 7) holds the rights to publish and to sign, runs only our own steps and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
 2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
-3. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin`, Tauri command line 2.13.0 installed with `--locked`). The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`.
-4. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`) and the version.
-5. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the app in the Homebrew formula (`0.3.0`; [ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
-6. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive.
-7. `gh release create` publishes the source archive. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
+3. The licence notices of the Rust crates in the app are made and checked ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)). `cargo about` (0.9.3, installed with `--locked --features cli`) writes `app/src-tauri/target/licence-notices/LICENSES.txt` from `Cargo.lock`, `app/src-tauri/about.toml` and `app/src-tauri/about.hbs`, with the own `LICENSE` in front. `scripts/check-licence-notices.py` stops the release when a crate from `cargo tree` (both targets) is missing, a needed part of a licence has no text from the crate's own source, a placeholder (`<year>`, `<copyright holders>`, `<owner>`) is left, or an MPL-2.0 crate has no source line. The same commands run locally from `app/src-tauri`; the workflow step is the reference.
+4. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin --config <json>`, Tauri command line 2.13.0 installed with `--locked`). The JSON puts the file of step 3 into the bundle (`bundle.resources`, map form, target `LICENSES.txt`), before the signature is made. The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`. `app/build.sh` builds without the file.
+5. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`), the version, and the file `Contents/Resources/LICENSES.txt` (present, not empty; no switch).
+6. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the app in the Homebrew formula (`0.3.0`; [ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
+7. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive.
+8. `gh release create` publishes the source archive. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
 
 Whoever distrusts the source archive checks where it comes from:
 
@@ -274,7 +276,7 @@ gh attestation verify tokentempo-<version>.tar.gz --repo muellerei/tokentempo --
 
 The check passes only for a file made by this repository's workflow from that tag; `--source-ref` is what pins the tag.
 
-**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 1, 3, 4 and 5) and publishes nothing; the zip ends with the runner.
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 1 and 3 to 6) and publishes nothing; the zip ends with the runner.
 
 ## Tests
 

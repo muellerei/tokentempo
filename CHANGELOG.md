@@ -10,6 +10,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Changed
 
+- The release builds the app with a file of licence notices inside (`Contents/Resources/LICENSES.txt`): the own licence first, then the licence text and the project of every Rust crate in the app, made from `Cargo.lock` on every build with `cargo-about` and checked by `scripts/check-licence-notices.py` and `scripts/check-app-bundle.sh`. A crate whose licence is not on the list, whose text cannot be found in its own source, or that is under MPL-2.0 without a source line stops the release. [ADR 0026](docs/adr/0026-licence-notices-come-from-cargo-about.md)
 - The app no longer contains the test files of its interface: they moved from `app/ui` to `app/ui-tests`, so the app bundle holds only `index.html` and the scripts it loads.
 
 ## [0.2.0] - 2026-12-20

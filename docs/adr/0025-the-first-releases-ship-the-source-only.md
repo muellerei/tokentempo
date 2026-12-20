@@ -4,6 +4,8 @@ Until the Homebrew formula for tokentempo exists, a release carries one file: th
 
 This puts off the zip of [ADR 0024](0024-the-formula-ships-the-app-prebuilt.md). That decision still holds for the formula: the zip comes back in the release that brings the formula, together with a file that holds the licence notices of the Rust crates in the app.
 
+The file of licence notices is decided in [ADR 0026](0026-licence-notices-come-from-cargo-about.md); the zip itself still waits for the formula.
+
 Decided on 2026-12-20, before the first release. The reasons:
 
 - A published app binary contains code from about 260 Rust crates. Their licences (MIT, Apache-2.0, Unicode-3.0, and MPL-2.0 for five of them) ask for their notices to go with the binary. The repository has no such file yet, and the licence review of these crates was done for a release of source only.

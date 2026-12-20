@@ -56,7 +56,7 @@ export async function runPage(data, options = {}) {
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },
     coreInstalled: async () => { log.order.push("coreInstalled"); return options.installed !== false; },
-    tray: { set: async o => { log.trays.push(o); return options.trayAccepts ? options.trayAccepts() : true; } },
+    tray: { set: async o => { log.order.push("tray"); log.trays.push(o); return options.trayAccepts ? options.trayAccepts() : true; } },
     // `options.restoreFails` and `options.showFailsOnce` play a shell that refuses the first restore or show.
     window: {
       show: async () => {

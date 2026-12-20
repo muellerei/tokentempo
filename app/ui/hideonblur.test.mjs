@@ -24,7 +24,7 @@ test("switching hide on blur off or on does not call the shell", async () => {
   p.log.order.length = 0;
   await change(p, "hideOnBlur", false);
   await change(p, "hideOnBlur", true);
-  assert.deepEqual(p.log.order, []);
+  assert.deepEqual(p.log.order.filter(x => x !== "tray"), [], "the item is set again, the window is not touched");
 });
 
 test("a click on the symbol only shows the window, with hide on blur on", async () => {

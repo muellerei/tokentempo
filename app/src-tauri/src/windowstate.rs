@@ -23,6 +23,8 @@ pub const PLACE_MARGIN: f64 = 8.0;
 pub const DEBOUNCE_MS: u64 = 500;
 /// How long the shell waits for the interface to restore the window before it shows it itself.
 pub const FALLBACK_MS: u64 = 3000;
+/// How long the first show waits for the menu bar item to get its place, at most.
+pub const SYMBOL_WAIT_MS: u64 = 1000;
 /// Sizes and positions closer than this (rounding between physical and logical) count as equal.
 const TOLERANCE: f64 = 1.0;
 /// Share of the window that has to lie on a screen for it to be pulled onto that screen.
@@ -351,13 +353,7 @@ impl Applied {
 /// used: it is the same in tao's and the screen's coordinates, y is flipped against the height of
 /// the main display. No cursor, or none or several matches: unknown, `None`.
 pub fn screen_of_symbol(symbol: Rect, cursor_x: Option<f64>, screens: &[(Rect, f64)]) -> Option<usize> {
-    let candidates: Vec<usize> = (0..screens.len())
-        .filter(|&i| {
-            let (area, scale) = screens[i];
-            let at = Rect::from_physical(symbol.x + symbol.width / 2.0, symbol.y + symbol.height / 2.0, 0.0, 0.0, scale);
-            Rect::from_physical(area.x, area.y, area.width, area.height, scale).contains(at.x, at.y)
-        })
-        .collect();
+    let candidates = screens_holding(symbol, screens);
     match candidates.as_slice() {
         [only] => Some(*only),
         [] => None,
@@ -377,6 +373,34 @@ pub fn screen_of_symbol(symbol: Rect, cursor_x: Option<f64>, screens: &[(Rect, f
             }
         }
     }
+}
+
+/// Every screen whose points, read with its own factor, contain the centre of the symbol.
+fn screens_holding(symbol: Rect, screens: &[(Rect, f64)]) -> Vec<usize> {
+    (0..screens.len())
+        .filter(|&i| {
+            let (area, scale) = screens[i];
+            let at = Rect::from_physical(symbol.x + symbol.width / 2.0, symbol.y + symbol.height / 2.0, 0.0, 0.0, scale);
+            Rect::from_physical(area.x, area.y, area.width, area.height, scale).contains(at.x, at.y)
+        })
+        .collect()
+}
+
+/// True when the symbol has its place: it lies on at least one screen, whichever the pointer would
+/// pick, and is not the origin of a status item the system has not placed yet. That origin is the top
+/// left corner of the window at (0, -height) of the main screen, so x is the main screen's left edge
+/// and y its bottom edge (tray-icon flips y against the main display's height); it lies on a screen
+/// when one sits below the main one. The main screen is the one at the origin.
+pub fn symbol_on_screen(symbol: Rect, screens: &[(Rect, f64)]) -> bool {
+    let fresh = screens.iter().map(|(f, _)| f).find(|f| f.x.abs() <= TOLERANCE && f.y.abs() <= TOLERANCE).is_some_and(|main| {
+        (symbol.x - main.x).abs() <= TOLERANCE && (symbol.y - (main.y + main.height)).abs() <= TOLERANCE
+    });
+    !fresh && !screens_holding(symbol, screens).is_empty()
+}
+
+/// True while the first show should still wait for the symbol to get its place.
+pub fn symbol_wait_due(elapsed_ms: u64, on_screen: bool) -> bool {
+    !on_screen && elapsed_ms < SYMBOL_WAIT_MS
 }
 
 /// True when the shell has to show the window itself: no restore came in time.
@@ -762,6 +786,33 @@ mod tests {
     fn screens_of_equal_factor_stay_unambiguous() {
         let screens = [(Rect::new(0.0, 0.0, 1920.0, 1080.0), 1.0), (Rect::new(1920.0, 0.0, 1920.0, 1080.0), 1.0)];
         assert_eq!(screen_of_symbol(Rect::new(2500.0, 0.0, 30.0, 24.0), None, &screens), Some(1));
+    }
+
+    #[test]
+    fn a_symbol_at_the_origin_of_a_fresh_item_is_not_placed_yet() {
+        // A fresh status item has the window origin (0, -height) of the main screen: its top left
+        // corner lies on the bottom edge of the main screen. Here that is 1964 px.
+        let fresh = Rect::new(0.0, 1964.0, 214.0, 84.0);
+        assert!(!symbol_on_screen(fresh, &mixed()));
+        assert!(symbol_on_screen(Rect::new(2744.0, 0.0, 218.0, 84.0), &mixed()), "two candidates are still on a screen");
+        assert!(!symbol_on_screen(fresh, &[]));
+    }
+
+    #[test]
+    fn a_screen_below_the_main_one_does_not_make_the_fresh_origin_a_place() {
+        // The laptop under an external main display: the fresh origin lies inside the laptop's screen.
+        let below = [(Rect::new(0.0, 0.0, 2880.0, 1800.0), 2.0), (Rect::new(0.0, 1800.0, 1920.0, 1080.0), 1.0)];
+        assert!(!symbol_on_screen(Rect::new(0.0, 1800.0, 214.0, 84.0), &below));
+        assert!(symbol_on_screen(Rect::new(2600.0, 0.0, 218.0, 84.0), &below), "top right of the main screen");
+        assert!(symbol_on_screen(Rect::new(300.0, 1800.0, 218.0, 84.0), &below), "only the exact origin is the fresh item");
+    }
+
+    #[test]
+    fn the_first_show_waits_for_the_symbol_only_until_the_limit() {
+        assert!(symbol_wait_due(0, false));
+        assert!(symbol_wait_due(SYMBOL_WAIT_MS - 1, false));
+        assert!(!symbol_wait_due(SYMBOL_WAIT_MS, false), "then the fallback as before");
+        assert!(!symbol_wait_due(0, true), "a symbol in place ends the wait at once");
     }
 
     #[test]

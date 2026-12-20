@@ -37,8 +37,9 @@ pub fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
 
 /// Puts the window where it was remembered (under the symbol without a remembered position).
 #[tauri::command]
-pub fn window_restore(app: tauri::AppHandle) -> Result<(), String> {
-    window::restore(&app)
+pub async fn window_restore(app: tauri::AppHandle) -> Result<(), String> {
+    // It may wait for the menu bar item to get its place, which the main thread has to be free for.
+    tauri::async_runtime::spawn_blocking(move || window::restore(&app)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

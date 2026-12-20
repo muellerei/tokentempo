@@ -128,12 +128,17 @@ struct Target {
     symbol: Option<Rect>,
 }
 
-fn target(app: &AppHandle, w: &WebviewWindow) -> Option<Target> {
-    let monitors = app.available_monitors().unwrap_or_default();
-    let full: Vec<(Rect, f64)> = monitors
+/// The full frame of each screen in physical pixels, with its factor.
+fn frames(monitors: &[Monitor]) -> Vec<(Rect, f64)> {
+    monitors
         .iter()
         .map(|m| (Rect::new(m.position().x as f64, m.position().y as f64, m.size().width as f64, m.size().height as f64), m.scale_factor()))
-        .collect();
+        .collect()
+}
+
+fn target(app: &AppHandle, w: &WebviewWindow) -> Option<Target> {
+    let monitors = app.available_monitors().unwrap_or_default();
+    let full = frames(&monitors);
     let tray = tray_area(app);
     let by_tray = tray.and_then(|t| windowstate::screen_of_symbol(t.symbol, t.cursor_x, &full)).map(|i| &monitors[i]);
     let symbol = tray.zip(by_tray).map(|(t, m)| {
@@ -249,14 +254,37 @@ fn settle(app: &AppHandle, w: &WebviewWindow, dir: &std::path::Path) -> Result<(
 
 /// Puts the window where it opens: where it was remembered, else under the symbol, in the
 /// remembered size and kept inside the usable area. The interface calls it first and shows the
-/// window afterwards.
+/// window afterwards. Without a remembered place it can block for up to `SYMBOL_WAIT_MS`
+/// (the menu bar item has to get its place first), so it must not run on the main thread.
 pub fn restore(app: &AppHandle) -> Result<(), String> {
     let w = main_window(app)?;
     // First: the interface is alive, whatever fails below (the fallback must not show the window
     // on top of it).
     state(app).restored.store(true, Ordering::Relaxed);
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    // Looked at here only to know whether the symbol matters; `settle` decides again afterwards
+    // because it is also the way in from `show`, and the file or the screens may have changed.
+    if matches!(windowstate::decide(windowstate::read_rect(&dir), &work_areas(app)), Placement::Fallback) {
+        wait_for_symbol(app);
+    }
     settle(app, &w, &dir)
+}
+
+/// A menu bar item made a moment ago reports the origin of an unplaced window until the system has placed it;
+/// the window would go top right and jump on the first click. Waits for the frame, but not past the
+/// limit (a menu bar manager may park the item off screen for good). Blocks: call it off the main
+/// thread, which has to run for the item to get its place.
+fn wait_for_symbol(app: &AppHandle) {
+    let begun = Instant::now();
+    loop {
+        let full = frames(&app.available_monitors().unwrap_or_default());
+        let on_screen = tray_area(app).is_some_and(|t| windowstate::symbol_on_screen(t.symbol, &full));
+        let elapsed = begun.elapsed().as_millis() as u64;
+        if !windowstate::symbol_wait_due(elapsed, on_screen) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Writes what waits for its quiet time right now: at quit, and before the window is placed from

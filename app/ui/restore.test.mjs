@@ -8,9 +8,9 @@ const count = (log, what) => log.order.filter(x => x === what).length;
 const calls = page => JSON.parse(JSON.stringify(page.log.windowCalls));
 const hideOnBlurOff = { "tokentempo.settings": JSON.stringify({ hideOnBlur: false }) };
 
-test("restore and show come first, before the page asks the core anything", async () => {
+test("the menu bar item comes first, then restore and show, before the page asks the core anything", async () => {
   const { log } = await runPage(liveData("en"));
-  assert.deepEqual(log.order.slice(0, 3), ["restore", "show", "coreInstalled"]);
+  assert.deepEqual(log.order.slice(0, 4), ["tray", "restore", "show", "coreInstalled"]);
   assert.equal(count(log, "show"), 1, "shown once when the first attempt worked");
 });
 
@@ -21,7 +21,7 @@ test("restore takes no argument: the shell does not know the hide on blur settin
 
 test("without the core the window is restored and shown too", async () => {
   const { log } = await runPage(liveData("en"), { installed: false });
-  assert.deepEqual(log.order, ["restore", "show", "coreInstalled"]);
+  assert.deepEqual(log.order, ["tray", "restore", "show", "coreInstalled"]);
 });
 
 test("a failing restore does not keep the window hidden", async () => {
@@ -39,7 +39,7 @@ test("a refused first show is tried again at the end, with the core", async () =
 
 test("a refused first show is tried again at the end, without the core", async () => {
   const { log } = await runPage(liveData("en"), { showFailsOnce: true, installed: false });
-  assert.deepEqual(log.order, ["restore", "show", "coreInstalled", "restore", "show"]);
+  assert.deepEqual(log.order, ["tray", "restore", "show", "coreInstalled", "restore", "show"]);
 });
 
 test("a failing startup does not leave the window hidden", async () => {
@@ -49,10 +49,27 @@ test("a failing startup does not leave the window hidden", async () => {
 
 test("the page does not place the window at start: restore does", async () => {
   const { log } = await runPage(liveData("en"));
-  assert.deepEqual(log.order.slice(0, 2), ["restore", "show"]);
+  assert.deepEqual(log.order.slice(0, 3), ["tray", "restore", "show"]);
 });
 
 test("with hide on blur off the window is not placed either", async () => {
   const { log } = await runPage(liveData("en"), { stored: hideOnBlurOff });
-  assert.deepEqual(log.order.slice(0, 2), ["restore", "show"]);
+  assert.deepEqual(log.order.slice(0, 3), ["tray", "restore", "show"]);
+});
+
+test("the item before the first show is built the way the click mode and the menu mode will keep it", async () => {
+  const click = (await runPage(liveData("en"))).log.trays[0];
+  assert.equal(typeof click.click, "function");
+  assert.equal(click.menu, undefined);
+  const menu = (await runPage(liveData("en"), { stored: { "tokentempo.settings": JSON.stringify({ trayClick: "menu" }) } })).log.trays[0];
+  assert.ok(Array.isArray(menu.menu) && menu.menu.length > 0);
+  assert.ok(click.icon, "an item needs an icon or a title");
+});
+
+test("a refused first item does not keep the window hidden, and the data sets the item again", async () => {
+  let n = 0;
+  const page = await runPage(liveData("en"), { trayAccepts: () => { if (++n === 1) throw new Error("no item"); return true; } });
+  assert.deepEqual(page.log.order.slice(0, 3), ["tray", "restore", "show"]);
+  assert.ok(page.log.trays.length >= 2, "the first real update still runs");
+  assert.doesNotMatch(page.el("view").innerHTML, /error/i);
 });

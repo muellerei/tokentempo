@@ -572,7 +572,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false };
-  const APP_VERSION = "41";
+  const APP_VERSION = "44";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -812,9 +812,14 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   async function updateTray(data) {
-    const main = data.week || data.five;
     lastData = data;
     updateBadge(data);
+    await applyTray(data);
+  }
+
+  // `data` may be empty: the menu bar item then has no values yet.
+  async function applyTray(data) {
+    const main = data.week || data.five;
     const menu = [];
     if (main) {
       menu.push({ label: `${SYMBOLS[main.status]} ${word(main.status)} ${factorText(main)}`.trim(), enabled: false });
@@ -1002,6 +1007,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       render(SAMPLE, { banner: txt("app.sample.browser") });
       return;
     }
+    // The item comes first: without a remembered place restore puts the window under it, and the
+    // shell can only find it once it exists (restore then waits a moment for the system to place it).
+    await applyTray({});
     // The window starts hidden: the shell sizes and places it in restore, then it shows, before anything waits on the core.
     let shown = await reveal();
     try {

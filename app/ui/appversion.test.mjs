@@ -59,7 +59,7 @@ for (const language of ["de", "en"]) {
     const view = page.el("view").innerHTML;
     assert.match(strip(view), HINT[language]);
     assert.doesNotMatch(view, /55 %/, "no value of a schema the app does not know");
-    assert.equal(page.log.trays.length, 0, "no menu bar item built from unknown values");
+    assert.equal(page.log.trays.length, 1, "only the item made before any data, none from unknown values");
   });
 }
 

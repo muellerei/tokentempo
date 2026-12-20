@@ -261,3 +261,5 @@ scripts/check.sh            # core under python3 and /usr/bin/python3, interface
 ## License
 
 [MIT](LICENSE).
+
+The Mac app in the release archive carries the licence notices of the Rust crates inside it in `TokenTempo.app/Contents/Resources/LICENSES.txt`, starting with the licence of this repository.

@@ -39,7 +39,7 @@ The core gets its numbers in three ways, stores them locally and computes the fo
                                    │ budget.py, costs.py           │
                                    └──┬──────┬──────┬──────┬───────┘
                                       │      │      │      │
-              tokentempo json ────────┘      │      │      └──── budget --json ─▶ agents, director
+              tokentempo json ────────┘      │      │      └──── budget --json ─▶ agents
                     │                        │      │            (budget.json)
                     ▼                        │      │
  ┌──────────────────────────────────┐        │      └── guard (PreToolUse) ─────▶ guard at a

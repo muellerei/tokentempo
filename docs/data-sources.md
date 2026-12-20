@@ -42,7 +42,17 @@ Every Claude Code session reports the values from its own last answer. A session
 
 - Docking point: If another statusline already queries the usage endpoint and stores the answer in a file, you enter that file in `shared_caches` (`tokentempo config shared_caches <path>`, several paths separated by commas). The default is the empty list. tokentempo only reads, never writes.
 - The raw answer of the usage endpoint is expected as JSON: per window `five_hour` and `seven_day` with `utilization` and `resets_at`.
+  Other fields of the answer are ignored. `utilization` is the percentage, `resets_at` an ISO 8601 time or Unix seconds. A minimal file:
+
+  ```json
+  {
+    "five_hour": {"utilization": 12.5, "resets_at": "2026-12-21T14:00:00Z"},
+    "seven_day": {"utilization": 45.2, "resets_at": "2026-12-23T17:00:00Z"}
+  }
+  ```
+
 - The measurement time is the file's modification time. Files older than `stale_after_minutes` (30 min) and unknown content are ignored; windows that have already expired are dropped like for every source. With several files the freshest wins.
+- Check: after the next collector run (or `tokentempo collect --force`), `tokentempo json` shows `"source": "shared-cache"` under `snapshot`. The source shown is the report that arrived last, so the next statusline report shows `statusline` again.
 - Note: Some scripts also reset the modification time when the query failed (`touch`). The cache then looks fresher than it is; because of the "higher value wins" rule this does no harm.
 
 ## Rank 3: usage endpoint (off)

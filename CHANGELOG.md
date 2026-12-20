@@ -2,7 +2,9 @@
 
 All notable changes to tokentempo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## [0.2.0] - unreleased
+## [Unreleased]
+
+## [0.2.0] - 2026-12-20
 
 Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands. The Mac app can show the costs and the guard of the subscription week, and it remembers where you put its window.
 

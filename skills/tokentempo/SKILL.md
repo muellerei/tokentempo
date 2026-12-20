@@ -77,6 +77,26 @@ weekly usage in percentage points in that hour. With `source: "logs"` the rhythm
 activity in relative units: compare cells only, and name it an estimate. `own_days` then counts the days of own
 measurement so far; the own rhythm takes over at 14.
 
+## Example policy
+
+The rules above say how to read the numbers; what to do with them is the user's choice. Rules of the user or the
+project (for example in `CLAUDE.md`) win over this section. Without such rules, act like this:
+
+1. **Gate first.** With `status` `unknown` or `decision_allowed` `false`, choose models and agents as you would
+   without tokentempo.
+2. **Act on the week `level`:**
+   - `room`: keep the planned model. Move one step up (for example from sonnet to opus) only when
+     `upgrade_allowed` is `true` and the task gains from it.
+   - `onpace`: keep the planned model and the planned number of agents.
+   - `ease`: move work that allows it one step down (opus to sonnet, sonnet to haiku, never below haiku), and
+     run agents one after another instead of in parallel.
+   - `limited`: the limit is reached. Start no work that needs it; name `reset_at` instead.
+   - `early`: too early to judge, as in rule 1.
+3. **Before a large piece of work,** call `reserve` with the planned share or a similar branch. If its `factor` is
+   below 1, say so and ask before you start.
+4. **Say what you changed** in one line with window, factor and choice ("week: factor 0.9, ease: ran the review
+   on sonnet").
+
 ## Wording
 
 Every forecast is an estimate. Name the window and the factor ("week: factor 1.1, on pace"), mark estimates as

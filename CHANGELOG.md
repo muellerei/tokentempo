@@ -20,6 +20,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - `tokentempo doctor` warns when Claude Code keeps its session logs for less than 84 days (`cleanupPeriodDays` in `~/.claude/settings.json`). Claude Code deletes them after 30 days by default, so the cold start sees only about 4 of the 12 weeks it reads. The warning names `"cleanupPeriodDays": 90`; logs already deleted do not come back. [docs/cli.md](docs/cli.md#doctor-checking-the-setup)
 - The Mac app switches costs and guard between "This week" and "Last week". `tokentempo json` gives `costs_previous` and `guard_stats_previous` for it.
 - The Mac app remembers the size and position of its window across hiding and restarts. Until you move it, it opens under the menu bar symbol. [docs/features.md](docs/features.md#window-and-refresh)
+- The skill ends with an example policy for acting on the budget: which model and how many agents per week level, and when to check `reserve` first. Rules of your own take precedence. [skills/tokentempo/SKILL.md](skills/tokentempo/SKILL.md#example-policy)
 
 ### Changed
 

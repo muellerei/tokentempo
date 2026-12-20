@@ -2,34 +2,9 @@
 
 All notable changes to tokentempo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Added
-
-- `tokentempo doctor` warns when Claude Code keeps its session logs for less than 84 days (`cleanupPeriodDays` in `~/.claude/settings.json`). Claude Code deletes them after 30 days by default, so the cold start sees only about 4 of the 12 weeks it reads. The warning names `"cleanupPeriodDays": 90`; logs already deleted do not come back. [docs/cli.md](docs/cli.md#doctor-checking-the-setup)
-- The Mac app switches costs and guard between "This week" and "Last week". `tokentempo json` gives `costs_previous` and `guard_stats_previous` for it.
-- The Mac app remembers the size and position of its window across hiding and restarts. Until you move it, it opens under the menu bar symbol. [docs/features.md](docs/features.md#window-and-refresh)
-
-### Changed
-
-- The Mac app hides the Costs and Guard sections until you switch them on in its settings, and does not calculate the costs while they are off (3 to 6 s on a cold cache).
-- In the Mac app, costs and guard count from the start of the subscription week instead of the last 7 days, and the headings name the period. `tokentempo json` gives both sections `since`, `until` and `basis`; `version` stays 2. The CLI commands and the MCP tools are unchanged.
-- In the Mac app, the costs per feature and per role show 5 rows and "Show more (N)", opened up to 50 rows with the rest summed in a last row. `tokentempo json` delivers up to 50 rows per list and the new fields `features_omitted_weighted` and `roles_omitted_weighted`.
-
-### Fixed
-
-- With a Retina and an external screen, the Mac app placed its window at the wrong spot or on the wrong screen: it mixed the pixels of one screen with the scale factor of another. It now places the window in points of the screen the symbol is on.
-- A reading whose reset had already passed, for example from an idle session, could overwrite the new week and skew the forecast and the guard. Such readings are ignored now.
-- `teardown` removes the statusline command of an older installation also after a partial or failed `setup`.
-- `setup --guard` failed when `settings.json` contained `"hooks": null`.
-- A collector could put the Homebrew fallback copy back after `teardown`.
-- A statusline command you edited is kept, and its wrapper stays until `teardown` can take the command back.
-- If `teardown` cannot unload the collector, it keeps the collector's files so that a second run can retry.
-- `app/build.sh` restores the previous app when it cannot install the new one.
-
 ## [0.2.0] - unreleased
 
-Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands.
+Installing and removing moved into the core. `install.sh` and `uninstall.sh` stay, as thin shells around two new commands. The Mac app can show the costs and the guard of the subscription week, and it remembers where you put its window.
 
 ### Added
 
@@ -42,12 +17,18 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - Every release carries its own source archive `tokentempo-<version>.tar.gz`, with its SHA-256 and a provenance attestation. The release also builds the Mac app for Apple silicon and Intel and checks it, but does not publish it yet: you build the app with `app/build.sh`. Decision: [ADR 0025](docs/adr/0025-the-first-releases-ship-the-source-only.md); steps: [docs/architecture.md](docs/architecture.md#release).
 - The skill links to the glossary with an absolute URL, because it is read from a copy that holds only `src/` and `skills/`.
 - `setup` and `teardown` leave the collector of another installation alone and report `collector: kept (not ours)`. `setup --replace-collector` replaces it.
+- `tokentempo doctor` warns when Claude Code keeps its session logs for less than 84 days (`cleanupPeriodDays` in `~/.claude/settings.json`). Claude Code deletes them after 30 days by default, so the cold start sees only about 4 of the 12 weeks it reads. The warning names `"cleanupPeriodDays": 90`; logs already deleted do not come back. [docs/cli.md](docs/cli.md#doctor-checking-the-setup)
+- The Mac app switches costs and guard between "This week" and "Last week". `tokentempo json` gives `costs_previous` and `guard_stats_previous` for it.
+- The Mac app remembers the size and position of its window across hiding and restarts. Until you move it, it opens under the menu bar symbol. [docs/features.md](docs/features.md#window-and-refresh)
 
 ### Changed
 
 - `install.sh` and `uninstall.sh` call `tokentempo setup` and `tokentempo teardown`. The first `setup` after the update replaces the installed copy, because its layout changed.
 - `setup` builds the start history only when `session_history.json` is missing. `install.sh` rebuilt it on every run.
 - The documentation, the app's setup screen and `doctor` name `tokentempo setup` next to `./install.sh`.
+- The Mac app hides the Costs and Guard sections until you switch them on in its settings, and does not calculate the costs while they are off (3 to 6 s on a cold cache).
+- In the Mac app, costs and guard count from the start of the subscription week instead of the last 7 days, and the headings name the period. `tokentempo json` gives both sections `since`, `until` and `basis`; `version` stays 2. The CLI commands and the MCP tools are unchanged.
+- In the Mac app, the costs per feature and per role show 5 rows and "Show more (N)", opened up to 50 rows with the rest summed in a last row. `tokentempo json` delivers up to 50 rows per list and the new fields `features_omitted_weighted` and `roles_omitted_weighted`.
 
 ### Fixed
 
@@ -59,10 +40,18 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - `teardown` left the `.new-*` and `.old-*` folders of an interrupted swap behind. It removes them now.
 - The release workflow builds with a read token and no signing token; publishing and the attestation run in a second job that builds nothing.
 - The hint for a missing `claude` quotes the path of the wrapper, which holds a space in the default location.
+- With a Retina and an external screen, the Mac app placed its window at the wrong spot or on the wrong screen: it mixed the pixels of one screen with the scale factor of another. It now places the window in points of the screen the symbol is on.
+- A reading whose reset had already passed, for example from an idle session, could overwrite the new week and skew the forecast and the guard. Such readings are ignored now.
+- `teardown` removes the statusline command of an older installation also after a partial or failed `setup`.
+- `setup --guard` failed when `settings.json` contained `"hooks": null`.
+- A collector could put the Homebrew fallback copy back after `teardown`.
+- A statusline command you edited is kept, and its wrapper stays until `teardown` can take the command back.
+- If `teardown` cannot unload the collector, it keeps the collector's files so that a second run can retry.
+- `app/build.sh` restores the previous app when it cannot install the new one.
 
 ## [0.1.0-beta.1] - 2026-12-10
 
-First version. It runs on macOS with Python 3.9 or newer and needs no package beyond the standard library.
+First version. It was not published and ran only on the machine it was built on; 0.2.0 is the first public release. It runs on macOS with Python 3.9 or newer and needs no package beyond the standard library.
 
 ### Added
 

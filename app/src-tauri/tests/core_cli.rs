@@ -1,6 +1,7 @@
 //! `core` against a test program instead of the real core.
 
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,13 +14,29 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     p
 }
 
-fn tmp(tag: &str) -> PathBuf {
+/// A test folder that removes itself when the test ends, also after a failed assertion.
+struct TmpDir(PathBuf);
+
+impl Deref for TmpDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(tag: &str) -> TmpDir {
     let d = std::env::temp_dir().join(format!("tt-core-{tag}-{}", std::process::id()));
-    // The folder outlives the run. When the system hands out the same process ID again, the files of
-    // the earlier run would still be there (a marker that already exists, arguments logged twice).
+    // A killed run leaves its folder behind. When the system hands out the same process ID again, the
+    // files of that run would still be there (a marker that already exists, arguments logged twice).
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d
+    TmpDir(d)
 }
 
 fn v(a: &[&str]) -> Vec<String> {

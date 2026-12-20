@@ -144,10 +144,25 @@ The guard is the `PreToolUse` entry with the matcher `Agent` whose command calls
 program is missing, the hook ends with exit 0. Without removing it from the settings it can also be switched off with
 `tokentempo config agent_guard_enabled false` (as long as the core is still installed).
 
+### Without Python
+
+If Homebrew went together with its Python before `tokentempo teardown` ran, and the Command Line Tools are not installed, the program cannot start: every call ends with `tokentempo: no Python 3.9+ found, run tokentempo setup` and exit code 127, and the statusline stays empty. Either install a Python again (`brew install python` or `xcode-select --install`) and run `"$TT" teardown` as above, or remove the parts by hand, in the order `teardown` uses:
+
+```bash
+osascript -e 'quit app id "io.github.muellerei.tokentempo"'   # the Mac app, if it runs
+launchctl bootout gui/$(id -u)/io.github.muellerei.tokentempo.collector
+rm ~/Library/LaunchAgents/io.github.muellerei.tokentempo.collector.plist
+claude mcp remove --scope user tokentempo   # only if setup ran with --mcp
+rm ~/.claude/skills/tokentempo              # only if setup ran with --skill-link
+```
+
+In `~/.claude/settings.json` remove `statusLine`, whose command calls `.../tokentempo/bin/tokentempo statusline`, and the guard hook described above. If `setup` had chained an earlier statusline, its command is in `~/Library/Application Support/tokentempo/config.json` under `chain_statusline_command` and can go back into `statusLine`. Last, delete `~/Applications/TokenTempo.app` and the data folder `~/Library/Application Support/tokentempo` (it holds the usage history; keep it if you want to install again). If the app's login item is still listed, remove it in System Settings > General > Login Items.
+
 ## Troubleshooting
 
 | Problem | Cause and solution |
 |---|---|
+| `tokentempo: no Python 3.9+ found` and exit code 127 | None of the Pythons the wrapper tries is there any more (Homebrew's, then the system's). Install one again and run `tokentempo setup`, or remove tokentempo by hand as in [Without Python](#without-python). |
 | App shows sample data and a terminal command | The core is not installed or `bin/tokentempo` is missing. Run `tokentempo setup` or `./install.sh` in the terminal (see above). |
 | No badge on the Dock icon | Switch on System Settings > Notifications > TokenTempo > "Badge app icon"; in the app's settings the badge must not be set to "Off". |
 | No notification on a change to "ease off" | The app must run from `~/Applications`; under `/private/tmp` macOS rejects notifications. |

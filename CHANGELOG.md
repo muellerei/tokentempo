@@ -4,6 +4,8 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-21
+
 ### Added
 
 - The tile "Usual at this time" in the Mac app now says over how many weeks its value is the mean, for example "mean of 8 weeks" above "you: ▲ +18 points". Weeks known only from the Claude Code session logs count too, so in the first weeks the value can sit far from your recent measured weeks, and the tile did not say why. The JSON of `tokentempo json` carries the number as `week.typical_weeks` (`null` without a typical level); the forecast itself is unchanged. App version 46. [docs/cli.md](docs/cli.md)

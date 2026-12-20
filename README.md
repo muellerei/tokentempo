@@ -32,7 +32,7 @@ Claude Code shows your subscription limit as a percentage, but a percentage alon
 
 *Drawn, not recorded: an illustration of one week.*
 
-> **Beta:** `0.3.0`, tried on one Mac so far. Reports are welcome, and a short "works on my Mac" helps most: [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Beta:** `0.3.1`, tried on one Mac so far. Reports are welcome, and a short "works on my Mac" helps most: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > **Not affiliated with Anthropic.** Claude is a trademark of Anthropic. tokentempo is an independent tool.
 

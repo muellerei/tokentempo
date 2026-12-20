@@ -237,12 +237,12 @@ MCP_REMOVE = ["claude", "mcp", "remove", "--scope", "user", "tokentempo"]
 
 def _foreign_mcp_note(entry: Any) -> str:
     """What the foreign entry runs (``command`` and ``args`` only, ``env`` can hold keys) and how to switch."""
-    command = entry.get("command") if isinstance(entry, dict) else None
-    args = entry.get("args") if isinstance(entry, dict) else None
+    fields = entry if isinstance(entry, dict) else {}
+    command, args = fields.get("command"), fields.get("args")
     what = "the entry"
     if isinstance(command, str):
-        parts = [command] + [a for a in args if isinstance(a, str)] if isinstance(args, list) else [command]
-        what = f"the entry runs {safe_text(shlex.join(parts))}"
+        rest = [a for a in args if isinstance(a, str)] if isinstance(args, list) else []
+        what = f"the entry runs {safe_text(shlex.join([command] + rest))}"
     return f"{what}; to use this installation instead run: {' '.join(MCP_REMOVE)}, then tokentempo setup --mcp"
 
 

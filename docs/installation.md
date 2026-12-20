@@ -148,15 +148,20 @@ program is missing, the hook ends with exit 0. Without removing it from the sett
 
 If Homebrew went together with its Python before `tokentempo teardown` ran, and the Command Line Tools are not installed, the program cannot start: every call ends with `tokentempo: no Python 3.9+ found, run tokentempo setup` and exit code 127, and the statusline stays empty. Either install a Python again (`brew install python` or `xcode-select --install`) and run `"$TT" teardown` as above, or remove the parts by hand, in the order `teardown` uses:
 
-```bash
-osascript -e 'quit app id "io.github.muellerei.tokentempo"'   # the Mac app, if it runs
-launchctl bootout gui/$(id -u)/io.github.muellerei.tokentempo.collector
-rm ~/Library/LaunchAgents/io.github.muellerei.tokentempo.collector.plist
-claude mcp remove --scope user tokentempo   # only if setup ran with --mcp
-rm ~/.claude/skills/tokentempo              # only if setup ran with --skill-link
-```
-
-In `~/.claude/settings.json` remove `statusLine`, whose command calls `.../tokentempo/bin/tokentempo statusline`, and the guard hook described above. If `setup` had chained an earlier statusline, its command is in `~/Library/Application Support/tokentempo/config.json` under `chain_statusline_command` and can go back into `statusLine`. Last, delete `~/Applications/TokenTempo.app` and the data folder `~/Library/Application Support/tokentempo` (it holds the usage history; keep it if you want to install again). If the app's login item is still listed, remove it in System Settings > General > Login Items.
+1. Quit the Mac app, if it runs: `osascript -e 'quit app id "io.github.muellerei.tokentempo"'`.
+2. In `~/.claude/settings.json` remove `statusLine`, whose command calls `.../tokentempo/bin/tokentempo statusline`. If `setup` had chained an earlier statusline, its command is in `~/Library/Application Support/tokentempo/config.json` under `chain_statusline_command` and can go back into `statusLine`.
+3. In the same file remove the guard hook described above.
+4. The MCP entry and the skill link, if `setup` wrote them:
+   ```bash
+   claude mcp remove --scope user tokentempo   # only if setup ran with --mcp
+   rm ~/.claude/skills/tokentempo              # only if setup ran with --skill-link
+   ```
+5. The collector:
+   ```bash
+   launchctl bootout gui/$(id -u)/io.github.muellerei.tokentempo.collector
+   rm ~/Library/LaunchAgents/io.github.muellerei.tokentempo.collector.plist
+   ```
+6. Last, delete `~/Applications/TokenTempo.app` and the data folder `~/Library/Application Support/tokentempo` (it holds the usage history; keep it if you want to install again). If the app's login item is still listed, remove it in System Settings > General > Login Items.
 
 ## Troubleshooting
 

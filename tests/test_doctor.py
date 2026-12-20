@@ -341,7 +341,7 @@ class InstallPythonTests(DoctorTestCase):
         result = self.check("install")
         self.assertEqual((result["code"], result["detail"]["python"]), ("ok", odd))
 
-    def test_a_missing_or_stiff_wrapper_is_a_warning_with_its_path(self) -> None:
+    def test_a_missing_or_not_executable_wrapper_is_a_warning_with_its_path(self) -> None:
         from tokentempo import installer
         lay = installer.layout(self.home)
         self.record()

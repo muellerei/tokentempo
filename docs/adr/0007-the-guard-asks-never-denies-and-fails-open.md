@@ -16,4 +16,4 @@ Decided after measuring with Claude Code 2.1.333 on 2026-11-30: with `ask` in `c
 
 ## Consequences
 
-Under OMP the guard does not run: the bridge hands only Bash, eval, Write and Edit to fixed hooks and sends no agent event. A guard under a bridge mapping would see the model as unknown, so only the limit and the number of parallel runs would act.
+The guard needs the PreToolUse event for the `Agent` tool: an environment that does not pass it on runs without the guard. If an environment passes the event without the model, the model counts as unknown, so only the limit and the number of parallel runs act.

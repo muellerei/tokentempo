@@ -57,7 +57,7 @@ const costs = extra => ({
     { project: "/x/tool", feature: null, kind: "no_branch", weighted: 21000000 },
   ],
   roles: [
-    { role: "bauer", family: "sonnet", agents: 108, weighted: 70000000 },
+    { role: "builder", family: "sonnet", agents: 108, weighted: 70000000 },
     { role: "unknown", family: "haiku", agents: 12, weighted: 9000000 },
   ],
   ...extra,
@@ -79,7 +79,7 @@ test("costs: a null feature of an unknown kind does not print null", () => {
 test("costs: the role unknown reads as unknown", () => {
   const out = costsSection(costs());
   assert.match(out, /<td class="wrap">unbekannt<\/td>/);
-  assert.match(out, /<td class="wrap">bauer<\/td>/);
+  assert.match(out, /<td class="wrap">builder<\/td>/);
 });
 
 test("costs: whole weighted tokens print with thousands separators", () => {

@@ -59,8 +59,8 @@ the program is there (if it is missing, the hook ends with exit 0):
 
 `tokentempo setup --guard` writes this entry (an equivalent one that is already there stays) and `teardown` removes it again; it does not write the permission for `budget --json` (see [agent-install.md](agent-install.md#5-optional-the-guard-and-the-permission)). If you distribute `~/.claude` with a rollout tool, enter the entry there instead. Switch off without `settings.json`:
 `tokentempo config agent_guard_enabled false`. The question also appears in `bypassPermissions` mode; in
-`claude -p` there is no dialog, so a hint goes to the model instead. Under OMP the guard does not run,
-because the bridge passes on no Agent event.
+`claude -p` there is no dialog, so a hint goes to the model instead. The guard needs the PreToolUse event
+for the `Agent` tool: an environment that does not pass it on to hooks runs without the guard.
 
 ## Checking
 

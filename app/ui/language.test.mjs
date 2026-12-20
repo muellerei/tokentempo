@@ -73,7 +73,7 @@ for (const lang of ["de", "en"]) {
     const tray = JSON.stringify(page.log.trays.at(-1));
     const menus = JSON.stringify(page.log.menus);
     // Data words of the sample (families, roles, project names) are not texts of the app.
-    const scrub = t => t.replace(/beispiel-app|admin-area|tokentempo|bauer|unknown|sonnet|opus|haiku|Max 20x|Claude Code|claude\.ai/g, " ");
+    const scrub = t => t.replace(/beispiel-app|admin-area|tokentempo|builder|unknown|sonnet|opus|haiku|Max 20x|Claude Code|claude\.ai/g, " ");
     for (const [name, text] of [["view", view], ["settings", settings], ["tray", tray], ["menus", menus]]) {
       assert.doesNotMatch(scrub(text), other, `${lang} ${name}`);
       assert.doesNotMatch(text, RAW_KEY, `${lang} ${name}: a key shows instead of a text`);

@@ -662,12 +662,12 @@ class JsonContractTests(TempHomeTestCase):
             {"last_run": 1, "last_outcome": "ok", "next_poll_at": 2}))
         with paths.guard_log_file().open("w", encoding="utf-8") as handle:
             handle.write(json.dumps({"ts": self.now - DAY, "decision": "none", "family": "sonnet", "level": "onpace",
-                                     "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "bauer"}) + "\n")
+                                     "factor": 1.2, "toolUseId": "toolu_A", "subagent_type": "builder"}) + "\n")
         self.root = Path(self._tmp.name) / "logs"
         write_lines(self.root / "proj" / "s1.jsonl", [response(self.now - DAY, "m1", "claude-opus-5-5")])
         agents = self.root / "proj" / "s1" / "subagents"
         write_lines(agents / "agent-a1.jsonl", [response(self.now - DAY, "a1", "claude-sonnet-5-5", sidechain=True)])
-        write_meta(agents / "agent-a1.meta.json", "bauer", "sonnet", "toolu_A")
+        write_meta(agents / "agent-a1.meta.json", "builder", "sonnet", "toolu_A")
         patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
         patcher.start()
         self.addCleanup(patcher.stop)

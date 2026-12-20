@@ -113,12 +113,12 @@ class ContractFixture(TempHomeTestCase):
         write_lines(self.root / "proj" / "s1.jsonl", records)
         agents = self.root / "proj" / "s1" / "subagents"
         write_lines(agents / "agent-a1.jsonl", [odd(n - DAY, "a1", branch="f1", sidechain=True)])
-        write_meta(agents / "agent-a1.meta.json", "bauer", "sonnet", "toolu_A")
+        write_meta(agents / "agent-a1.meta.json", "builder", "sonnet", "toolu_A")
         write_lines(agents / "agent-c1.jsonl", [odd(n - DAY, "c1", branch="f1", sidechain=True)])  # no meta
         write_json_atomic(paths.baseline_file(), BASELINE)
         with paths.guard_log_file().open("w", encoding="utf-8") as handle:
             for line in ({"ts": n - 3600, "decision": "none", "family": "sonnet", "level": "onpace", "factor": 1.2,
-                          "toolUseId": "toolu_A", "subagent_type": "bauer"},
+                          "toolUseId": "toolu_A", "subagent_type": "builder"},
                          {"ts": n - 3600, "decision": "none", "family": "unknown", "level": "unknown"},
                          {"ts": n - 3600}):  # an old line without any of the fields
                 handle.write(json.dumps(line) + "\n")
@@ -189,8 +189,8 @@ class NamesTests(ContractFixture):
 
     def test_role_without_agent_type_is_unknown_and_levels_are_named_levels(self) -> None:
         roles = self.outputs("de")["costs"]["roles"]
-        self.assertEqual(sorted(r["role"] for r in roles), ["bauer", "unknown"])
-        self.assertEqual([r["levels"] for r in roles if r["role"] == "bauer"], [{"onpace": 1}])
+        self.assertEqual(sorted(r["role"] for r in roles), ["builder", "unknown"])
+        self.assertEqual([r["levels"] for r in roles if r["role"] == "builder"], [{"onpace": 1}])
 
 
 class LanguageFieldTests(ContractFixture):

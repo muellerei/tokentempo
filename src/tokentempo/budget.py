@@ -1,6 +1,6 @@
 """Budget state for agents (budget.json).
 
-Turns the current forecasts into a small, stable contract that hooks, the director rule and the MCP server
+Turns the current forecasts into a small, stable contract that hooks, agent rules and the MCP server
 read: the tightness ("level") per window with hysteresis, the tightest window, and two decision flags.
 The schema is documented in docs/cli.md; changing it means bumping SCHEMA_VERSION.
 """

@@ -52,13 +52,13 @@ class Fixture(TempHomeTestCase):
         agents = session / "s1" / "subagents"
         write_lines(agents / "agent-a1.jsonl", [response(n - DAY, "a1", "claude-sonnet-5-5", sidechain=True),
                                                 response(n - DAY, "a2", "claude-sonnet-5-5", sidechain=True)])
-        write_meta(agents / "agent-a1.meta.json", "bauer", "sonnet", "toolu_A")
+        write_meta(agents / "agent-a1.meta.json", "builder", "sonnet", "toolu_A")
         write_lines(agents / "agent-b1.jsonl", [response(n - DAY, "b1", "claude-opus-5-5", sidechain=True)])
-        write_meta(agents / "agent-b1.meta.json", "pruefer", "claude-opus-5-5", "toolu_B")
+        write_meta(agents / "agent-b1.meta.json", "reviewer", "claude-opus-5-5", "toolu_B")
         write_lines(agents / "agent-c1.jsonl", [response(n - DAY, "c1", "claude-haiku-4-5", sidechain=True)])  # no meta
-        guard = [{"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_A", "subagent_type": "bauer",
+        guard = [{"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_A", "subagent_type": "builder",
                   "model": "sonnet", "family": "sonnet", "level": "ease", "factor": 1.4},
-                 {"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_B", "subagent_type": "pruefer",
+                 {"ts": n - DAY, "session_id": "s1", "toolUseId": "toolu_B", "subagent_type": "reviewer",
                   "model": "opus", "family": "opus", "level": "tight", "factor": 0.8}]
         paths.guard_log_file().write_text("\n".join(json.dumps(g) for g in guard) + "\n")
         self.report = costs.report(now=n, roots=[self.root])
@@ -124,32 +124,32 @@ class FeatureTests(Fixture):
 
 class RoleTests(Fixture):
     def test_sums_per_role_and_family_from_meta_and_guard_log(self) -> None:
-        bauer = self.role("bauer", "sonnet")
-        self.assertAlmostEqual(bauer["weighted"], 90.0)
-        self.assertEqual(bauer["agents"], 1)
-        self.assertEqual(bauer["levels"], {"ease": 1})
-        pruefer = self.role("pruefer", "opus")
-        self.assertAlmostEqual(pruefer["weighted"], 45.0)
-        self.assertEqual(pruefer["levels"], {"tight": 1})
-        self.assertEqual(pruefer["raw"]["input_tokens"], 10)
+        builder = self.role("builder", "sonnet")
+        self.assertAlmostEqual(builder["weighted"], 90.0)
+        self.assertEqual(builder["agents"], 1)
+        self.assertEqual(builder["levels"], {"ease": 1})
+        reviewer = self.role("reviewer", "opus")
+        self.assertAlmostEqual(reviewer["weighted"], 45.0)
+        self.assertEqual(reviewer["levels"], {"tight": 1})
+        self.assertEqual(reviewer["raw"]["input_tokens"], 10)
 
     def test_requested_families_and_factor_median_from_guard_log(self) -> None:
         agents = self.root / "proj" / "s1" / "subagents"
         write_lines(agents / "agent-a2.jsonl", [response(self.now - DAY, "a3", "claude-sonnet-5-5", sidechain=True)])
-        write_meta(agents / "agent-a2.meta.json", "bauer", "sonnet", "toolu_A2")
+        write_meta(agents / "agent-a2.meta.json", "builder", "sonnet", "toolu_A2")
         write_lines(agents / "agent-a3.jsonl", [response(self.now - DAY, "a4", "claude-sonnet-5-5", sidechain=True)])
-        write_meta(agents / "agent-a3.meta.json", "bauer", "sonnet", "toolu_A3")
+        write_meta(agents / "agent-a3.meta.json", "builder", "sonnet", "toolu_A3")
         extra = [{"ts": self.now, "toolUseId": "toolu_A2", "family": "opus", "level": "ease", "factor": 2.0},
                  {"ts": self.now, "toolUseId": "toolu_A3", "family": "sonnet", "level": "ease", "factor": None}]
         with paths.guard_log_file().open("a") as handle:
             handle.write("".join(json.dumps(e) + "\n" for e in extra))
         report = costs.report(now=self.now, roots=[self.root])
-        bauer = [r for r in report["roles"] if r["role"] == "bauer" and r["family"] == "sonnet"][0]
-        self.assertEqual(bauer["requested"], {"opus": 1, "sonnet": 2})
-        self.assertAlmostEqual(bauer["factor_median"], 1.7)
-        pruefer = [r for r in report["roles"] if r["role"] == "pruefer"][0]
-        self.assertEqual(pruefer["requested"], {"opus": 1})
-        self.assertAlmostEqual(pruefer["factor_median"], 0.8)
+        builder = [r for r in report["roles"] if r["role"] == "builder" and r["family"] == "sonnet"][0]
+        self.assertEqual(builder["requested"], {"opus": 1, "sonnet": 2})
+        self.assertAlmostEqual(builder["factor_median"], 1.7)
+        reviewer = [r for r in report["roles"] if r["role"] == "reviewer"][0]
+        self.assertEqual(reviewer["requested"], {"opus": 1})
+        self.assertAlmostEqual(reviewer["factor_median"], 0.8)
 
     def test_requested_and_factor_empty_without_log_entry(self) -> None:
         unknown = self.role("unknown", "haiku")
@@ -160,20 +160,20 @@ class RoleTests(Fixture):
         self.assertAlmostEqual(self.role("unknown", "haiku")["weighted"], 45.0)
 
     def test_main_session_is_not_a_role(self) -> None:
-        self.assertEqual({r["role"] for r in self.report["roles"]}, {"bauer", "pruefer", "unknown"})
+        self.assertEqual({r["role"] for r in self.report["roles"]}, {"builder", "reviewer", "unknown"})
 
     def test_role_from_guard_log_when_meta_has_no_type(self) -> None:
         agents = self.root / "proj" / "s1" / "subagents"
         (agents / "agent-a1.meta.json").write_text(json.dumps({"toolUseId": "toolu_A"}))
         report = costs.report(now=self.now, roots=[self.root])
-        self.assertIn(("bauer", "sonnet"), {(r["role"], r["family"]) for r in report["roles"]})
+        self.assertIn(("builder", "sonnet"), {(r["role"], r["family"]) for r in report["roles"]})
 
     def test_meta_type_wins_over_guard_log(self) -> None:
         line = {"ts": self.now, "toolUseId": "toolu_A", "subagent_type": "anderer", "family": "opus", "level": "tight"}
         paths.guard_log_file().write_text(json.dumps(line) + "\n")
         report = costs.report(now=self.now, roots=[self.root])
         roles = {r["role"] for r in report["roles"]}
-        self.assertIn("bauer", roles)
+        self.assertIn("builder", roles)
         self.assertNotIn("anderer", roles)
 
     def test_broken_meta_and_log_do_not_fail(self) -> None:
@@ -203,7 +203,7 @@ class OutputTests(Fixture):
 
     def test_table_has_features_and_roles(self) -> None:
         text = self.run_cli()
-        for expected in ("feat-a", "ohne Feature", "ohne Branch", "bauer", "pruefer", "opus", "sonnet"):
+        for expected in ("feat-a", "ohne Feature", "ohne Branch", "builder", "reviewer", "opus", "sonnet"):
             self.assertIn(expected, text)
         self.assertNotIn(SECRET, text)
         self.assertNotIn("\u2014", text)
@@ -359,7 +359,7 @@ class CompactTests(Fixture):
         self.assertEqual(data["features_total"], 1)
         self.assertEqual(data["total_weighted"], self.feature("feat-a")["weighted"])
         self.assertEqual(data["filter"], {"project": None, "branch": "feat-a"})
-        self.assertEqual({r["role"] for r in data["roles"]}, {"bauer", "pruefer", "unknown"})
+        self.assertEqual({r["role"] for r in data["roles"]}, {"builder", "reviewer", "unknown"})
 
     def test_project_filter_includes_subdirectories(self) -> None:
         self.many(2, cwd="/work/many/sub")

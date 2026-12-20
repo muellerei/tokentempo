@@ -28,7 +28,7 @@ def sample(now: float) -> dict:
             "features": [{"project": "/work/app", "feature": "feat-a", "kind": "feature", "weighted": 135.0},
                          {"project": "/work/app", "feature": "ohne Feature", "kind": "no_feature", "weighted": 45.0}],
             "features_total": 7, "features_omitted": 5,
-            "roles": [{"role": "bauer", "family": "haiku", "agents": 1, "weighted": 45.0}],
+            "roles": [{"role": "builder", "family": "haiku", "agents": 1, "weighted": 45.0}],
             "roles_total": 1, "roles_omitted": 0}
 
 

@@ -188,7 +188,7 @@ Behind the cells: "straight line" means used share divided by the share of the w
 - **The cold start sees only the logs Claude Code still keeps.** By default it deletes after 30 days (`cleanupPeriodDays`), so a first start reads about 4 of the 12 weeks unless you raise the value; logs already deleted do not come back.
 - **The unofficial endpoint can change.** If it does, the statusline keeps working.
 - **The app is built locally** (Rust and `tauri-cli`), signed ad hoc and not notarized, so macOS shows "unidentified developer" ([ADR 0016](docs/adr/0016-ad-hoc-signature-with-a-fixed-identifier.md)).
-- **The guard does not run under OMP,** because its bridge passes on no Agent event.
+- **The guard needs Claude Code's `Agent` event.** An environment that does not pass that event on to hooks runs without the guard.
 
 Known limits of what is read: [docs/privacy.md](docs/privacy.md#known-limits).
 

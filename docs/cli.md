@@ -12,7 +12,7 @@ command shows its options with `--help`.
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
 | `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
-| `budget --json` | agents, hooks, director rule | budget state for agents (schema below) |
+| `budget --json` | agents, hooks | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
 | `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
 | `costs [--json] [--days N] [--limit N] [--project PATH] [--branch BRANCH]` | by hand, agents via MCP | costs per project, branch and role, compact (below) |
@@ -600,4 +600,4 @@ Claude Code 2.1.333, 30 Nov 2026, one run per row with a test hook in a throwawa
 | Detectable without a dialog? | hook environment: `CLAUDE_CODE_SESSION_ATTENDED=0` and `CLAUDE_CODE_ENTRYPOINT=sdk-cli` in `claude -p`, interactive `1` and `cli`. The guard checks `CLAUDE_CODE_SESSION_ATTENDED` |
 | `additionalContext` from PreToolUse | reaches the model, the agent starts normally |
 | Project role file before user role file | the project file wins: `.claude/agents/locate.md` in the project covered `~/.claude/agents/locate.md` (answer and model from the project file) |
-| OMP through the bridge | the bridge passes only Bash, eval, Write and Edit on to fixed hooks, no Agent event: under OMP the guard does not run. If the bridge gets a mapping, the model counts as unknown: Then only the limit and the number of parallel runs take effect |
+| Environment without the `Agent` event | follows from the hook, not a run of its own: an environment that passes on no PreToolUse event for the `Agent` tool runs without the guard. If it passes the event without the model, the model counts as unknown: then only the limit and the number of parallel runs take effect |

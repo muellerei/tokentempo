@@ -21,4 +21,4 @@ Details that follow from it:
 
 ## Consequences
 
-Readers of the old names have to move along, among them the skill and the director rules of other projects. The contract lives in [the CLI reference](../cli.md).
+Readers of the old names have to move along, among them the skill and agent rules that read the budget. The contract lives in [the CLI reference](../cli.md).

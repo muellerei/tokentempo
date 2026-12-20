@@ -38,7 +38,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 - `setup --guard --mcp --skill-link` adds the guard hook, the MCP server and the skill link. They are off by default, because the MCP server gives every connected agent the paths of your projects. `teardown` takes each back.
 - Installed with Homebrew, the wrapper runs the core from the Homebrew folder ([origin](GLOSSARY.md#origin)), so `brew upgrade` takes effect on the next call. After `brew uninstall` it falls back to the copy in the data folder. `setup` also copies a built `TokenTempo.app` to `~/Applications`.
 - The Mac app compares its version with the core's (`core_version` in `tokentempo json`) and asks you to run `tokentempo setup` when they differ. For a newer schema than it knows it shows only that hint, not values it would misread.
-- `doctor` checks the installation (`install`): a missing install record, a Homebrew origin that is gone, an outdated fallback copy or app, and a missing Python. The check `statusline` no longer passes a foreign command that merely contains the word `tokentempo`.
+- `doctor` checks the installation (`install`): a missing install record, a Homebrew origin that is gone, a fallback copy that differs from the origin, an app older than the core, and a missing Python. The check `statusline` no longer passes a foreign command that merely contains the word `tokentempo`.
 - Every release carries the Mac app as `TokenTempo-<version>-universal.zip` next to the source archive: built for Apple silicon and Intel, signed ad hoc, checked before and after packing, with its SHA-256 and a provenance attestation. Decision: [ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md); steps: [docs/architecture.md](docs/architecture.md#release).
 - The skill links to the glossary with an absolute URL, because it is read from a copy that holds only `src/` and `skills/`.
 - `setup` and `teardown` leave the collector of another installation alone and report `collector: kept (not ours)`. `setup --replace-collector` replaces it.
@@ -51,7 +51,7 @@ Installing and removing moved into the core. `install.sh` and `uninstall.sh` sta
 
 ### Fixed
 
-- `install.sh` and `uninstall.sh` ran the first Python they found, also one owned by another account (`/usr/local/bin/python3` on a Mac with several accounts) that this account could replace. They and the wrapper now take only a Python owned by root or by you, and `setup` takes an origin only if no one else can write it.
+- `install.sh` and `uninstall.sh` ran the first Python they found, also one owned by another account (`/usr/local/bin/python3` on a Mac with several accounts), which that account could replace. They and the wrapper now take only a Python owned by root or by you, and `setup` takes an origin only if no one else can write it.
 - An `install.sh` interrupted between removing and copying left no core, and a statusline and hook that called into nothing. The copy is now swapped by renaming, and the next run repairs a half-swapped copy.
 - A Python reached through a link was checked only at its target, but whoever may write the link's folder could repoint it after `setup`. `setup`, `install.sh` and `uninstall.sh` now check the link and its folders too.
 - After `install.sh --core-only` (the app build) or a `setup` interrupted before the statusline step, a later full `setup` never took over an older statusline, and `teardown` left it pointing at a removed wrapper. The install record now marks the statusline as open until a full run has handled it.
@@ -86,15 +86,15 @@ First version. It runs on macOS with Python 3.9 or newer and needs no package be
 
 ### Fixed
 
-- The chart showed about 100 % for a week that had ended at 84 %, because it estimated weeks whose tracking began mid-week from the session logs. Samples are stored only on a change, so the last sample is the end value of every measured week; only weeks without any sample are estimated now.
+- The chart showed about 100 % for a week that had ended at 84 %, because it estimated weeks whose tracking began mid-week from the session logs, and a week with a gap in tracking was dropped from the past weeks. Samples are stored only on a change, so the last sample is the end value of every measured week; only weeks without any sample are estimated now.
 - A forecast could fall below current usage after a past week with an early reset, and a broken `benchmark.json` could raise an exception or put `Infinity` into the JSON. Both passed the spec check and the code review and showed up only under fuzzing. A test now generates 400 forecast cases and 15 benchmark runs from fixed seeds and checks every number.
 - For about the first 17 hours of a week the forecast stayed "early", although earlier weeks already allowed one. A first fix let the share step in at 3 %, which the even prior reaches early: at hour 8.4 with 5 % used it forecast 166 %, and the guard warned about a tight week. Before 10 % of the week the forecast now uses only the blend.
-- An early window reported a factor (1.16 in a real run) next to the level `early`. The factor is now `null` while the level is `early`.
+- An early window reported the factor of the straight line (1.16 in a real run) next to the level `early`. The factor is now `null` while the level is `early`.
 - The tile "typical level" showed a different value from the one the forecast was gated on (1.8 % against 1.1 %), so the app showed "you +2 points" next to "too early". Both read one value now.
 - The note under the weekly chart named a dashed bar that was not drawn. The note now follows the bar.
 - `install.sh` rewrote `~/.claude/settings.json` on every run, and the newer modification time made `doctor` warn that no guard start had been logged since. The file is now written only when its content changes.
 - System Settings listed the collector as "python3" under "Allow in the Background", because the LaunchAgent named the interpreter. It now runs `bin/tokentempo collect` and shows as "tokentempo".
-- System Settings listed the app's autostart as "tokentempo-app" with a generic icon, and every build got a new signing identifier, so the login item stayed tied to the previous build. The app registers its login item with `SMAppService` and is signed ad hoc with a fixed identifier.
+- System Settings listed the app's autostart as "tokentempo-app" with a generic icon, because the autostart plugin wrote a LaunchAgent that points at the binary. The app registers its login item with `SMAppService` now and is signed ad hoc with a fixed identifier; before, every build got a new identifier, and the login item stayed tied to the previous build.
 - Opened from the Dock or Finder, the app kept running after `uninstall.sh`, showed its last values as current and could write its data back. The script now quits it, and `--purge` also removes the app's preferences file, which the final message had claimed was gone.
 - The settings gear did not react to clicks: a hidden SVG with the hatch pattern took every click in the WebKit view. It no longer takes mouse events.
 - The standard menu items (Hide, Quit, Undo, Cut, Copy, Paste) stayed English in the German app, because the bundle declared no localizations. The app now labels each item it creates.

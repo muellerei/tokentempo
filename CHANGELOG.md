@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- When `tokentempo setup --mcp` finds an MCP entry named `tokentempo` that is not this installation's, it now also prints what that entry runs and the two commands that switch to this installation, instead of only `mcp: kept (not ours)`.
+
 ### Fixed
 
 - `tokentempo doctor` now warns when the wrapper `bin/tokentempo` in the data folder is missing or not executable. Before, the statusline stayed empty while `doctor` reported everything in order.

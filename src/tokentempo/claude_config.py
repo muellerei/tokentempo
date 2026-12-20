@@ -235,12 +235,23 @@ def _mcp_add(lay: Layout) -> List[str]:
 MCP_REMOVE = ["claude", "mcp", "remove", "--scope", "user", "tokentempo"]
 
 
+def _foreign_mcp_note(entry: Any) -> str:
+    """What the foreign entry runs (``command`` and ``args`` only, ``env`` can hold keys) and how to switch."""
+    command = entry.get("command") if isinstance(entry, dict) else None
+    args = entry.get("args") if isinstance(entry, dict) else None
+    what = "the entry"
+    if isinstance(command, str):
+        parts = [command] + [a for a in args if isinstance(a, str)] if isinstance(args, list) else [command]
+        what = f"the entry runs {safe_text(shlex.join(parts))}"
+    return f"{what}; to use this installation instead run: {' '.join(MCP_REMOVE)}, then tokentempo setup --mcp"
+
+
 def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bool]:
     """Returns the lines and whether setup wrote the entry (for ``wrote``)."""
     entry = _mcp_entry(lay)
     level = mcp_level(entry, lay) if entry is not None else None
     if entry is not None and level is None:
-        return [Line("mcp", "kept", "not ours")], False
+        return [Line("mcp", "kept", "not ours"), info(_foreign_mcp_note(entry))], False
     if level == 1:
         return [Line("mcp", "unchanged"), info(MCP_NOTE)], False
     if runner(["claude", "--version"])[0] == 127:

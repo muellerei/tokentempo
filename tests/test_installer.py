@@ -1701,6 +1701,34 @@ class McpSwitchTest(InstallerTestCase):
         self.assertEqual(self.mcp_calls("add"), [])
         self.assertEqual(result.code, 0)
 
+    def test_a_foreign_entry_names_its_command_and_the_way_to_switch(self) -> None:
+        self.put({"type": "stdio", "command": "/usr/local/bin/other tool", "args": ["mcp", "--x"]})
+        lines = self.setup(mcp=True).lines
+        mcp = [x for x in lines if x.label == "mcp"]
+        self.assertEqual([x.text for x in mcp], ["mcp: kept (not ours)"])
+        note = lines[lines.index(mcp[0]) + 1]
+        self.assertEqual((note.label, note.status), ("", ""))
+        self.assertIn("'/usr/local/bin/other tool' mcp --x", note.text)
+        self.assertIn("claude mcp remove --scope user tokentempo", note.text)
+        self.assertIn("tokentempo setup --mcp", note.text)
+
+    def test_a_foreign_entry_never_shows_its_env(self) -> None:
+        self.put({"type": "stdio", "command": "/usr/local/bin/other", "args": ["mcp"], "env": {"KEY": "s3cret-value"}})
+        text = " ".join(x.text for x in self.setup(mcp=True).lines)
+        self.assertNotIn("s3cret-value", text)
+        self.assertNotIn("KEY", text)
+
+    def test_a_foreign_entry_without_a_command_gets_only_the_way_to_switch(self) -> None:
+        for entry in ({"type": "http", "url": "https://example.invalid/mcp"}, {"command": 5, "args": ["x"]}, "odd"):
+            with self.subTest(entry=entry):
+                self.put(entry)
+                lines = self.setup(mcp=True, dry_run=True).lines
+                note = lines[[x.label for x in lines].index("mcp") + 1]
+                self.assertTrue(note.text.startswith("the entry"))
+                self.assertIn("claude mcp remove --scope user tokentempo", note.text)
+                self.assertNotIn("example.invalid", note.text)
+                self.assertNotIn("odd", note.text)
+
     def test_the_wrapper_with_other_arguments_is_foreign(self) -> None:
         self.put({"type": "stdio", "command": str(self.lay.wrapper), "args": ["serve"]})
         self.assertEqual(self.statuses(self.setup(mcp=True))["mcp"], "kept")

@@ -49,7 +49,7 @@ After installing the core, register the server once for the user and make the sk
 ./install.sh --mcp --skill-link        # or: tokentempo setup --mcp --skill-link
 ```
 
-`--mcp` runs `claude mcp add --scope user tokentempo -- <wrapper> mcp` (without `claude` on the `PATH` the step is skipped and the command is printed), `--skill-link` links `~/.claude/skills/tokentempo` to the skill in the copy. They are switches and not the default because the MCP server gives every session the project paths (see the note below). By hand the same is:
+`--mcp` runs `claude mcp add --scope user tokentempo -- <wrapper> mcp` (without `claude` on the `PATH` the step is skipped and the command is printed; an entry of that name that is not this installation's stays, `mcp: kept (not ours)`, and a second line shows its command and how to switch), `--skill-link` links `~/.claude/skills/tokentempo` to the skill in the copy. They are switches and not the default because the MCP server gives every session the project paths (see the note below). By hand the same is:
 
 ```bash
 claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tokentempo/bin/tokentempo" mcp

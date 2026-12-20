@@ -15,6 +15,9 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 
 fn tmp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("tt-core-{tag}-{}", std::process::id()));
+    // The folder outlives the run. When the system hands out the same process ID again, the files of
+    // the earlier run would still be there (a marker that already exists, arguments logged twice).
+    let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d
 }

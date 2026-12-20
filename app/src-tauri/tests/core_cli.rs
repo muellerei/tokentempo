@@ -88,24 +88,37 @@ fn environment_reaches_the_core() {
 fn timeout_ends_the_whole_process_group() {
     let d = tmp("kill");
     let pids = d.join("pids");
-    // The program starts a child and sleeps 60 s itself.
+    // The program starts a child and sleeps 60 s itself; with `warm` it ends at once.
     let p = script(
         &d,
         "prog",
-        &format!("sleep 60 &\necho $! > '{0}'\necho $$ >> '{0}'\nsleep 60", pids.display()),
+        &format!(
+            "[ \"$1\" = warm ] && exit 0\nsleep 60 &\necho $! > '{0}'\necho $$ >> '{0}'\nsleep 60",
+            pids.display()
+        ),
     );
+    // macOS checks a new executable at its first start (measured: 0.19 s median, up to 0.38 s while
+    // the Python suite ran, 0.01 s for the second start). That check must not eat the 2 s limit: a
+    // start slower than the limit got killed before it wrote its pids, and the test failed.
+    let warm = std::process::Command::new(&p).arg("warm").status().unwrap();
+    assert!(warm.success(), "{warm:?}");
     let t = Instant::now();
     let r = run_at(&p, &v(&["json"]), Duration::from_secs(2));
     assert!(r.is_err(), "{r:?}");
     assert!(t.elapsed() < Duration::from_secs(10));
     let list: Vec<i32> = fs::read_to_string(&pids)
-        .unwrap()
+        .expect("the program did not write its pids before the limit")
         .lines()
         .map(|l| l.trim().parse().unwrap())
         .collect();
-    assert_eq!(list.len(), 2);
-    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(list.len(), 2, "{list:?}");
+    // The orphaned child is gone only once launchd has reaped it (measured: up to 0.06 s under full
+    // CPU load), so wait with a bound instead of a fixed time.
+    let deadline = Instant::now() + Duration::from_secs(5);
     for pid in list {
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!alive(pid), "pid {pid} still alive");
     }
 }

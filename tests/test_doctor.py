@@ -308,11 +308,11 @@ class InstallPythonTests(DoctorTestCase):
         self.assertEqual((result["detail"]["python"], result["detail"]["remembered"]), (second, gone))
 
     def test_a_python_that_is_not_executable_counts_as_missing(self) -> None:
-        stiff = self.python("stiff")
-        os.chmod(stiff, 0o644)
+        not_executable = self.python("not-executable")
+        os.chmod(not_executable, 0o644)
         second = self.python("second")
-        self.record(python=stiff)
-        self.wrapper(stiff, second)
+        self.record(python=not_executable)
+        self.wrapper(not_executable, second)
         self.assertEqual(self.check("install")["code"], "python_missing")
 
     def test_no_executable_candidate_is_an_error(self) -> None:

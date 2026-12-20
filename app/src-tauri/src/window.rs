@@ -213,8 +213,14 @@ fn work_area(m: &Monitor) -> Rect {
     Rect::from_physical(a.position.x as f64, a.position.y as f64, a.size.width as f64, a.size.height as f64, m.scale_factor())
 }
 
-fn work_areas(app: &AppHandle) -> Vec<Rect> {
-    screens(app).into_iter().map(|s| s.work).collect()
+/// What `windowstate::decide` says about the remembered window on the screens as they are now.
+fn decision(app: &AppHandle, dir: &std::path::Path) -> Placement {
+    let screens = screens(app);
+    let remembered = windowstate::read_rect(dir);
+    match state(app).menubars.lock() {
+        Ok(bars) => windowstate::decide(remembered, &screens, &bars),
+        Err(_) => Placement::Fallback,
+    }
 }
 
 /// Where the window is now, in points; None while it reports no size (hidden, minimised).
@@ -237,12 +243,13 @@ fn apply_rect(st: &MainWindow, w: &WebviewWindow, r: Rect) -> Result<(), String>
     w.set_position(LogicalPosition::new(r.x, r.y)).map_err(|e| e.to_string())
 }
 
-/// Puts the window where it was remembered. On a screen it mostly lay on, it is pushed into
-/// the usable area; elsewhere (screen gone) it goes under the symbol. Without a remembered
-/// position it goes there every time, until the user has moved it. `window.json` is read only.
+/// Puts the window where it was remembered, as long as it can still be reached there (also over
+/// the Dock). Out of reach on a screen it mostly lay on, it is pushed into the usable area;
+/// elsewhere (screen gone) it goes under the symbol. Without a remembered position it goes there
+/// every time, until the user has moved it. `window.json` is read only.
 fn settle(app: &AppHandle, w: &WebviewWindow, dir: &std::path::Path) -> Result<(), String> {
-    match windowstate::decide(windowstate::read_rect(dir), &work_areas(app)) {
-        Placement::Shifted(target) => {
+    match decision(app, dir) {
+        Placement::Placed(target) => {
             if window_rect(w).is_some_and(|now| now.near(&target)) {
                 return Ok(());
             }
@@ -252,10 +259,11 @@ fn settle(app: &AppHandle, w: &WebviewWindow, dir: &std::path::Path) -> Result<(
     }
 }
 
-/// Puts the window where it opens: where it was remembered, else under the symbol, in the
-/// remembered size and kept inside the usable area. The interface calls it first and shows the
-/// window afterwards. Without a remembered place it can block for up to `SYMBOL_WAIT_MS`
-/// (the menu bar item has to get its place first), so it must not run on the main thread.
+/// Puts the window where it opens: where it was remembered if that can still be reached, else
+/// under the symbol, in the remembered size limited to the usable area. The interface calls it
+/// first and shows the window afterwards. Without a remembered place it can block for up to
+/// `SYMBOL_WAIT_MS` (the menu bar item has to get its place first), so it must not run on the
+/// main thread.
 pub fn restore(app: &AppHandle) -> Result<(), String> {
     let w = main_window(app)?;
     // First: the interface is alive, whatever fails below (the fallback must not show the window
@@ -264,7 +272,7 @@ pub fn restore(app: &AppHandle) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     // Looked at here only to know whether the symbol matters; `settle` decides again afterwards
     // because it is also the way in from `show`, and the file or the screens may have changed.
-    if matches!(windowstate::decide(windowstate::read_rect(&dir), &work_areas(app)), Placement::Fallback) {
+    if matches!(decision(app, &dir), Placement::Fallback) {
         wait_for_symbol(app);
     }
     settle(app, &w, &dir)

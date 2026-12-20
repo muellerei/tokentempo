@@ -191,32 +191,12 @@ pub fn fit(size: Size, work_area: Size) -> Size {
 /// Where a remembered window opens.
 #[derive(Debug, PartialEq)]
 pub enum Placement {
-    /// On the screen it mostly lay on: pushed into its usable area and limited to it.
-    Shifted(Rect),
+    /// On a screen: where it was remembered, or, if that place cannot be reached any more,
+    /// pushed into the usable area of the screen it mostly lay on. Limited to that area in size.
+    Placed(Rect),
     /// On no screen to the extent of `MIN_SHARE` (a screen was unplugged, the layout changed):
     /// the shell places it under the symbol.
     Fallback,
-}
-
-/// Decides from the remembered window and the usable areas of the screens (all in points). The
-/// target is the screen with the largest overlap. Never touches the file, so the remembered
-/// position comes back when the screen does. Without a remembered place the window always goes
-/// under the symbol (at the start and at every later showing), until the user has moved it.
-pub fn decide(remembered: Option<Rect>, work_areas: &[Rect]) -> Placement {
-    let Some(remembered) = remembered else { return Placement::Fallback };
-    let best = work_areas
-        .iter()
-        .map(|a| (a, remembered.overlap(a)))
-        .filter(|(_, o)| *o > 0.0)
-        .max_by(|a, b| a.1.total_cmp(&b.1));
-    let Some((area, overlap)) = best else { return Placement::Fallback };
-    if overlap / (remembered.width * remembered.height) < MIN_SHARE {
-        return Placement::Fallback;
-    }
-    let size = fit(remembered.size(), Size::new(area.width, area.height));
-    let x = remembered.x.min(area.x + area.width - size.width).max(area.x);
-    let y = remembered.y.min(area.y + area.height - size.height).max(area.y);
-    Placement::Shifted(Rect { x, y, width: size.width, height: size.height })
 }
 
 /// A screen in points: its full frame and its usable area (what the system leaves free of the
@@ -267,18 +247,55 @@ impl MenuBars {
 /// shell makes goes through here.
 pub fn keep_reachable(r: Rect, screens: &[Screen], bars: &MenuBars) -> Rect {
     let Some(first) = screens.first() else { return r };
-    let screen = screens
-        .iter()
-        .map(|s| (s, r.overlap(&s.frame)))
-        .filter(|(_, o)| *o > 0.0)
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map_or(first, |(s, _)| s);
+    let screen = screen_of(r, screens).unwrap_or(first);
     let f = screen.frame;
     let top = screen.work.y.max(f.y + bars.height(&f));
     let grab = GRAB_WIDTH.min(r.width);
     let x = r.x.max(f.x + grab - r.width).min(f.x + f.width - grab);
     let y = r.y.min(f.y + f.height - GRAB_HEIGHT).max(top);
     Rect { x, y, ..r }
+}
+
+/// The screen whose frame the rectangle overlaps most; None when it lies on none.
+fn screen_of(r: Rect, screens: &[Screen]) -> Option<&Screen> {
+    screens
+        .iter()
+        .map(|s| (s, r.overlap(&s.frame)))
+        .filter(|(_, o)| *o > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(s, _)| s)
+}
+
+/// Decides where a remembered window opens (all in points). Without a remembered place the window
+/// always goes under the symbol (at the start and at every later showing), until the user has
+/// moved it. Its size is limited to the usable area of the screen it lies on. A window that
+/// lies on a screen and that `keep_reachable` leaves where it is opens exactly there, also when
+/// it hangs over the Dock or an edge: the place the user chose is kept. Otherwise (screen gone,
+/// place out of reach) it is pushed into the usable area of the screen with the largest overlap
+/// if at least `MIN_SHARE` of it lies there, else it goes the way of the symbol. Never touches
+/// the file, so the remembered position comes back when the screen does.
+pub fn decide(remembered: Option<Rect>, screens: &[Screen], bars: &MenuBars) -> Placement {
+    let Some(remembered) = remembered else { return Placement::Fallback };
+    if let Some(screen) = screen_of(remembered, screens) {
+        let size = fit(remembered.size(), screen.work.size());
+        let kept = Rect { width: size.width, height: size.height, ..remembered };
+        if keep_reachable(kept, screens, bars).near(&kept) {
+            return Placement::Placed(kept);
+        }
+    }
+    let best = screens
+        .iter()
+        .map(|s| (&s.work, remembered.overlap(&s.work)))
+        .filter(|(_, o)| *o > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((area, overlap)) = best else { return Placement::Fallback };
+    if overlap / (remembered.width * remembered.height) < MIN_SHARE {
+        return Placement::Fallback;
+    }
+    let size = fit(remembered.size(), Size::new(area.width, area.height));
+    let x = remembered.x.min(area.x + area.width - size.width).max(area.x);
+    let y = remembered.y.min(area.y + area.height - size.height).max(area.y);
+    Placement::Placed(Rect { x, y, width: size.width, height: size.height })
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -869,77 +886,127 @@ mod tests {
     /// Left of the main screen, so its x is negative and it starts higher.
     const LEFT: Rect = Rect { x: -1920.0, y: -100.0, width: 1920.0, height: 1055.0 };
 
-    fn shifted(r: Rect, areas: &[Rect]) -> Rect {
-        match decide(Some(r), areas) {
-            Placement::Shifted(r) => r,
-            Placement::Fallback => panic!("expected the window to be shifted: {r:?}"),
+    /// Screens from usable areas: the frame reaches 25 points above (a menu bar), so the usable
+    /// area's top edge is the limit, as with a real menu bar.
+    fn screens_of(areas: &[Rect]) -> Vec<Screen> {
+        areas
+            .iter()
+            .map(|w| Screen { frame: Rect::new(w.x, w.y - 25.0, w.width, w.height + 25.0), work: *w })
+            .collect()
+    }
+
+    fn decide_on(r: Option<Rect>, areas: &[Rect]) -> Placement {
+        decide(r, &screens_of(areas), &MenuBars::default())
+    }
+
+    fn placed(r: Rect, areas: &[Rect]) -> Rect {
+        match decide_on(Some(r), areas) {
+            Placement::Placed(r) => r,
+            Placement::Fallback => panic!("expected the window to be placed: {r:?}"),
         }
     }
 
     #[test]
     fn a_window_inside_a_screen_stays_where_it_is() {
         let r = Rect::new(900.0, 100.0, 480.0, 600.0);
-        assert_eq!(shifted(r, &[MAIN]), r);
+        assert_eq!(placed(r, &[MAIN]), r);
     }
 
     #[test]
-    fn a_window_over_the_edge_is_pushed_in_and_limited_to_the_usable_area() {
-        // 820 points high on a screen of 780: height limited, top on the top edge of the area.
-        assert_eq!(shifted(Rect::new(900.0, 100.0, 480.0, 820.0), &[MAIN]), Rect::new(900.0, 25.0, 480.0, 780.0));
-        // Hangs out on the right (60 points of 480 outside): moved left until it fits.
-        assert_eq!(shifted(Rect::new(1020.0, 100.0, 480.0, 600.0), &[MAIN]), Rect::new(960.0, 100.0, 480.0, 600.0));
+    fn a_window_over_an_edge_stays_where_the_user_put_it_while_it_can_be_reached() {
+        // 820 points high on a screen of 780: only the height is limited, the top stays.
+        assert_eq!(placed(Rect::new(900.0, 100.0, 480.0, 820.0), &[MAIN]), Rect::new(900.0, 100.0, 480.0, 780.0));
+        // Hangs out on the right (60 points of 480 outside).
+        let right = Rect::new(1020.0, 100.0, 480.0, 600.0);
+        assert_eq!(placed(right, &[MAIN]), right);
         // Hangs out on the left and at the bottom.
-        assert_eq!(shifted(Rect::new(-50.0, 400.0, 480.0, 600.0), &[MAIN]), Rect::new(0.0, 205.0, 480.0, 600.0));
-        // Wider than the area: width limited, left on the edge.
-        assert_eq!(shifted(Rect::new(10.0, 100.0, 2000.0, 600.0), &[MAIN]), Rect::new(0.0, 100.0, 1440.0, 600.0));
+        let corner = Rect::new(-50.0, 400.0, 480.0, 600.0);
+        assert_eq!(placed(corner, &[MAIN]), corner);
+        // Wider than the area: only the width is limited.
+        assert_eq!(placed(Rect::new(10.0, 100.0, 2000.0, 600.0), &[MAIN]), Rect::new(10.0, 100.0, 1440.0, 600.0));
     }
 
     #[test]
-    fn exactly_half_on_the_screen_is_enough_less_is_not() {
-        // 240 of 480 points inside.
-        assert!(matches!(decide(Some(Rect::new(1200.0, 100.0, 480.0, 600.0)), &[MAIN]), Placement::Shifted(_)));
-        assert_eq!(decide(Some(Rect::new(1200.5, 100.0, 480.0, 600.0)), &[MAIN]), Placement::Fallback);
-        // Half in height counts the same way.
-        assert!(matches!(decide(Some(Rect::new(100.0, 405.0, 480.0, 800.0)), &[MAIN]), Placement::Shifted(_)));
-        assert_eq!(decide(Some(Rect::new(100.0, 406.0, 480.0, 800.0)), &[MAIN]), Placement::Fallback);
+    fn reach_is_judged_in_the_size_the_window_opens_in() {
+        // Remembered on a wider screen: 100 of 2000 points lie on this one, enough to grab. Limited
+        // to the 1440 of this screen, its right edge is at -460 and nothing of it is left to grab.
+        let wide = Rect::new(-1900.0, 100.0, 2000.0, 600.0);
+        assert_eq!(decide_on(Some(wide), &[MAIN]), Placement::Fallback);
+    }
+
+    #[test]
+    fn a_window_above_the_menu_bar_is_pushed_below_it() {
+        assert_eq!(placed(Rect::new(900.0, -10.0, 480.0, 600.0), &[MAIN]), Rect::new(900.0, 25.0, 480.0, 600.0));
+    }
+
+    #[test]
+    fn out_of_reach_exactly_half_on_the_screen_is_enough_less_is_not() {
+        // The top edge above the menu bar: 300 of 600 points lie on the usable area.
+        assert!(matches!(decide_on(Some(Rect::new(100.0, -275.0, 480.0, 600.0)), &[MAIN]), Placement::Placed(_)));
+        assert_eq!(decide_on(Some(Rect::new(100.0, -276.0, 480.0, 600.0)), &[MAIN]), Placement::Fallback);
+    }
+
+    #[test]
+    fn a_window_over_the_dock_stays_where_it_is() {
+        // Measured screen of 1243 points, the Dock below 1143; the window reaches down to 1193.
+        let bars = MenuBars::default();
+        let r = Rect::new(1397.0, 96.0, 480.0, 1097.0);
+        assert_eq!(decide(Some(r), &[measured(43.0, 1100.0)], &bars), Placement::Placed(r));
+    }
+
+    #[test]
+    fn a_window_pulled_far_down_stays_while_its_strip_can_be_grabbed() {
+        // Only 43 of 600 points lie on the screen, far less than half, and none on the usable area.
+        let bars = MenuBars::default();
+        let screens = [measured(43.0, 1100.0)];
+        let low = Rect::new(500.0, 1200.0, 480.0, 600.0);
+        assert_eq!(decide(Some(low), &screens, &bars), Placement::Placed(low));
+        // Lower than the strip allows: out of reach, and then the half rule decides.
+        assert_eq!(decide(Some(Rect::new(500.0, 1210.0, 480.0, 600.0)), &screens, &bars), Placement::Fallback);
+    }
+
+    #[test]
+    fn a_window_remembered_on_a_screen_that_is_gone_goes_the_way_of_the_symbol() {
+        assert_eq!(decide_on(Some(Rect::new(-1700.0, 100.0, 480.0, 600.0)), &[MAIN]), Placement::Fallback);
     }
 
     #[test]
     fn without_a_remembered_place_the_window_goes_under_the_symbol_every_time() {
-        assert_eq!(decide(None, &[MAIN]), Placement::Fallback);
-        assert_eq!(decide(None, &[]), Placement::Fallback);
+        assert_eq!(decide_on(None, &[MAIN]), Placement::Fallback);
+        assert_eq!(decide_on(None, &[]), Placement::Fallback);
         let saved = Rect::new(100.0, 100.0, 480.0, 600.0);
-        assert!(matches!(decide(Some(saved), &[MAIN]), Placement::Shifted(_)));
+        assert!(matches!(decide_on(Some(saved), &[MAIN]), Placement::Placed(_)));
     }
 
     #[test]
     fn a_window_on_no_screen_goes_the_way_of_the_symbol() {
-        assert_eq!(decide(Some(Rect::new(5000.0, 100.0, 480.0, 600.0)), &[MAIN, LEFT]), Placement::Fallback);
-        assert_eq!(decide(Some(Rect::new(100.0, 100.0, 480.0, 600.0)), &[]), Placement::Fallback, "no screen at all");
+        assert_eq!(decide_on(Some(Rect::new(5000.0, 100.0, 480.0, 600.0)), &[MAIN, LEFT]), Placement::Fallback);
+        assert_eq!(decide_on(Some(Rect::new(100.0, 100.0, 480.0, 600.0)), &[]), Placement::Fallback, "no screen at all");
     }
 
     #[test]
     fn the_screen_with_the_largest_overlap_is_the_target() {
-        // 300 points left of the main screen, 180 on it: the left screen wins and takes it whole.
-        let r = shifted(Rect::new(-300.0, 100.0, 480.0, 600.0), &[MAIN, LEFT]);
-        assert_eq!(r, Rect::new(-480.0, 100.0, 480.0, 600.0));
-        // The other way round.
-        let r = shifted(Rect::new(-180.0, 100.0, 480.0, 600.0), &[MAIN, LEFT]);
-        assert_eq!(r, Rect::new(0.0, 100.0, 480.0, 600.0));
+        // Too high for both screens: 300 points left of the main screen, 180 on it. The left
+        // screen wins and takes it whole, below its own top edge.
+        let r = placed(Rect::new(-300.0, -110.0, 480.0, 600.0), &[MAIN, LEFT]);
+        assert_eq!(r, Rect::new(-480.0, -100.0, 480.0, 600.0));
+        // The other way round: the main screen, below its menu bar.
+        let r = placed(Rect::new(-180.0, -80.0, 480.0, 600.0), &[MAIN, LEFT]);
+        assert_eq!(r, Rect::new(0.0, 25.0, 480.0, 600.0));
         // The order of the list does not matter.
-        assert_eq!(shifted(Rect::new(-300.0, 100.0, 480.0, 600.0), &[LEFT, MAIN]), r_left());
+        assert_eq!(placed(Rect::new(-300.0, -110.0, 480.0, 600.0), &[LEFT, MAIN]), r_left());
     }
 
     fn r_left() -> Rect {
-        Rect::new(-480.0, 100.0, 480.0, 600.0)
+        Rect::new(-480.0, -100.0, 480.0, 600.0)
     }
 
     #[test]
     fn a_window_on_a_screen_with_negative_coordinates_stays_there() {
         let r = Rect::new(-1700.0, -50.0, 480.0, 820.0);
-        assert_eq!(shifted(r, &[MAIN, LEFT]), r);
+        assert_eq!(placed(r, &[MAIN, LEFT]), r);
         // Too high for that screen: pushed down to its top edge, which is above the main one.
-        assert_eq!(shifted(Rect::new(-1700.0, -300.0, 480.0, 820.0), &[MAIN, LEFT]), Rect::new(-1700.0, -100.0, 480.0, 820.0));
+        assert_eq!(placed(Rect::new(-1700.0, -300.0, 480.0, 820.0), &[MAIN, LEFT]), Rect::new(-1700.0, -100.0, 480.0, 820.0));
     }
 
     #[test]
@@ -948,8 +1015,9 @@ mod tests {
         // come in as points, taken with the factor of their own screen.
         let left = Rect::from_physical(-2880.0, 50.0, 2880.0, 1600.0, 2.0);
         let main = Rect::from_physical(0.0, 25.0, 1920.0, 1055.0, 1.0);
-        assert_eq!(shifted(Rect::new(-1000.0, 100.0, 480.0, 820.0), &[main, left]), Rect::new(-1000.0, 25.0, 480.0, 800.0));
-        assert_eq!(shifted(Rect::new(1500.0, 100.0, 480.0, 820.0), &[main, left]), Rect::new(1440.0, 100.0, 480.0, 820.0));
+        assert_eq!(placed(Rect::new(-1000.0, 100.0, 480.0, 820.0), &[main, left]), Rect::new(-1000.0, 100.0, 480.0, 800.0));
+        assert_eq!(placed(Rect::new(-1000.0, -10.0, 480.0, 600.0), &[main, left]), Rect::new(-1000.0, 25.0, 480.0, 600.0));
+        assert_eq!(placed(Rect::new(1500.0, 100.0, 480.0, 820.0), &[main, left]), Rect::new(1500.0, 100.0, 480.0, 820.0));
     }
 
     #[test]
@@ -958,11 +1026,11 @@ mod tests {
         let text = r#"{"x":5000,"y":100,"width":480,"height":600}"#;
         put(&dir, text);
         let rect = read_rect(&dir).unwrap();
-        assert_eq!(decide(Some(rect), &[MAIN, LEFT]), Placement::Fallback);
+        assert_eq!(decide_on(Some(rect), &[MAIN, LEFT]), Placement::Fallback);
         assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), text, "the screen may come back");
         put(&dir, r#"{"x":1200,"y":100,"width":480,"height":700}"#);
         let before = fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(matches!(decide(Some(read_rect(&dir).unwrap()), &[MAIN]), Placement::Shifted(_)));
+        assert!(matches!(decide_on(Some(read_rect(&dir).unwrap()), &[MAIN]), Placement::Placed(_)));
         assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), before);
     }
 

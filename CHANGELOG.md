@@ -4,9 +4,11 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Added
 
-- `brew install muellerei/tap/tokentempo` installs the core from the release archive of `0.2.0`, and `tokentempo setup` does the rest. The formula carries no Mac app yet: until `0.3.0` the app comes only from a clone (`app/build.sh`). [docs/installation.md](docs/installation.md#with-homebrew)
+- `brew install muellerei/tap/tokentempo` installs tokentempo, and `tokentempo setup` does the rest. The formula has carried the core since shortly after `0.2.0`; from `0.3.0` it also brings the ready-built Mac app (no Rust needed), which `setup` copies to `~/Applications/TokenTempo.app`. Run `setup` again after `brew upgrade` to update it. The app is signed ad hoc and not notarized; a file Homebrew downloads carries no quarantine mark, so macOS does not check it. [docs/installation.md](docs/installation.md#with-homebrew), [ADR 0024](docs/adr/0024-the-formula-ships-the-app-prebuilt.md)
 
 ### Changed
 

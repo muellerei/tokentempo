@@ -27,8 +27,9 @@ env:
 
 jobs:
   build:
-    # Generous until measured on the first run; then set to the measured time with a margin.
-    timeout-minutes: 45
+    # About twice the first measured run: 12 min 36 s on 2026-12-20 (7.5 min to install tauri-cli,
+    # 4.7 min for the universal build).
+    timeout-minutes: 25
     # Pinned image, not the floating latest label, like the CI workflow.
     runs-on: macos-15
     permissions:

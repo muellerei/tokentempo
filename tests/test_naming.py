@@ -28,9 +28,11 @@ ALLOWED = [
     # the release builds the app and names its zip after it
     (".github/workflows/release.yml", "TokenTempo-"),
     (".github/workflows/release.yml", "TokenTempo.app"),
+    ("tests/test_release_workflow.py", "TokenTempo-"),
     ("scripts/check-app-bundle.sh", "TokenTempo.app"),
     ("tests/test_check_app_bundle.py", "TokenTempo.app"),
     ("tests/test_check_app_bundle.py", '"TokenTempo"'),
+    ("CHANGELOG.md", "TokenTempo-<version>"),
     ("docs/architecture.md", "TokenTempo-<version>"),
     ("docs/adr/0024-the-formula-ships-the-app-prebuilt.md", "TokenTempo-<version>"),
     # login item and notification entry carry the app name in System Settings

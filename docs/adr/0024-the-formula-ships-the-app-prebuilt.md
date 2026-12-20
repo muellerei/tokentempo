@@ -2,7 +2,7 @@
 
 The Homebrew formula installs the Mac app as a prebuilt `TokenTempo.app`, not as source that is built on the user's machine. The release workflow builds the app once, universal for Apple silicon and Intel, signs it ad hoc with the fixed identifier of [ADR 0016](0016-ad-hoc-signature-with-a-fixed-identifier.md), checks it with `scripts/check-app-bundle.sh`, and uploads `TokenTempo-<version>-universal.zip` next to the source archive. The formula downloads the zip as a `resource` with a fixed SHA-256 and puts the app into `libexec`; `tokentempo setup` copies it to `~/Applications` ([ADR 0023](0023-setup-is-a-command-of-the-core.md)).
 
-The zip waits for the formula: until the formula exists, releases ship the source archive only ([ADR 0025](0025-the-first-releases-ship-the-source-only.md)).
+[ADR 0025](0025-the-first-releases-ship-the-source-only.md) kept the zip out of the first releases; [ADR 0026](0026-licence-notices-come-from-cargo-about.md) ended that, and from `0.3.0` the zip is a release asset.
 
 Decided on 2026-12-10, before the first release. The reasons:
 

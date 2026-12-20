@@ -257,26 +257,26 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps on the zip it gets from `build` as an artifact, and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
-2. The source archive `tokentempo-<version>.tar.gz` is made with `git archive`, and its SHA-256 goes into the notes.
+2. The job `publish` downloads the zip of step 6 with `actions/download-artifact`, which compares the digest with the one measured at upload and stops on a difference (`digest-mismatch: error`, set in the workflow and held by a test). That protects the transfer between the jobs only, not against a build that was manipulated in `build`. It then makes the source archive `tokentempo-<version>.tar.gz` with `git archive`; the SHA-256 of both files goes into the notes.
 3. The licence notices of the Rust crates in the app are made and checked ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)). `cargo about` (0.9.3, installed with `--locked --features cli`) writes `app/src-tauri/target/licence-notices/LICENSES.txt` from `Cargo.lock`, `app/src-tauri/about.toml` and `app/src-tauri/about.hbs`, with the own `LICENSE` in front. `scripts/check-licence-notices.py` stops the release when a crate from `cargo tree` (both targets) is missing, a needed part of a licence has no text from the crate's own source, a placeholder (`<year>`, `<copyright holders>`, `<owner>`) is left, or an MPL-2.0 crate has no source line. The same commands run locally from `app/src-tauri`; the workflow step is the reference.
 4. The app is built universal (`cargo tauri build --bundles app --target universal-apple-darwin --config <json>`, Tauri command line 2.13.0 installed with `--locked`). The JSON puts the file of step 3 into the bundle (`bundle.resources`, map form, target `LICENSES.txt`), before the signature is made. The signature, ad hoc with the fixed identifier, comes from `tauri.conf.json`. `app/build.sh` builds without the file.
 5. `scripts/check-app-bundle.sh` checks the built bundle: identifier `io.github.muellerei.tokentempo`, a valid signature (`codesign --verify --deep --strict`), both architectures (`lipo -archs`), the version, and the file `Contents/Resources/LICENSES.txt` (present, not empty; no switch).
-6. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run. The zip is neither published nor kept as an artifact: it comes with the app in the Homebrew formula (`0.3.0`; [ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
-7. A provenance attestation (`actions/attest-build-provenance`) is attached to the source archive.
-8. `gh release create` publishes the source archive. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
+6. `ditto -c -k --keepParent` packs `TokenTempo-<version>-universal.zip`. The zip is unpacked twice (with `unzip` and with `ditto`) and the check runs again on both results, so the zip is judged and not only the build. Its SHA-256 goes into the summary of the run, and the zip is uploaded as an artifact for `publish` (from `0.3.0`; [ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md) ended [ADR 0025](adr/0025-the-first-releases-ship-the-source-only.md)).
+7. A provenance attestation (`actions/attest-build-provenance`) is attached to both files, the source archive and the zip. It comes before the release, so a failure leaves no half release.
+8. `gh release create` publishes the source archive and the zip as the two assets. A version with a hyphen (`0.1.0-beta.1`) becomes a pre-release.
 
-Whoever distrusts the source archive checks where it comes from:
+Whoever distrusts a file checks where it comes from (the same for the zip, `TokenTempo-<version>-universal.zip`; the Homebrew formula checks the SHA-256 only):
 
 ```bash
 gh attestation verify tokentempo-<version>.tar.gz --repo muellerei/tokentempo --source-ref refs/tags/v<version>
 ```
 
-The check passes only for a file made by this repository's workflow from that tag; `--source-ref` is what pins the tag.
+The check passes only for a file made by this repository's workflow from that tag; `--source-ref` is what pins the tag. The licence notices of the crates are inside the app, in `Contents/Resources/LICENSES.txt` (step 3).
 
-**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 1 and 3 to 6) and publishes nothing; the zip ends with the runner.
+**Rehearsal before a tag:** the workflow can be started by hand (Actions, "release", Run workflow, or `gh workflow run release.yml --ref <branch>`). A manual run takes the version from `__version__`, runs the job `build` (steps 1 and 3 to 6), uploads the zip as an artifact, and a second job `rehearsal` (a read token, no OIDC token, no `cargo`) downloads it again with `digest-mismatch: error`. The rehearsal attests and publishes nothing: an attestation would stay in the public Sigstore log for a build that is no release. The artifact of a run can be downloaded by anyone who can read the repository, which is why the licence notices are in the app.
 
 ## Tests
 

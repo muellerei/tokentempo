@@ -1,19 +1,21 @@
 name: release
 
-# A pushed tag v* publishes the GitHub release with one asset: our own source archive from `git archive`
-# (GitHub's automatic tag archives do not promise a fixed hash, and the Homebrew formula needs one), with its
-# SHA-256 in the notes and a provenance attestation. Before that, the Mac app is built universal from the tag
-# with the licence notices of its crates inside (docs/adr/0026-licence-notices-come-from-cargo-about.md) and
-# checked, packed into a zip and checked again, so a tag whose app does not build publishes nothing. The zip
-# stays on the runner until it comes together with the app in the Homebrew formula (`0.3.0`;
-# docs/adr/0025-the-first-releases-ship-the-source-only.md).
+# A pushed tag v* publishes the GitHub release with two assets: our own source archive from `git archive`
+# (GitHub's automatic tag archives do not promise a fixed hash, and the Homebrew formula needs one) and the
+# built Mac app TokenTempo-<version>-universal.zip. Both carry their SHA-256 in the notes and a provenance
+# attestation. The app is built universal from the tag with the licence notices of its crates inside
+# (docs/adr/0026-licence-notices-come-from-cargo-about.md) and checked, packed into a zip and checked again,
+# so a tag whose app does not build publishes nothing. Without Rust the app could not be installed, so the
+# release builds it once, here.
 #
-# A manual run (workflow_dispatch) is the rehearsal: the same build and checks, but no tag and no release.
-# Run it before a real tag.
+# A manual run (workflow_dispatch) is the rehearsal: the same build and checks, and the zip is handed on and
+# downloaded again with its digest checked, but no tag, no attestation and no release. Run it before a real tag.
 #
-# Two kinds of job. `build` runs code we did not write (cargo install tauri-cli, build.rs of every crate) and
-# so holds no more than a read token and no OIDC token. The job after it holds the rights to publish and to
-# sign, and runs only our own steps.
+# Three kinds of job. `build` runs code we did not write (cargo install tauri-cli, build.rs of every crate) and
+# so holds no more than a read token and no OIDC token. The jobs after it run only our own steps on the zip they
+# get as an artifact: `publish` (tag run) holds the rights to publish and to sign, `rehearsal` (manual run)
+# holds a read token only. download-artifact compares the digest of the zip with the one measured at upload
+# and stops on a mismatch.
 on:
   push:
     tags: ['v*']
@@ -102,7 +104,7 @@ jobs:
       - name: Pack, unpack and check the zip itself
         # ditto keeps the symlinks of the bundle. The unpacked copy is what is judged, not the build: the
         # signature has to survive the zip. Unpacked twice: with unzip like Homebrew's zip strategy and
-        # with ditto like its macOS extension. The zip is not handed on; it ends with the runner.
+        # with ditto like its macOS extension.
         run: |
           zip="TokenTempo-$VERSION-universal.zip"
           ditto -c -k --keepParent app/src-tauri/target/universal-apple-darwin/release/bundle/macos/TokenTempo.app "$zip"
@@ -115,9 +117,16 @@ jobs:
           ls -l "$zip"
           hash="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
           echo "SHA-256 of $zip: $hash" >> "$GITHUB_STEP_SUMMARY"
+      - name: Hand the zip to the next job
+        # The artifact is also what the rehearsal keeps.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TokenTempo-${{ env.VERSION }}-universal
+          path: TokenTempo-${{ env.VERSION }}-universal.zip
+          if-no-files-found: error
 
   publish:
-    # The tag run only, after the build job. Only our own steps run here.
+    # The tag run only, after the build job. Only our own steps run here, on the zip of the build job.
     if: github.event_name == 'push'
     needs: build
     timeout-minutes: 15
@@ -148,20 +157,31 @@ jobs:
           fi
           [ -n "$core" ] || { echo "src/tokentempo/__init__.py has no version" >&2; exit 1; }
           echo "VERSION=$core" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TokenTempo-${{ env.VERSION }}-universal
+          path: dist
+          # The default, set on purpose: the transfer between the jobs stops when the digest differs.
+          digest-mismatch: error
       - name: Release notes and the source archive
         # Our own archive from `git archive`: GitHub's automatic tag archives do not promise a fixed hash, and
-        # the Homebrew formula needs one. Its SHA-256 goes into the notes.
+        # the Homebrew formula needs one. Both files carry their SHA-256 in the notes.
         run: |
           scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           git archive --format=tar.gz --prefix="tokentempo-$VERSION/" -o "tokentempo-$VERSION.tar.gz" "$GITHUB_REF_NAME"
           hash="$(shasum -a 256 "tokentempo-$VERSION.tar.gz" | cut -d ' ' -f 1)"
           printf '\nSHA-256 of tokentempo-%s.tar.gz: %s\n' "$VERSION" "$hash" >> "$RUNNER_TEMP/notes.md"
-      - name: Provenance of the source archive
-        # Binds the archive to this tag and this workflow; whoever distrusts it checks it with
-        # gh attestation verify.
+          zip="TokenTempo-$VERSION-universal.zip"
+          hash="$(shasum -a 256 "dist/$zip" | cut -d ' ' -f 1)"
+          printf '\nSHA-256 of %s: %s\n' "$zip" "$hash" >> "$RUNNER_TEMP/notes.md"
+      - name: Provenance of the source archive and the zip
+        # Binds both files to this tag and this workflow. The formula checks the SHA-256 only; whoever
+        # distrusts the zip checks it with gh attestation verify.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: tokentempo-${{ env.VERSION }}.tar.gz
+          subject-path: |
+            tokentempo-${{ env.VERSION }}.tar.gz
+            dist/TokenTempo-${{ env.VERSION }}-universal.zip
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -169,5 +189,45 @@ jobs:
           args=()
           # A version with a hyphen (0.1.0-beta.1) is a pre-release.
           case "$VERSION" in *-*) args+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" "tokentempo-$VERSION.tar.gz" \
+          gh release create "$GITHUB_REF_NAME" "tokentempo-$VERSION.tar.gz" "dist/TokenTempo-$VERSION-universal.zip" \
             --verify-tag --title "tokentempo $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ${args[@]+"${args[@]}"}
+
+  rehearsal:
+    # The manual run only: takes the zip over from the build job and checks the transfer, nothing more. No
+    # signing, no write access: an attestation would stand in the public Sigstore log for a build that is no release.
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    timeout-minutes: 15
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version of the core, and the tag agrees
+        # A tag that disagrees with the program would ship a mislabeled release. A rehearsal has no tag and
+        # takes the version from the program. Every job works it out from its own checkout: an output of the
+        # build job is not trusted.
+        run: |
+          core="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/tokentempo/__init__.py)"
+          if [ "$PUBLISH" = true ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ -z "$core" ] || [ "$version" != "$core" ]; then
+              echo "tag $GITHUB_REF_NAME says $version, src/tokentempo/__init__.py says ${core:-nothing}" >&2
+              exit 1
+            fi
+          fi
+          [ -n "$core" ] || { echo "src/tokentempo/__init__.py has no version" >&2; exit 1; }
+          echo "VERSION=$core" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TokenTempo-${{ env.VERSION }}-universal
+          path: dist
+          # The default, set on purpose: the transfer between the jobs stops when the digest differs.
+          digest-mismatch: error
+      - name: The zip arrived
+        run: |
+          zip="dist/TokenTempo-$VERSION-universal.zip"
+          ls -l "$zip"
+          echo "SHA-256 of $zip after the transfer: $(shasum -a 256 "$zip" | cut -d ' ' -f 1)" >> "$GITHUB_STEP_SUMMARY"

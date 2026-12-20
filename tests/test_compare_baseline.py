@@ -137,7 +137,8 @@ class CompareCommandTests(CompareTestCase):
 
     def test_table(self) -> None:
         self.save(old_baseline())
-        code, out = run("costs", "--compare-baseline")
+        with mock.patch("tokentempo.app.detect_language", return_value="de"):  # not the system language
+            code, out = run("costs", "--compare-baseline")
         self.assertEqual(code, 0)
         self.assertIn("Baseline", out)
         self.assertIn("Hauptsitzung", out)
@@ -150,8 +151,10 @@ class CompareCommandTests(CompareTestCase):
         data = old_baseline()
         data["roles"]["main"]["families"]["opus"]["share"] = 0.4999
         self.save(data)
-        self.assertNotIn("-0,0", run("costs", "--compare-baseline")[1])
-        self.assertRegex(run("costs", "--compare-baseline")[1], r"opus\s+50,0 %\s+50,0 %\s+0,0")
+        with mock.patch("tokentempo.app.detect_language", return_value="de"):  # not the system language
+            out = run("costs", "--compare-baseline")[1]
+        self.assertNotIn("-0,0", out)
+        self.assertRegex(out, r"opus\s+50,0 %\s+50,0 %\s+0,0")
 
     def test_without_baseline_gives_a_message_and_exit_1(self) -> None:
         code, out = run("costs", "--compare-baseline")

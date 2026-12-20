@@ -157,7 +157,12 @@ class InstallTest(unittest.TestCase):
     def test_the_copied_core_names_its_language(self) -> None:
         self.core_only()
         wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
-        out = subprocess.run([str(wrapper), "json"], env={**self.env, "LC_ALL": "de_DE.UTF-8"},
+        # `auto` reads `defaults read -g AppleLocale` before LC_ALL/LANG, so a runner with an English
+        # system would answer "en"; the shim pins the system language.
+        shim = self.env_shim("defaults")
+        shim.write_text("#!/bin/sh\necho de_DE\n")
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        out = subprocess.run([str(wrapper), "json"], env=self.env,
                              capture_output=True, text=True, check=True).stdout
         import json
         data = json.loads(out)

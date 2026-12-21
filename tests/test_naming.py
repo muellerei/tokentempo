@@ -124,7 +124,7 @@ class DocFileNamesTest(unittest.TestCase):
     # Names directly under docs/. The ADRs live in docs/adr/, the README images in docs/images/. docs/agents/ is ignored and not tracked.
     NAMES = {
         "README.md", "architecture.md", "cli.md", "data-sources.md", "design.md", "features.md", "forecast.md",
-        "installation.md", "mcp.md", "privacy.md", "settings.md", "agent-install.md",
+        "installation.md", "mcp.md", "privacy.md", "settings.md", "agent-install.md", "accuracy.md",
     }
 
     def test_docs_have_english_names(self):

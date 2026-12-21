@@ -14,13 +14,13 @@ vm.runInNewContext(src, win);
 const de = win.texts.create("de"), en = win.texts.create("en");
 const note = (fc, tr = de) => win.weekNote({ status: "room", ...fc }, tr.t);
 
-test("normal case names point and worst case", () => {
-  assert.equal(note({ point: 81.446, high: 89.066 }), "Beim Reset wahrscheinlich 81 %, im ungünstigen Fall 89 %.");
+test("normal case names point and the high case", () => {
+  assert.equal(note({ point: 81.446, high: 89.066 }), "Beim Reset wahrscheinlich 81 %, bei stärkerem Verlauf etwa 89 %.");
 });
 
 test("the same sentences in English", () => {
-  assert.equal(note({ point: 81.446, high: 89.066 }, en), "Likely 81 % at the reset, 89 % in the worst case.");
-  assert.equal(note({ point: 90, high: 120 }, en), "Likely 90 % at the reset, in the worst case the limit is reached before the reset.");
+  assert.equal(note({ point: 81.446, high: 89.066 }, en), "Likely 81 % at the reset, about 89 % if the week runs high.");
+  assert.equal(note({ point: 90, high: 120 }, en), "Likely 90 % at the reset; if the week runs high, the limit is reached before the reset.");
   assert.equal(note({ point: 40.2 }, en), "Likely 40 % at the reset.");
   assert.equal(note({ status: "early" }, en), "The week has just started. A forecast follows with the first usage.");
   assert.equal(note({ status: "limited" }, en), "");
@@ -28,7 +28,7 @@ test("the same sentences in English", () => {
 
 test("high at 100 or more says the limit is reached", () => {
   assert.equal(note({ point: 90, high: 120 }),
-    "Beim Reset wahrscheinlich 90 %, im ungünstigen Fall ist das Limit vor dem Reset erreicht.");
+    "Beim Reset wahrscheinlich 90 %, bei stärkerem Verlauf ist das Limit vor dem Reset erreicht.");
 });
 
 test("high null gives the point sentence", () => {
@@ -46,9 +46,9 @@ test("limited has no sentence", () => {
 });
 
 test("half values round up, high 99.6 is the limit sentence", () => {
-  assert.equal(note({ point: 52.5, high: 60.5 }), "Beim Reset wahrscheinlich 53 %, im ungünstigen Fall 61 %.");
+  assert.equal(note({ point: 52.5, high: 60.5 }), "Beim Reset wahrscheinlich 53 %, bei stärkerem Verlauf etwa 61 %.");
   assert.match(note({ point: 90, high: 99.6 }), /Limit vor dem Reset erreicht/);
-  assert.match(note({ point: 90, high: 99.4 }), /im ungünstigen Fall 99 %/);
+  assert.match(note({ point: 90, high: 99.4 }), /bei stärkerem Verlauf etwa 99 %/);
 });
 
 test("no learned-from text and no plus-minus anywhere", () => {
@@ -61,7 +61,7 @@ test("no learned-from text and no plus-minus anywhere", () => {
 
 test("the sample answer of today renders to a sentence from its point and high", () => {
   const data = JSON.parse(html.match(/id="sample-data">(.*?)<\/script>/s)[1]);
-  assert.equal(win.weekNote(data.week, de.t), "Beim Reset wahrscheinlich 81 %, im ungünstigen Fall 89 %.");
+  assert.equal(win.weekNote(data.week, de.t), "Beim Reset wahrscheinlich 81 %, bei stärkerem Verlauf etwa 89 %.");
   assert.equal(win.weekNote(data.five, de.t), "Beim Reset wahrscheinlich 32 %.");
   assert.doesNotThrow(() => win.weekNote({}, de.t));
   assert.doesNotThrow(() => win.weekNote(null, de.t));
@@ -69,5 +69,5 @@ test("the sample answer of today renders to a sentence from its point and high",
 
 test("index.html loads texts.js before weektext.js and bumps the version", () => {
   assert.match(html, /<script src="texts\.js"><\/script>\s*<script src="weektext\.js"><\/script>/);
-  assert.match(html, /APP_VERSION = "46"/);
+  assert.match(html, /APP_VERSION = "47"/);
 });

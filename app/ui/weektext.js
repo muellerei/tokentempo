@@ -1,4 +1,4 @@
-// The sentence under the week bar: where the week likely ends and where in the worst case.
+// The sentence under the week bar: the likely end of the week, and how high it may go if it runs high.
 // Pure function, no DOM. `t(key, vars)` is the translator of texts.js; the keys are those of the
 // core (`note.range*`, `stage.early` in i18n.py), so the app says what the core says.
 (function () {

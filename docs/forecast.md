@@ -157,8 +157,8 @@ table.
 ## Sentence under the bar
 
 The app shows a sentence instead of a list of what was learned:
-"Likely 80 % at the reset, 95 % in the worst case." If the upper edge rounded to whole percent is 100 or
-more, it says "in the worst case the limit is reached before the reset", without an upper edge only the first part. Too early
+"Likely 80 % at the reset, about 95 % if the week runs high." The second number is the upper edge of the band, which is the
+point plus the mean error, not a bound: on the measured weeks the week ended above it in about three of ten forecasts. If the upper edge rounded to whole percent is 100 or more, it says "if the week runs high, the limit is reached before the reset", without an upper edge only the first part. Too early
 in the week the sentence stays "The week has just started.", at the limit it is omitted. Half values are
 rounded up (52.5 gives 53). The header line still shows the range `low` to `high`.
 

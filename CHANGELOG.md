@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- The sentence under the week bar no longer calls the upper edge of the band the worst case. It now reads "Likely 80 % at the reset, about 95 % if the week runs high" (German: "bei stärkerem Verlauf etwa 95 %"). The upper edge is the forecast plus its mean error, and replayed on the measured weeks the week ended above it in about three of ten forecasts, so "worst case" promised a bound the band does not give. Only the wording changes, the band is the same. App version 47. [docs/forecast.md](docs/forecast.md#sentence-under-the-bar)
+
 ## [0.3.1] - 2026-12-21
 
 ### Added

@@ -52,7 +52,7 @@ Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fie
 1. **Header:** reset time, time remaining, elapsed share of the window, plan (from the Claude Code credentials).
 2. **Direction:** badge with arrow and word, plus the [factor](../GLOSSARY.md#factor) (e.g. `×1.06`) and an explanatory sentence.
 3. **Pace bar:** usage (filled), fair pace to 100 % (mark), forecast at the reset (hatched), below it the explanation of the fair-pace mark.
-4. **Forecast sentence:** one sentence on where you will probably land at the reset and where in the worst case ("Likely 80 % at the reset, 95 % in the worst case."). Too early in the week the note about that, at the limit it is omitted.
+4. **Forecast sentence:** one sentence on where you will probably land at the reset and how high it may go if the week runs high ("Likely 80 % at the reset, about 95 % if the week runs high."). Too early in the week the note about that, at the limit it is omitted.
 5. **Course this week:** usage curve, fair-pace curve following your rhythm, forecast with the uncertainty band. Hours estimated before the measurement began are drawn thinner and lighter.
 6. **Tiles:** daily budget until the reset, reserve at the reset (or expected limit time), pace of the last 24 h, usual value at this time of the week.
 7. **5-hour window:** only if the data contains it (not usually with Ultra).

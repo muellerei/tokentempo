@@ -11,6 +11,7 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 | [features.md](features.md) | What the app can do: window, menu bar, detail view, Dock, notifications, login |
 | [data-sources.md](data-sources.md) | Where the numbers come from, the main source and the fallbacks |
 | [forecast.md](forecast.md) | Fair pace, learning from the history, blend of amount and share, band, benchmark, cold start, estimates |
+| [accuracy.md](accuracy.md) | Case study: how well the forecast hit on nine real weeks, day by day, against a straight-line estimate |
 | [design.md](design.md) | Design decisions: symbol and text instead of color, bar with three values, arrows |
 | [settings.md](settings.md) | All settings in the app and in the core |
 | [privacy.md](privacy.md) | What is read, stored and never sent, plus known limits |
@@ -20,7 +21,7 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 | [cli.md](cli.md) | Command line, fields of `json` (the contract between core and Mac app), schema of `budget.json` for agents and of `benchmark.json` |
 | [mcp.md](mcp.md) | MCP server for agents: what it is for, registration, tools, examples |
 | [adr/](adr/) | Architecture decisions: why something is built the way it is, with the rejected alternatives |
-| [images/](images/) | Banner, the drawn week curve and the app screenshot used in the README |
+| [images/](images/) | Banner, the drawn week curve, the app screenshot used in the README, and the chart of the accuracy case study |
 
 ## One sentence per part
 

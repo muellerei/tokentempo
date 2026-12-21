@@ -5,7 +5,7 @@
 - **Never color alone.** Every state has a symbol and a word (red-green color blindness). Colors (blue, orange) are only an addition; "ease off" also has a dashed border, "too early" a dotted one.
 - **Quiet in the normal case.** It becomes conspicuous only when action is needed (the "only when action is needed" options for the menu bar and the Dock).
 - **Rhythm instead of the clock.** The fair-pace mark follows the learned weekly rhythm, so that nights and weekends do not count as "too slow".
-- **Honest about uncertainty.** The display says in one sentence where you will probably land and where in the worst case, and shows an uncertainty band that gets more accurate with every measured day. Estimated values are marked; the app shows neither confidence percentages nor hit counts.
+- **Honest about uncertainty.** The display says in one sentence where you will probably land and how high it may go if the week runs high, and shows an uncertainty band that gets more accurate with every measured day. Estimated values are marked; the app shows neither confidence percentages nor hit counts.
 
 ## Pace bar (three values in one)
 

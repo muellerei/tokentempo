@@ -31,7 +31,9 @@ const canvas = () => ({
 
 // `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
 // false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content;
-// `options.appVersion` and `options.appVersionFails` play the version the app reports about itself.
+// `options.appVersion` and `options.appVersionFails` play the version the app reports about itself;
+// `options.notifyState` (value or function) is what macOS says about notifications (default "allowed"),
+// `options.notifyStateFails` and `options.notifyFails` play a shell that cannot read it or cannot send.
 export async function runPage(data, options = {}) {
   const log = { calls: [], order: [], windowCalls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
   const elements = {};
@@ -77,7 +79,17 @@ export async function runPage(data, options = {}) {
       version: async () => { if (options.appVersionFails) throw new Error("no version"); return options.appVersion ?? "0.2.0"; },
     },
     autostart: { get: async () => true, set: async on => on },
-    notification: { show: async n => { log.notifications.push(n); } },
+    notification: {
+      show: async n => {
+        log.notifications.push(n);
+        if (options.notifyFails) throw new Error("no answer from macOS");
+      },
+      state: async () => {
+        if (options.notifyStateFails) throw new Error("no state");
+        const s = options.notifyState ?? "allowed";
+        return typeof s === "function" ? s() : s;
+      },
+    },
     globalShortcut: { register: async () => {} },
     Menu: { setApplicationMenu: async m => { log.menus.push(m); } },
   };

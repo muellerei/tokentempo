@@ -573,7 +573,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false };
-  const APP_VERSION = "47";
+  const APP_VERSION = "48";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -640,6 +640,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   // Login item as the system reports it; null while unknown. Never taken from localStorage.
   let autostartOn = null;
+  // What macOS says about notifications, read at every opening. The Dock badge needs the same permission.
+  let notifyState = "unknown";
   // Error of the last language change, shown in the dialog until it is opened again.
   let settingsError = "";
 
@@ -675,6 +677,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       <fieldset><legend>${txt("app.settings.badge")}</legend>
         ${BADGE_MODES.map(k => radio("badge", k, txt(`app.badge.${k}`), settings.badge === k)).join("")}
       </fieldset>
+      ${notifyState === "allowed" ? "" : `<fieldset><legend>${txt("app.settings.notifications")}</legend>
+        <span class="note">${txt(notifyState === "denied" || notifyState === "undecided" ? "app.settings.notifications_off" : "app.settings.notifications_unknown")}</span>
+      </fieldset>`}
       <fieldset><legend>${txt("app.settings.sections")}</legend>
         ${check("showGuard", txt("app.settings.show_guard"), settings.showGuard)}
         ${check("showCosts", txt("app.settings.show_costs"), settings.showCosts)}
@@ -757,7 +762,10 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   async function openSettings() {
     if (!desktop || !desktop.core) return;
-    autostartOn = await desktop.autostart.get().catch(() => null);
+    [autostartOn, notifyState] = await Promise.all([
+      desktop.autostart.get().catch(() => null),
+      desktop.notification.state().catch(() => "unknown"),
+    ]);
     settingsError = "";
     fillSettings();
     const dlg = $("settingsDlg");
@@ -881,7 +889,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       const body = main.status === "ease"
         ? txt("app.notify.ease", { pct: `${Math.round(main.factor * 100)} %` })
         : txt("app.notify.limited");
-      desktop.notification.show({ body }).catch(() => {});
+      desktop.notification.show({ body }).catch(e => console.warn(e));
     }
     lastStatus = main.status;
     try { localStorage.setItem("tokentempo.lastStatus", main.status); } catch (e) { /* storage unavailable */ }

@@ -4,6 +4,8 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-27
+
 ### Changed
 
 - The Mac app sends its notifications through Apple's current interface, `UserNotifications`. At start it asks macOS for the permission, so after the update macOS may ask once. Banners also appear while the app is in front, a click on one brings back a hidden window, and the settings say when macOS reports no permission. The Dock badge needs the same permission. App version 48. [ADR 0027](docs/adr/0027-notifications-go-straight-to-usernotifications.md)

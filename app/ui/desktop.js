@@ -85,7 +85,7 @@
       },
       app: { dock: { setBadge: text => call("dock_set_badge", { text }) }, version: appVersion },
       autostart: { get: () => call("autostart_get"), set: on => call("autostart_set", { on }) },
-      notification: { show: ({ body }) => call("notification_show", { body }) },
+      notification: { show: ({ body }) => call("notification_show", { body }), state: () => call("notification_state") },
       globalShortcut: { register: registerShortcut },
       Menu: { setApplicationMenu },
     };

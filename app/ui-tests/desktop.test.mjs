@@ -78,6 +78,13 @@ test("notification.show sends only the body", async () => {
   assert.deepEqual(env.calls, [["notification_show", { body: "■ Limit" }]]);
 });
 
+test("notification.state asks notification_state without arguments and passes the answer on", async () => {
+  const env = load(async () => "denied");
+  const d = await desktopOf(env);
+  assert.equal(await d.notification.state(), "denied");
+  assert.deepEqual(env.calls, [["notification_state", null]]);
+});
+
 test("globalShortcut.register invokes the shell and the shortcut event runs the handler", async () => {
   const env = load(async () => null);
   const d = await desktopOf(env);

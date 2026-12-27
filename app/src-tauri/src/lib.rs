@@ -6,6 +6,7 @@ pub mod events;
 pub mod icon;
 pub mod layout;
 pub mod menu;
+pub mod notifications;
 pub mod system;
 pub mod ticker;
 pub mod tray;
@@ -32,7 +33,6 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let _ = window::show(app);
         }))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(window::MainWindow::default())
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +44,7 @@ pub fn run() {
             commands::window_restore,
             commands::dock_set_badge,
             commands::notification_show,
+            commands::notification_state,
             commands::shortcut_register,
             commands::app_menu_set,
             commands::autostart_get,
@@ -58,6 +59,7 @@ pub fn run() {
                     eprintln!("autostart: {e}");
                 }
             }
+            notifications::start();
             window::note_screens(app.handle());
             window::show_if_not_restored(app.handle());
             // The refresh clock: the UI timer is throttled while the window is hidden.
@@ -86,7 +88,7 @@ pub fn run() {
         .expect("error while building the app");
 
     app.run(|app, event| {
-        // Click on the Dock icon brings the window back.
+        // A click on the Dock icon or on a notification brings the window back.
         match event {
             RunEvent::Reopen { .. } => {
                 let _ = window::show(app);

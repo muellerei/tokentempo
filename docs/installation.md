@@ -110,7 +110,8 @@ The app is a copy in `~/Applications`; `tokentempo setup` renews it when the ori
 
 - **Start only from `~/Applications`.** From another folder (such as `/private/tmp`) macOS rejects notifications without
   asking (measured with Tauri and with a Swift counter-check, both the same). So test notifications only from the app in `~/Applications`.
-- **Dock badge:** If it is missing, switch on "Badge app icon" under System Settings > Notifications > TokenTempo.
+- **Permission:** after the first start macOS asks whether the app may send notifications. Choose "Options > Allow": a click on the question itself opens System Settings, where you can allow them too. An update keeps the permission (measured with a test app).
+- **Dock badge:** It needs that permission and does not show before you give it. If it is still missing, switch on "Badge app icon" under System Settings > Notifications > TokenTempo.
 - **Login:** At the first start the app switches "Launch at login" on; switching it off is possible in the settings. The entry appears in System Settings under "General > Login Items" as "TokenTempo".
 - **If the core is missing,** the app shows sample data and the terminal commands for the installer (`./install.sh` in the clone, or `tokentempo setup`). It sets nothing up
   from inside the app (macOS protects the Documents folder).
@@ -169,8 +170,8 @@ If Homebrew went together with its Python before `tokentempo teardown` ran, and 
 |---|---|
 | `tokentempo: no Python 3.9+ found` and exit code 127 | None of the Pythons the wrapper tries is there any more (Homebrew's, then the system's). Install one again and run `tokentempo setup`, or remove tokentempo by hand as in [Without Python](#without-python). |
 | App shows sample data and a terminal command | The core is not installed or `bin/tokentempo` is missing. Run `tokentempo setup` or `./install.sh` in the terminal (see above). |
-| No badge on the Dock icon | Switch on System Settings > Notifications > TokenTempo > "Badge app icon"; in the app's settings the badge must not be set to "Off". |
-| No notification on a change to "ease off" | The app must run from `~/Applications`; under `/private/tmp` macOS rejects notifications. |
+| No badge on the Dock icon | Allow notifications under System Settings > Notifications > TokenTempo and switch on "Badge app icon" there; in the app's settings the badge must not be set to "Off". |
+| No notification on a change to "ease off" | The app's settings say when macOS reports no permission: allow notifications under System Settings > Notifications > TokenTempo. The app must run from `~/Applications`; under `/private/tmp` macOS rejects notifications. |
 | A second open starts nothing new | Intended: The app runs only once, a second start brings the window of the running instance to the front. |
 | No item in the menu bar | A menu bar manager (Ice, Bartender, Hidden Bar, the "<" arrow) hides it: expand it and drag it to the right with `⌘` held. On notch MacBooks surplus items disappear behind the camera; "symbol only" saves space. The state is in the settings. |
 | Values outdated | New values arrive after an answer in a Claude Code session in the terminal. Restart sessions that were started before the installation. |

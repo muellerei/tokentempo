@@ -39,10 +39,10 @@ Tests:
 - `ui-tests/pageharness.mjs`: runs the real page in a bare context with a fake `desktop` object, for the page tests (`sections.test.mjs`, `weekschart.test.mjs`, `clickable.test.mjs`)
 - `src-tauri/src/core.rs`: the fixed list of core calls, no shell, with a time limit and process group (no Tauri, testable)
 - `src-tauri/src/commands.rs`: thin Tauri commands; `lib.rs` assembles the app (plugins, menu, ticker, first start); `events.rs`: events from the shell to the page
-- `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: menu bar item and the window under the icon; `icon.rs`: tray image from a PNG data URL; `menu.rs`: the tray menu as the page sends it; `appmenu.rs`: app menu; `system.rs`: Dock badge, notification, the shortcut `⌥⇧T`
+- `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: menu bar item and the window under the icon; `icon.rs`: tray image from a PNG data URL; `menu.rs`: the tray menu as the page sends it; `appmenu.rs`: app menu; `system.rs`: Dock badge, the shortcut `⌥⇧T`; `notifications.rs`: permission and notifications through `UserNotifications` ([ADR 0027](../docs/adr/0027-notifications-go-straight-to-usernotifications.md))
 - `src-tauri/src/ticker.rs`: refresh every 3 minutes, also while the window is hidden; `autostart.rs`: login item through `SMAppService` (first-start rule, switch `--unregister-login-item`)
 - `src-tauri/tests/`: core call against a test program (`core_cli.rs`) and the app's permissions (`capabilities.rs`)
-- Plugins: `notification`, `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`); permissions in `src-tauri/capabilities/default.json`
+- Plugins: `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`, notifications through `objc2-user-notifications`); permissions in `src-tauri/capabilities/default.json`
 - Window 480 × 820 at first, without a frame; it keeps the size you give it across hiding and restarts, and with "hide on blur" off also its position; `⌘W` hides it, a click on the Dock icon brings it back, `⌘Q` quits; a second start brings the running app's window to the front
 - Login item: on at the first start (system login item "TokenTempo"). `tokentempo teardown` (`uninstall.sh`) asks the app to unregister it and warns if that fails. With `--purge` it removes the app too
 
@@ -51,5 +51,6 @@ Tests:
 - Run only one interface at a time: do not run the earlier Claude artifact next to this app (duplicate menu bar items,
   notifications and queries). If it is still installed, uninstall it.
 - Test only with the app in `~/Applications`, never from `/private/tmp`: there macOS rejects notifications without asking.
-- If the Dock badge is missing, switch on "Badge app icon" for TokenTempo in the macOS notification settings.
+- `cargo tauri dev` shows no notifications: the system framework needs an app bundle, and without one the settings say that the state is not readable.
+- The Dock badge needs the permission for notifications. If it is missing, allow them and switch on "Badge app icon" for TokenTempo in the macOS notification settings.
 - To try another data copy: quit the app with `⌘Q`, then `open --env TOKENTEMPO_HOME=<folder> ~/Applications/TokenTempo.app`.

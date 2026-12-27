@@ -29,9 +29,9 @@ claude mcp add --scope user tokentempo -- "$HOME/Library/Application Support/tok
 ```
 
 **Scope.** `costs` and `reserve` hand every connected agent the project paths and branch names of all projects in the
-window, with token sums (never message content). With `--scope user` that holds for every Claude Code session, also in
-projects that should not see each other. If that is not what you want, register with `--scope project` or `--scope local`.
-Details: [privacy.md](privacy.md).
+window, with token sums (never message content). The window is 14 days unless the agent passes `days` (up to 3650).
+With `--scope user` that holds for every Claude Code session, also in projects that should not see each other. If that is
+not what you want, register with `--scope project` or `--scope local`. Details: [privacy.md](privacy.md).
 
 **Check.** In a new Claude Code session, `/mcp` lists `tokentempo` with its six tools. `tokentempo doctor` also checks
 that the server is registered (it reads only whether the entry exists in `~/.claude.json`).
@@ -53,7 +53,7 @@ described once, in [cli.md](cli.md); follow the link instead of looking for them
 |---|---|---|---|
 | `budget_status` | budget state per window, tightest window, decision flags | none | [budget --json](cli.md#budget---json-contract-for-agents) |
 | `reserve` | week factor after a planned consumption | exactly one of `reserve` (percentage points of the weekly limit) or `branch` (share estimated from that feature branch); with `branch` also `project`, `days` | [budget --reserve](cli.md#budget---reserve-and---reserve-like-factor-after-a-planned-use) |
-| `costs` | tokens per project, branch and role of the last 14 days, compact | `limit` (0 = all), `project`, `branch` | [costs](cli.md#costs-costs-per-feature-and-role) |
+| `costs` | tokens per project, branch and role of the last `days` days (default 14), compact | `days` (fractions work, 0.25 = 6 hours; at most 3650), `limit` (0 = all), `project`, `branch` | [costs](cli.md#costs-costs-per-feature-and-role) |
 | `baseline_compare` | model family shares now next to the recorded baseline | `days` | [costs --compare-baseline](cli.md#costs---compare-baseline-comparison-with-the-baseline) |
 | `guard_stats` | guard decisions at subagent starts | `days` (default 7, at most 35) | [guard-stats](cli.md#guard-stats-looking-back-at-the-guard) |
 | `rhythm` | usual weekly rhythm as heatmap data, `null` without data | none | [rhythm](cli.md#rhythm-fields) |
@@ -67,6 +67,7 @@ Questions you can put to an agent, and what it reaches for:
 - "Would a feature like `feature/search` still fit into this week?" `reserve` with `branch: "feature/search"`. The
   result is a rough estimate and says so (`"estimate": true`).
 - "Which role burned the most tokens on `feature/search`?" `costs` with `project` and `branch`.
+- "How many tokens went in the last six hours?" `costs` with `days: 0.25`.
 - "Are subagents still running mostly on the expensive model?" `baseline_compare`, after a baseline was recorded with
   `tokentempo costs --baseline`.
 - "How often did the guard ask in the last four weeks?" `guard_stats` with `days: 28`.

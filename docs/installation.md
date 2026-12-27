@@ -59,7 +59,7 @@ ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # run in the repo f
 If you distribute `~/.claude` with a rollout tool, enter both steps there. The skill goes through the link or `npx skills add muellerei/tokentempo`: the MCP server could deliver it too, but Claude Code 2.1.341 asks the server for tools and resources only, never for skills (measured), so today the link is the way.
 
 In a new Claude Code session `/mcp` then shows `tokentempo` with six tools. Purpose, tools and examples are in [mcp.md](mcp.md).
-Note: `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). With `--scope user` this applies to every session; if you do not want that, register with `--scope project` or `local` (see [privacy.md](privacy.md)).
+Note: `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). The window is 14 days unless the agent passes `days` (up to 3650). With `--scope user` this applies to every session; if you do not want that, register with `--scope project` or `local` (see [privacy.md](privacy.md)).
 The server needs only the Python that the installer found (3.9 or newer), without extra packages.
 
 ## Setting up the guard

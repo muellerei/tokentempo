@@ -7,6 +7,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 ### Added
 
 - A case study of the forecast on nine real weeks: how far it was from the week end on each day after the reset, compared with a straight-line estimate, from which day it can be relied on, and where it misses. Linked from the README. [docs/accuracy.md](docs/accuracy.md)
+- The MCP tool `costs` takes `days` like `tokentempo costs --days`, fractions included, so an agent can ask how many tokens went in the last six hours (`days: 0.25`). Before, a `days` sent along was ignored without an error and the answer covered 14 days. It also means an agent can now see project paths and branch names further back than 14 days, up to 3650. [docs/mcp.md](docs/mcp.md)
 
 ### Changed
 

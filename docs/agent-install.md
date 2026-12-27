@@ -103,7 +103,7 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/tokentempo" ~/.claude/skills/tokentempo   # run in the clone
 ```
 
-`--scope user` makes the server available in every project. The `costs` and `reserve` tools show every connected agent the project paths and branch names of the current window with token sums, but no message content. If the user does not want that in every session, use `--scope project` or `--scope local` instead ([privacy.md](privacy.md)).
+`--scope user` makes the server available in every project. The `costs` and `reserve` tools show every connected agent the project paths and branch names of the window with token sums (14 days unless the agent passes `days`, up to 3650), but no message content. If the user does not want that in every session, use `--scope project` or `--scope local` instead ([privacy.md](privacy.md)).
 
 The MCP server shows up in a Claude Code session that starts after this step (`/mcp` lists `tokentempo` with six tools). `doctor` in the next step is the check that works in the current session.
 

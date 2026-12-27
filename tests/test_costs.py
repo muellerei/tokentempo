@@ -445,7 +445,14 @@ class CompactTests(Fixture):
 
     def test_mcp_costs_equals_command_json_with_options(self) -> None:
         self.many(25)
-        for arguments, args in (({"limit": 3}, ["--limit", "3"]),
+        write_lines(self.root / "window" / "w1.jsonl", [
+            response(self.now - 3600, "recent", "claude-opus-5-5", branch="recent"),   # inside 6 hours
+            response(self.now - 10 * DAY, "older", "claude-opus-5-5", branch="older"),  # between 7 and 14 days
+        ])
+        for arguments, args in (({"days": 0.25}, ["--days", "0.25"]),
+                                ({"days": 7, "limit": 3}, ["--days", "7", "--limit", "3"]),
+                                ({}, []),
+                                ({"limit": 3}, ["--limit", "3"]),
                                 ({"limit": 0}, ["--limit", "0"]),
                                 ({"branch": "feat-a"}, ["--branch", "feat-a"]),
                                 ({"project": "/work/many", "limit": 4}, ["--project", "/work/many", "--limit", "4"])):
@@ -457,21 +464,29 @@ class CompactTests(Fixture):
                 for data in (mcp_data, cli_data):
                     data.pop("generated_at"), data.pop("since")
                 self.assertEqual(mcp_data, cli_data)
+                self.assertEqual(mcp_data["window_days"], arguments.get("days", 14))
+                if arguments.get("days") == 0.25:
+                    self.assertEqual([f["feature"] for f in mcp_data["features"]], ["recent"])
 
     def test_mcp_costs_rejects_invalid_arguments_and_has_a_closed_schema(self) -> None:
         for arguments in ({"limit": -1}, {"limit": "x"}, {"limit": 1.5}, {"limit": True}, {"project": ""},
-                          {"branch": ""}, {"branch": 5}):
+                          {"branch": ""}, {"branch": 5}, {"days": 0}, {"days": -1}, {"days": 3651},
+                          {"days": "x"}, {"days": True}):
             with self.subTest(arguments=arguments):
                 result = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                      "params": {"name": "costs", "arguments": arguments}})["result"]
                 self.assertTrue(result["isError"])
         schema = mcp.TOOLS["costs"]["schema"]
-        self.assertEqual(set(schema["properties"]), {"limit", "project", "branch"})
+        self.assertEqual(set(schema["properties"]), {"limit", "project", "branch", "days"})
         self.assertIs(schema["additionalProperties"], False)
         self.assertEqual(schema["properties"]["limit"]["type"], "integer")
         self.assertEqual(schema["properties"]["limit"]["minimum"], 0)
         self.assertEqual(schema["properties"]["limit"]["maximum"], costs.MAX_LIMIT)
         self.assertEqual(schema["properties"]["limit"]["default"], costs.DEFAULT_LIMIT)
+        self.assertEqual(schema["properties"]["days"]["type"], "number")
+        self.assertEqual(schema["properties"]["days"]["exclusiveMinimum"], 0)
+        self.assertEqual(schema["properties"]["days"]["maximum"], costs.MAX_DAYS)
+        self.assertEqual(schema["properties"]["days"]["default"], costs.REPORT_DAYS)
 
     def test_default_output_is_small(self) -> None:
         self.many(300)

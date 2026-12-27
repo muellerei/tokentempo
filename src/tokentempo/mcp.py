@@ -50,6 +50,8 @@ _COSTS_ARGS = {
         "project": {"type": "string", "description": "Only entries of this project directory (including "
                                                       "subdirectories and worktrees)."},
         "branch": {"type": "string", "description": "Only entries of this git branch."},
+        "days": {"type": "number", "exclusiveMinimum": 0, "maximum": costs.MAX_DAYS, "default": costs.REPORT_DAYS,
+                 "description": "Window in days up to now; fractions work (0.25 = 6 hours)."},
     },
     "additionalProperties": False,
 }
@@ -85,15 +87,16 @@ TOOLS: Dict[str, Dict[str, Any]] = {
         "run": lambda _args: app.rhythm_json(),
     },
     "costs": {
-        "description": ("Token costs of the last 14 days, same JSON as `tokentempo costs --json`: weighted and raw "
-                        "tokens per project and branch (main and shared branches have kind "
+        "description": ("Token costs of the last `days` days (default 14), same JSON as `tokentempo costs --json`: "
+                        "weighted and raw tokens per project and branch (main and shared branches have kind "
                         "no_feature, no branch kind no_branch, both feature null), split by model "
                         "family and main session vs. subagent, plus per role and model family. "
                         "No message content. Compact by default: sums over everything, the biggest "
                         "10 features and roles (features_total / features_omitted say what is left out); use "
-                        "project, branch and limit for details."),
+                        "days, project, branch and limit for details."),
         "schema": _COSTS_ARGS,
-        "run": lambda args: app.costs_json(limit=args.get("limit", costs.DEFAULT_LIMIT),
+        "run": lambda args: app.costs_json(days=args.get("days", costs.REPORT_DAYS),
+                                           limit=args.get("limit", costs.DEFAULT_LIMIT),
                                            project=args.get("project"), branch=args.get("branch")),
     },
     "baseline_compare": {

@@ -696,6 +696,7 @@ def costs_report(days: float = costs.REPORT_DAYS, limit: object = costs.DEFAULT_
                  project: object = None, branch: object = None, now: Optional[float] = None) -> Dict[str, object]:
     """Compact costs report; raises ValueError for invalid options (checked here for every caller)."""
     limit = costs.check_options(limit, project, branch)
+    costs.check_days(days)
     return costs.limited(costs.report(now=now, days=days, project=project, branch=branch), limit, project, branch)
 
 

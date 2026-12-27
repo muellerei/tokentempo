@@ -355,7 +355,7 @@ command:
 |---|---|
 | `budget_status` | `budget --json` |
 | `rhythm` | field `rhythm` of `json` |
-| `costs` | `costs --json [--limit N] [--project PATH] [--branch BRANCH]` |
+| `costs` | `costs --json [--days N] [--limit N] [--project PATH] [--branch BRANCH]` |
 | `baseline_compare` | `costs --compare-baseline --json [--days N]` |
 | `guard_stats` | `guard-stats --json [--days N]` |
 | `reserve` | `budget --reserve N --json` or `--reserve-like BRANCH --json` |

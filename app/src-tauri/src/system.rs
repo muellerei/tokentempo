@@ -1,21 +1,16 @@
-//! What the shell does for the system: Dock badge, notification, the global shortcut. Thin wrappers; the facts they rely on live in `menu`.
+//! What the shell does for the system: Dock badge, the global shortcut. Thin wrappers; the facts they rely on live in `menu`.
 
 use crate::events::dispatch;
 use crate::{menu, window};
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use tauri_plugin_notification::NotificationExt;
 
 /// Sets the Dock badge; empty text removes it.
 pub fn set_badge(app: &AppHandle, text: &str) -> Result<(), String> {
     let w = app.get_webview_window(window::MAIN).ok_or("no window")?;
     let label = Some(text.to_string()).filter(|t| !t.is_empty());
     w.set_badge_label(label).map_err(|e| e.to_string())
-}
-
-pub fn notify(app: &AppHandle, body: &str) -> Result<(), String> {
-    app.notification().builder().title("TokenTempo").body(body).show().map_err(|e| e.to_string())
 }
 
 /// Registers one of the allowed shortcuts: it brings the window to the front and tells the UI.

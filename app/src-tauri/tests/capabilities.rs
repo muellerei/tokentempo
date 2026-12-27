@@ -20,14 +20,14 @@ fn no_plugin_rights_slipped_in() {
 
 #[test]
 fn notification_and_shortcut_are_used_from_the_shell_only() {
-    // The UI reaches them through the app's own commands; it holds no right to the plugins.
+    // The UI reaches both through the app's own commands; it holds no plugin right.
     let p = permissions();
     assert!(!p.iter().any(|r| r.starts_with("notification:") || r.starts_with("global-shortcut:")));
     assert_eq!(p.len(), 2, "only core:default and dragging: {p:?}");
 }
 
 #[test]
-fn dependencies_are_tauri_serde_and_the_official_plugins() {
+fn dependencies_are_tauri_serde_official_plugins_and_objc2_bindings() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
     let section = text.split("[dependencies]").nth(1).unwrap();
     let section = section.split("\n[").next().unwrap();
@@ -41,15 +41,26 @@ fn dependencies_are_tauri_serde_and_the_official_plugins() {
         "tauri",
         "serde",
         "serde_json",
-        "tauri-plugin-notification",
         "tauri-plugin-global-shortcut",
         "objc2-service-management",
         "tauri-plugin-single-instance",
+        "objc2-user-notifications",
+        "objc2-foundation",
+        "objc2",
+        "block2",
     ];
     for n in &names {
         assert!(allowed.contains(n), "dependency not allowed: {n}");
     }
-    assert!(names.contains(&"tauri-plugin-notification") && names.contains(&"tauri-plugin-global-shortcut"));
+    assert!(names.contains(&"objc2-user-notifications") && names.contains(&"tauri-plugin-global-shortcut"));
+}
+
+#[test]
+fn the_lock_file_holds_no_notification_wrapper() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
+    for name in ["tauri-plugin-notification", "notify-rust", "mac-notification-sys"] {
+        assert!(!text.contains(&format!("name = \"{name}\"")), "{name} is back in Cargo.lock");
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Thin Tauri commands: they only call modules without a Tauri dependency.
 
 use crate::core;
-use crate::{appmenu, autostart, system, tray, window};
+use crate::{appmenu, autostart, notifications, system, tray, window};
 use serde_json::{json, Value};
 
 /// Runs one of the fixed core calls. A rejected argument list is an error.
@@ -47,9 +47,17 @@ pub fn dock_set_badge(app: tauri::AppHandle, text: String) -> Result<(), String>
     system::set_badge(&app, &text)
 }
 
+// Both notification commands wait for an answer of macOS, which must not hold up the main thread.
+
 #[tauri::command]
-pub fn notification_show(app: tauri::AppHandle, body: String) -> Result<(), String> {
-    system::notify(&app, &body)
+pub async fn notification_show(body: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || notifications::send(&body)).await.map_err(|e| e.to_string())?
+}
+
+/// The notification permission as the system reports it.
+#[tauri::command]
+pub async fn notification_state() -> notifications::State {
+    tauri::async_runtime::spawn_blocking(notifications::state).await.unwrap_or(notifications::State::Unknown)
 }
 
 #[tauri::command]

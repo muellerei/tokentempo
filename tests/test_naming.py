@@ -55,7 +55,7 @@ ALLOWED = [
     ("app/src-tauri/src/menu.rs", '"Hide TokenTempo"'),
     ("app/src-tauri/src/menu.rs", '"Quit TokenTempo"'),
 
-    ("app/src-tauri/src/system.rs", 'title("TokenTempo")'),
+    ("app/src-tauri/src/notifications.rs", 'TITLE: &str = "TokenTempo"'),
     ("app/ui-tests/desktop.test.mjs", 'label: "TokenTempo"'),
     ("app/ui/index.html", "<title>TokenTempo</title>"),
     ("app/ui/index.html", '"TokenTempo ?"'),

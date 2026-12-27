@@ -247,7 +247,7 @@ Description and schema: [cli.md](cli.md).
 | Storage | SQLite (`sqlite3` from the standard library), JSON files | everything local in the data folder, JSON written atomically |
 | Scheduling | launchd (macOS) | LaunchAgent, every 15 minutes |
 | Connection to Claude Code | statusline command in `~/.claude/settings.json`, session logs | |
-| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `notification`, `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item; macOS only, built locally (`app/build.sh`) or universal by the release workflow, signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
+| Mac app | HTML, CSS, JavaScript (no bundler, no framework) in a Tauri shell, Rust | Tauri 2.13.0 with the plugins `global-shortcut`, `single-instance`, plus `objc2-service-management` for the login item and `objc2-user-notifications` for notifications ([ADR 0027](adr/0027-notifications-go-straight-to-usernotifications.md)); macOS only, built locally (`app/build.sh`) or universal by the release workflow, signed ad hoc only with the fixed identifier `io.github.muellerei.tokentempo`, not notarized; no network sources (CSP) |
 | Installation | `tokentempo setup` and `tokentempo teardown` in the core; thin Bash shells (`install.sh`, `uninstall.sh`) for the clone | macOS only |
 | Tests | `unittest` | without network, without real Claude data |
 

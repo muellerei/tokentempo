@@ -65,11 +65,14 @@ Sections 10 (guard) and 11 (costs) are delivered by `tokentempo json` as the fie
 ## Dock
 
 - Own icon (bar with arrow); the app also appears in `⌘Tab`.
-- **Badge** (configurable): off, only when action is needed, arrow only (default), arrow and percent. Color (red) and position are set by macOS. It appears only if "Badge app icon" is on under System Settings > Notifications > TokenTempo.
+- **Badge** (configurable): off, only when action is needed, arrow only (default), arrow and percent. Color (red) and position are set by macOS. It needs the same permission as the [notifications](#notifications): it does not show before you allow them. "Badge app icon" must also be on under System Settings > Notifications > TokenTempo.
 
 ## Notifications
 
-Only on a change to "↘ ease off" or "■ limit reached", not on every update. macOS shows them only for the app in `~/Applications`.
+Only on a change to "↘ ease off" or "■ limit reached", not on every update. They come as a banner without a sound, also while the app is in front. A click brings the window to the front, also when it was hidden. Older warnings stay in Notification Center until you clear them. macOS shows them only for the app in `~/Applications`.
+
+- **Permission:** at every start the app asks macOS to allow notifications and the Dock badge. Once you have allowed or refused them, macOS does not ask again.
+- **Hint in the settings:** while macOS reports no permission, the settings have a section "Notifications" that says so and where to switch them on. macOS reports the same while its question is still unanswered. If the state cannot be read, the section says that instead. With the permission given there is no section.
 
 ## Keyboard shortcuts
 

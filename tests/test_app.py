@@ -1574,7 +1574,7 @@ class JsonContractTests(TempHomeTestCase):
         hour = self.NOW // 3600 * 3600
         own = mock.patch.object(metering, "ANNOUNCED", (metering.Period(hour - 3600, hour + 3600, 0.5),))
         own.start()
-        self.own_periods = own
+        self.addCleanup(own.stop)
         ownentries.add(ownentries.Entry(hour - 7200, None, 2.0))    # so that `metering.changes[]` has an entry
         reset = int(self.now + 3 * DAY)
         app.save_snapshot(Snapshot(int(self.now), "statusline", {
@@ -1593,10 +1593,6 @@ class JsonContractTests(TempHomeTestCase):
         patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def tearDown(self) -> None:
-        self.own_periods.stop()     # before the base class restores the list it replaced itself
-        super().tearDown()
 
     def export(self) -> dict:
         return json.loads(app.export_json(Config(), self.now))

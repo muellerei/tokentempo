@@ -120,27 +120,19 @@ class TempHomeTestCase(unittest.TestCase):
     """Runs each test with an isolated data directory."""
 
     def setUp(self) -> None:
+        # Undone as cleanups, last in first out: a test that replaces one of these names once more undoes its own
+        # replacement first. From `tearDown` ours would go first, and theirs would then put ours back for good.
         self._tmp = tempfile.TemporaryDirectory()
-        self._old = os.environ.get("TOKENTEMPO_HOME")
-        os.environ["TOKENTEMPO_HOME"] = self._tmp.name
-        # Never scan the real ~/.claude session logs (slow, machine dependent).
+        self.addCleanup(self._tmp.cleanup)
         from unittest import mock
-        self._no_real_logs = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[])
-        self._no_real_logs.start()
-        # The shipped periods are dated; with them a result would depend on the day the tests run.
-        self._no_periods = mock.patch("tokentempo.metering.ANNOUNCED", ())
-        self._no_periods.start()
-        # Nor the real settings of Claude Code, which say how long the logs are kept.
-        self._no_real_settings = mock.patch("tokentempo.usagehours._settings_file",
-                                            return_value=Path(self._tmp.name) / "claude-settings.json")
-        self._no_real_settings.start()
-
-    def tearDown(self) -> None:
-        self._no_real_settings.stop()
-        self._no_periods.stop()
-        self._no_real_logs.stop()
-        if self._old is None:
-            os.environ.pop("TOKENTEMPO_HOME", None)
-        else:
-            os.environ["TOKENTEMPO_HOME"] = self._old
-        self._tmp.cleanup()
+        for patcher in (
+                mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": self._tmp.name}),
+                # Never scan the real ~/.claude session logs (slow, machine dependent).
+                mock.patch("tokentempo.sessionlogs.log_roots", return_value=[]),
+                # The shipped periods are dated; with them a result would depend on the day the tests run.
+                mock.patch("tokentempo.metering.ANNOUNCED", ()),
+                # Nor the real settings of Claude Code, which say how long the logs are kept.
+                mock.patch("tokentempo.usagehours._settings_file",
+                           return_value=Path(self._tmp.name) / "claude-settings.json")):
+            patcher.start()
+            self.addCleanup(patcher.stop)

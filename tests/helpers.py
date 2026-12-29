@@ -20,7 +20,7 @@ USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 
 SECRET = "geheimer Auftragstext"
 
 
-DAMAGE_KINDS = ("garbage", "header", "truncated")
+DAMAGE_KINDS = ("garbage", "header", "truncated", "pages", "schema")
 
 
 def damage_history(path: Path, kind: str) -> None:
@@ -30,6 +30,11 @@ def damage_history(path: Path, kind: str) -> None:
     with closing(Store(path).connect()) as conn, conn:
         conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
                          "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+    damage_file(path, kind)
+
+
+def damage_file(path: Path, kind: str) -> None:
+    """Break an existing history in one of the ways of `DAMAGE_KINDS`."""
     raw = path.read_bytes()
     if kind == "garbage":
         path.write_bytes(b"not a database " * 1000)
@@ -37,6 +42,10 @@ def damage_history(path: Path, kind: str) -> None:
         path.write_bytes(b"\xff" * 100 + raw[100:])
     elif kind == "truncated":
         path.write_bytes(raw[:len(raw) // 2])
+    elif kind == "pages":
+        path.write_bytes(raw[:2 * 4096] + b"\xa5" * (len(raw) - 2 * 4096))
+    elif kind == "schema":
+        path.write_bytes(raw[:100] + b"\xa5" * (4096 - 100) + raw[4096:])
     else:
         raise ValueError(kind)
 

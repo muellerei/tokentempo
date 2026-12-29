@@ -94,6 +94,16 @@ def database_file() -> Path:
     return data_dir() / "history.sqlite3"
 
 
+def history_copy_file() -> Path:
+    """Copy of the history after a collection, to restore it from."""
+    return data_dir() / "history-copy.sqlite3"
+
+
+def history_damaged_file() -> Path:
+    """The last history found damaged, set aside."""
+    return data_dir() / "history-damaged.sqlite3"
+
+
 def usage_lock_file() -> Path:
     """Held while the session logs are read into the usage per hour."""
     return data_dir() / "usage.lock"

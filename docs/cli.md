@@ -31,7 +31,18 @@ When `history.sqlite3` cannot be read (damaged, or locked by another process), `
 with exit code 0: the forecast then uses only the hourly values from the session logs, without the measured
 percentages, and a line on stderr says so. Both wait at most 1 second per access for a lock, the collector 5. A
 value the statusline could not store is stored by a later call. `benchmark` gives no result in that case. `doctor`
-reports a [damaged](#doctor-checking-the-setup) file.
+reports a [damaged](#doctor-checking-the-setup) file, and the next `collect` [restores it](#restoring-the-history).
+
+## Restoring the history
+
+The measured percentages are stored only in `history.sqlite3`. After each run that read the session logs (`collect`,
+`bootstrap`), tokentempo copies it to `history-copy.sqlite3`; a copy that fails SQLite's quick check or cannot be
+written leaves the older one in place and does not make the run fail. `collect`, `bootstrap` and
+`collect --forget-names` first restore the history when it is damaged, or when it is missing, empty or has never
+finished a collection while the copy has. A damaged file is copied to `history-damaged.sqlite3` before; without a
+usable copy the history then starts empty. A locked file and one without permission are left alone. What was measured
+after the copy was made is lost, usually a value or none; the collection then reads the logs since the copy again.
+`collector.json` notes it as `history_restored`, and `doctor` tells it for seven days.
 
 ## `json`: all data for the interface
 
@@ -607,6 +618,10 @@ afterwards, so the names are gone from its bytes. `costs-cache.json` is deleted 
 branch and role names; the next `json` with costs builds it again from the session logs of Claude Code, with the names
 in them. It does not collect anything. It does not go together with `--force`.
 
+A damaged history is [restored](#restoring-the-history) first. Afterwards the copy of the history is written again
+without names, and `history-damaged.sqlite3` and the leftovers of interrupted copies are deleted; without a history,
+the copy goes too. If the new copy cannot be written, the old one is deleted and the exit code is 1.
+
 One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no
 history yet. Exit code 1, with nothing changed, while the setting `collect_names` is on (the names would come back:
 run `tokentempo config collect_names off` first) or while the logs are being read and the lock stays taken for a
@@ -735,7 +750,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
-| `history` | `history.sqlite3` is not damaged, the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `damaged` (SQLite's quick check, read only, finds the file broken; a locked file or one without permission is not damaged. Checked before the others), `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago) |
+| `history` | `history.sqlite3` is not damaged, the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `damaged` (SQLite's quick check, read only, finds the file broken; a locked file or one without permission is not damaged; the next run of the collector [restores it](#restoring-the-history)), `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago), `restarted` (within seven days the history was started anew without a usable copy: earlier percentages are missing), `restored` (within seven days it was restored from the copy), `no_copy` (the history was collected, but its copy is missing or more than a day old). The first that applies counts, in the order `damaged`, `failed`, `missing`, `stale`, `restarted`, `restored`, `no_copy` |
 | `metering` | `metering.json` is missing or readable and valid | | `invalid`: it cannot be read or something in it is wrong, so none of its entries counts |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |

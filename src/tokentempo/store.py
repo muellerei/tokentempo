@@ -38,7 +38,7 @@ CREATE INDEX IF NOT EXISTS idx_samples_window_time ON samples (window, observed_
 Sample = Tuple[int, float, int]  # (observed_at, used_pct, resets_at)
 
 
-def _keep_private(path: Path) -> None:
+def keep_private(path: Path) -> None:
     """The history holds project and branch names: readable by its user only.
 
     SQLite gives its journal the mode of the database.
@@ -79,7 +79,7 @@ class Store:
         self._wait = wait  # seconds to wait for a lock of another process
 
     def connect(self) -> sqlite3.Connection:
-        _keep_private(self._path)
+        keep_private(self._path)
         conn = sqlite3.connect(str(self._path), timeout=self._wait)
         conn.executescript(SCHEMA)
         return conn

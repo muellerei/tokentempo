@@ -16,8 +16,9 @@ from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, response
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
-from tokentempo import changes, forecasts, locking, metering, ownentries, paths, sessionlogs, usagehours
-from tokentempo.config import Config, save_config
+from tokentempo import app, changes, forecasts, historycopy, locking, metering, ownentries, paths, sessionlogs, usagehours
+from tokentempo.config import Config, load_config, save_config
+from tokentempo.i18n import Translator, detect_language
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
@@ -601,6 +602,74 @@ class ForgetNamesTests(NameTestCase):
         self.assertEqual(usagehours.forget_names(), "ok")
         self.assertEqual(sorted((r["effort"], r["sidechain"], r["responses"]) for r in self.rows()),
                          [("high", 0, 1), ("low", 1, 1)])
+
+    def stored_with_leftovers(self) -> list:
+        """A history with names, its copy, a file set aside and what interrupted runs leave behind."""
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        historycopy.write_copy()
+        save_config(Config(collect_names=False))
+        raw = paths.database_file().read_bytes()
+        folder = paths.data_dir()
+        names = ["history-damaged.sqlite3", "history-damaged.sqlite3-journal", "history-damaged.sqlite3.new",
+                 "history-copy.sqlite3.new", "history-copy.sqlite3.new-journal", "history.sqlite3.new",
+                 "history.sqlite3.empty"]
+        for name in names:
+            (folder / name).write_bytes(raw)
+        return names
+
+    def assert_no_name_anywhere(self) -> None:
+        for path in paths.data_dir().iterdir():
+            self.assertNotIn(b"geheim", path.read_bytes(), path.name)
+
+    def test_no_name_stays_in_any_file(self) -> None:
+        names = self.stored_with_leftovers()
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assert_no_name_anywhere()
+        self.assertEqual([n for n in names if (paths.data_dir() / n).exists()], [])
+        self.assertTrue(paths.history_copy_file().exists())
+
+    def test_a_copy_that_cannot_be_renewed_is_deleted_and_said(self) -> None:
+        self.stored_with_leftovers()
+        with mock.patch.object(historycopy, "write_copy", side_effect=OSError("disk full")):
+            code, text = app.forget_names()
+        self.assertEqual(code, 1)
+        self.assertIn("disk full", text)
+        self.assertFalse(paths.history_copy_file().exists())
+        self.assert_no_name_anywhere()
+
+    def test_a_lock_taken_after_forgetting_leaves_no_copy_with_names(self) -> None:
+        self.stored_with_leftovers()
+        real = usagehours.forget_names
+
+        def forget_then_lock() -> str:
+            outcome = real()
+            holder = locking.exclusive(paths.usage_lock_file())
+            holder.__enter__()
+            self.addCleanup(holder.__exit__, None, None, None)
+            return outcome
+
+        with mock.patch.object(usagehours, "forget_names", forget_then_lock), \
+             mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            code, text = app.forget_names()
+        self.assertEqual(code, 1)
+        self.assertNotIn(Translator(detect_language(load_config().language))("forget.busy"), text)
+        self.assert_no_name_anywhere()
+
+    def test_without_a_history_no_file_stays(self) -> None:
+        names = self.stored_with_leftovers()
+        paths.database_file().unlink()
+        paths.history_copy_file().write_bytes(b"geheim " * 100)
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assertEqual([n for n in names if (paths.data_dir() / n).exists()], [])
+        self.assertFalse(paths.history_copy_file().exists())
+
+    def test_a_damaged_history_is_healed_first(self) -> None:
+        self.stored_with_leftovers()
+        paths.database_file().write_bytes(b"geheim " * 1000)
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assert_no_name_anywhere()
+        self.assertEqual(len(self.rows()), 1)
 
     def test_a_held_lock_changes_nothing(self) -> None:
         self.log("p/s.jsonl", named(H, "a"))

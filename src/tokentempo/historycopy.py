@@ -1,0 +1,217 @@
+"""A copy of ``history.sqlite3``, made after a collection, and the way back to it when the history breaks.
+
+The measured percentages stand nowhere else.
+
+A file descriptor of the history is only opened while this process has no connection to it: closing any
+descriptor of a file drops all POSIX locks of the process on it, those of SQLite included.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Dict, Optional
+
+from . import locking, paths
+from .jsonio import read_json, safe_text, write_json_atomic
+from .store import Store, is_damaged, keep_private
+
+WAIT_SECONDS = 5  # for a lock of another process
+NOTE = "history_restored"  # in ``collector.json``
+_BUSY, _LOCKED = 5, 6  # SQLite result codes; the module names them only from Python 3.11 on
+
+
+def refresh() -> None:
+    """Copy the history; never raises, and the copy of before stays if this one fails."""
+    try:
+        with locking.exclusive(paths.usage_lock_file()) as held:
+            if held:
+                write_copy()
+    except Exception as exc:  # noqa: BLE001 - the collection itself went well
+        print(f"tokentempo: could not copy the history: {safe_text(exc)}", file=sys.stderr)
+
+
+def write_copy() -> None:
+    """Replace the copy by the history as it is now, once the new one passed the check; raises."""
+    target = paths.history_copy_file()
+    new = _beside(target, ".new")
+    try:
+        _create_private(new)
+        _backup(paths.database_file().resolve(), new)
+        with closing(sqlite3.connect(str(new))) as conn:
+            if conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("the new copy is damaged")
+        os.replace(new, target)
+    finally:
+        _remove(new)
+
+
+def heal(now: float) -> None:
+    """Bring back a history that is damaged, gone or empty; never raises.
+
+    A locked history and one without permission are left alone.
+    """
+    try:
+        with locking.exclusive(paths.usage_lock_file()) as held:
+            if held:
+                _heal(now)
+    except Exception as exc:  # noqa: BLE001 - neither the poll nor the collection may depend on this
+        print(f"tokentempo: could not restore the history: {safe_text(exc)}", file=sys.stderr)
+
+
+def keep_note(state: Dict[str, object]) -> None:
+    """Carry the note of a healing into a state read before it, which is about to be written."""
+    saved = read_json(paths.collector_state_file(), default={})
+    if isinstance(saved, dict) and NOTE in saved:
+        state[NOTE] = saved[NOTE]
+
+
+def forget(has_history: bool) -> None:
+    """Remove every file that may still hold forgotten names and copy the history anew.
+
+    Raises if the copy cannot be written again, also while the logs are being read; the old one is gone then.
+    """
+    with locking.exclusive(paths.usage_lock_file()) as held:
+        history = paths.database_file().resolve()
+        copy, aside = paths.history_copy_file(), paths.history_damaged_file()
+        for leftover in (_beside(history, ".new"), _beside(history, ".empty"), _beside(copy, ".new"),
+                         _beside(aside, ".new"), aside):
+            _remove(leftover)
+        try:
+            if not has_history:
+                _remove(copy)
+            elif held:
+                write_copy()
+            else:
+                raise OSError("the logs are being read")
+        except BaseException:
+            _remove(copy)
+            raise
+
+
+def has_collected(path: Path) -> Optional[bool]:
+    """Whether the history holds a finished collection; None if that cannot be told right now."""
+    try:
+        if not path.exists() or path.stat().st_size == 0:
+            return False
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'harvest'").fetchone() is None:
+                return False
+            return conn.execute("SELECT 1 FROM harvest WHERE last_success IS NOT NULL").fetchone() is not None
+    except (sqlite3.Error, OSError):
+        return None
+
+
+def _heal(now: float) -> None:
+    history = paths.database_file().resolve()  # a symlink has to stay one
+    copy = paths.history_copy_file()
+    damaged = _is_broken(history)
+    if not damaged and not (has_collected(history) is False and has_collected(copy)):
+        return
+    if damaged:
+        _set_aside(history)
+    from_copy = bool(has_collected(copy)) and not is_damaged(copy)
+    new, empty = _beside(history, ".new"), _beside(history, ".empty")
+    try:
+        if from_copy:
+            source = copy.resolve()
+        else:
+            source = empty
+            _create_private(empty)
+            Store(empty).connect().close()
+        try:
+            keep_private(history)
+            _backup(source, history)  # in place, under the locks of SQLite
+        except sqlite3.Error:
+            # The class of the error does not tell: before Python 3.11 damage raises OperationalError too.
+            if not _is_broken(history):
+                raise
+            # No process can write into a file this broken, so swapping it is safe.
+            _create_private(new)
+            _backup(source, new)
+            journal = _beside(history, "-journal")
+            if journal.exists():  # it would be played into the new file
+                shutil.move(str(journal), str(_beside(paths.history_damaged_file(), "-journal")))
+            os.replace(new, history)
+    finally:
+        _remove(new)
+        _remove(empty)
+    state = read_json(paths.collector_state_file(), default={})
+    state = state if isinstance(state, dict) else {}
+    state[NOTE] = {"at": int(now), "from_copy": from_copy}
+    write_json_atomic(paths.collector_state_file(), state)
+
+
+def _is_broken(history: Path) -> bool:
+    _roll_back(history)
+    return is_damaged(history)
+
+
+def _roll_back(history: Path) -> None:
+    """A journal left behind makes every read-only look fail; a connection that may write deals with it."""
+    if not (history.exists() and _beside(history, "-journal").exists()):
+        return
+    try:
+        with closing(sqlite3.connect(str(history), timeout=1)) as conn:
+            conn.execute("PRAGMA schema_version")
+    except sqlite3.Error:
+        pass
+
+
+def _set_aside(history: Path) -> None:
+    """Copy, not move: in the gap the statusline would start a new file, with a journal that stays behind."""
+    aside = paths.history_damaged_file()
+    new = _beside(aside, ".new")
+    try:
+        _create_private(new)
+        with open(history, "rb") as reader, open(new, "wb") as writer:
+            shutil.copyfileobj(reader, writer)
+        _remove_journal(aside)  # of an earlier damage: SQLite would play it into this file
+        os.replace(new, aside)
+    finally:
+        _unlink(new)
+
+
+def _backup(source: Path, target: Path) -> None:
+    deadline = time.monotonic() + WAIT_SECONDS
+
+    def give_up(status: int, remaining: int, total: int) -> None:
+        # `backup` itself tries a locked file again for ever.
+        if status in (_BUSY, _LOCKED) and time.monotonic() > deadline:
+            raise sqlite3.OperationalError("database is locked")
+
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=WAIT_SECONDS)) as reader, \
+         closing(sqlite3.connect(str(target), timeout=WAIT_SECONDS)) as writer:
+        reader.backup(writer, progress=give_up, sleep=0.05)
+
+
+def _beside(path: Path, suffix: str) -> Path:
+    return path.with_name(path.name + suffix)
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _remove_journal(path: Path) -> None:
+    _unlink(_beside(path, "-journal"))
+
+
+def _remove(path: Path) -> None:
+    """A database file of our own together with its journal."""
+    _unlink(path)
+    _remove_journal(path)
+
+
+def _create_private(path: Path) -> None:
+    """A new empty file, readable by its user only from the start: it will hold names."""
+    _remove(path)
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))

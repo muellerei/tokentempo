@@ -14,8 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
-from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, metering,
-               ownentries, paths, usagehours)
+from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
+               metering, ownentries, paths, usagehours)
 from .config import Config, load_config, parse_float, save_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
@@ -232,6 +232,11 @@ def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] 
         pass
 
 
+def _save_state(state: Dict[str, object]) -> None:
+    historycopy.keep_note(state)  # another run may have healed the history since `state` was read
+    write_json_atomic(paths.collector_state_file(), state)
+
+
 def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float],
                 run: Optional[Callable[..., Dict[str, object]]], periods: Sequence[metering.Period]) -> None:
     today = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -239,24 +244,24 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
     if state.get("bench_day") == today and state.get("bench_periods", []) == used:
         return
     state.update(bench_day=today, bench_periods=used)
-    write_json_atomic(paths.collector_state_file(), state)
+    _save_state(state)
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
         result = (run or benchmark.run)(history, log_hours, now, periods)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
         return
     elapsed = clock() - started
     if elapsed > BENCH_MAX_SECONDS:
         state["bench_slow"] = round(elapsed, 1)
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
         return
     write_json_atomic(paths.benchmark_file(), result)
     stale = [state.pop("bench_error", None), state.pop("bench_slow", None)]
     if any(value is not None for value in stale):
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
 
 
 def _core_root() -> Path:
@@ -273,6 +278,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     """
     config = config or load_config()
     current = now if now is not None else time.time()
+    historycopy.heal(current)  # before anything reads the history or the state
     state: Dict[str, object] = read_json(paths.collector_state_file(), default={}) or {}
     for key in RETIRED_STATE_KEYS:
         state.pop(key, None)
@@ -285,7 +291,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
             next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
             state.update(interval=next_interval, next_poll_at=current + next_interval,
                          last_run=current, last_outcome=outcome)
-            write_json_atomic(paths.collector_state_file(), state)
+            _save_state(state)
             _update_budget(load_snapshot(), current, config)
             _run_bench(state, current, config=config)
             return outcome
@@ -374,6 +380,7 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
     t = Translator(detect_language(config.language))
     if config.collect_names:  # the next run would bring the names back
         return 1, t("forget.names_on")
+    historycopy.heal(time.time())  # a damaged history could not be cleaned, and the copy would keep the names
     try:
         outcome = usagehours.forget_names()
         if outcome != "busy":
@@ -381,6 +388,11 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
             paths.costs_cache_file().unlink(missing_ok=True)
     except (OSError, sqlite3.Error) as exc:
         return 1, t("forget.failed", error=safe_text(exc))
+    if outcome != "busy":
+        try:
+            historycopy.forget(outcome == "ok")
+        except (OSError, sqlite3.Error) as exc:
+            return 1, t("forget.copy_failed", error=safe_text(exc))
     return (1 if outcome == "busy" else 0), t(f"forget.{outcome}")
 
 
@@ -393,6 +405,7 @@ def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
     noted cannot be listed), "busy" or "failed".
     """
     current = now if now is not None else time.time()
+    historycopy.heal(current)
     outcome = _harvest(current, backlog=True, full=force)
     if outcome not in ("ok", "fresh"):
         return outcome
@@ -409,7 +422,10 @@ def unreachable_text(config: Optional[Config] = None) -> str:
 
 def _harvest(now: float, backlog: bool, full: bool = False) -> str:
     snapshot = load_snapshot()
-    return usagehours.harvest(now, backlog=backlog, plan=snapshot.plan if snapshot else None, full=full)
+    outcome = usagehours.harvest(now, backlog=backlog, plan=snapshot.plan if snapshot else None, full=full)
+    if outcome == "ok":
+        historycopy.refresh()
+    return outcome
 
 
 # ---------------------------------------------------------------- statusline title

@@ -94,6 +94,11 @@ read, never message content.
 
 ### Usage per hour
 
+Before anything else, `collect` (and `bootstrap`, and `collect --forget-names`) brings back a history that is damaged,
+gone or empty (`historycopy.py`, [when and how](cli.md#restoring-the-history)). The copy it restores from is made
+with SQLite's backup after each run that read the logs, checked, and only then put in the place of the old copy. The
+decision: [ADR 0032](adr/0032-the-history-heals-from-an-hourly-copy.md).
+
 After its other work, however that ended, `collect` adds to `history.sqlite3` what the tokens of each hour were used
 for (`usagehours.py`, fields: [privacy.md](privacy.md#usage-per-hour)). The logs come from
 [Claude Code's folder](cli.md#claude-codes-folder) as `setup` noted it and from the default folders. The table
@@ -221,13 +226,15 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 |---|---|
 | `state.json` | last known state of the limits |
 | `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
+| `history-copy.sqlite3` | copy of `history.sqlite3` to restore it from, `0600` |
+| `history-damaged.sqlite3` | the last broken history, set aside, `0600` |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
 | `metering.json`, `metering.lock` | your own periods (`metering add`) and the lock for changing them |
 | `install.json` | the install record: origin, Python, Claude Code's folder, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
-| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run |
+| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run and `history_restored` (when the history was last restored, and whether from the copy) |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
 | `pending_drop.json` | unconfirmed big drops (possible early reset) |

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__, budget, ownentries, paths
+from . import __version__, budget, historycopy, ownentries, paths
 from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl, safe_text
@@ -36,7 +36,8 @@ CODES: Dict[str, Dict[str, str]] = {
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
-    "history": {"ok": OK, "damaged": WARNING, "failed": WARNING, "missing": WARNING, "stale": WARNING},
+    "history": {"ok": OK, "damaged": WARNING, "failed": WARNING, "missing": WARNING, "stale": WARNING,
+                "restarted": WARNING, "restored": WARNING, "no_copy": WARNING},
     "metering": {"ok": OK, "invalid": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
@@ -281,7 +282,21 @@ def check_history(ctx: Context) -> Dict[str, Any]:
     written = history.get("generated_at")
     # The collector writes it once an hour; a day covers a Mac that was asleep overnight.
     current = isinstance(written, (int, float)) and ctx.now - written <= 86400
-    return _result("history", "ok" if current else "stale")
+    if not current:
+        return _result("history", "stale")
+    restored = state.get(historycopy.NOTE) if isinstance(state, dict) else None
+    at = restored.get("at") if isinstance(restored, dict) else None
+    if isinstance(at, (int, float)) and ctx.now - at <= 7 * 86400:
+        return _result("history", "restored" if restored.get("from_copy") else "restarted", last=at)
+    copy = paths.history_copy_file()
+    if historycopy.has_collected(paths.database_file()):
+        try:
+            age = ctx.now - copy.stat().st_mtime
+        except FileNotFoundError:
+            return _result("history", "no_copy")
+        if age > 86400:
+            return _result("history", "no_copy")
+    return _result("history", "ok")
 
 
 def check_metering(ctx: Context) -> Dict[str, Any]:

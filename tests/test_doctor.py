@@ -18,7 +18,7 @@ from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_histo
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import app, doctor, paths  # noqa: E402
+from tokentempo import app, doctor, historycopy, paths  # noqa: E402
 from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
@@ -684,6 +684,53 @@ class HistoryTests(DoctorTestCase):
         Store(paths.database_file()).connect().close()
         with locked_history(paths.database_file()):
             self.assertEqual(self.check("history")["code"], "ok")
+
+    def collected(self) -> None:
+        with contextlib.closing(Store(paths.database_file()).connect()) as conn, conn:
+            conn.execute("CREATE TABLE harvest (last_success INTEGER)")
+            conn.execute("INSERT INTO harvest VALUES (1)")
+
+    def test_a_missing_and_an_old_copy_are_warnings(self) -> None:
+        self.collected()
+        self.series({"generated_at": self.now})
+        self.assertEqual(self.check("history")["code"], "no_copy")
+        historycopy.write_copy()
+        self.assertEqual(self.check("history")["code"], "ok")
+        os.utime(paths.history_copy_file(), (self.now - 86401, self.now - 86401))
+        self.assertEqual((self.check("history")["code"], self.check("history")["status"]), ("no_copy", "warning"))
+
+    def test_a_restored_history_is_told_for_seven_days(self) -> None:
+        self.collected()
+        self.series({"generated_at": self.now})
+        for from_copy, code in ((True, "restored"), (False, "restarted")):
+            paths.collector_state_file().write_text(json.dumps(
+                {"history_restored": {"at": self.now - 7 * 86400 + 60, "from_copy": from_copy}}))
+            self.assertEqual((self.check("history")["code"], self.check("history")["status"]), (code, "warning"))
+        for broken in ({"at": self.now - 7 * 86400 - 60, "from_copy": True}, {"at": "x"}, 5):
+            paths.collector_state_file().write_text(json.dumps({"history_restored": broken}))
+            self.assertEqual(self.check("history")["code"], "no_copy", broken)
+
+    def test_the_order_of_the_history_findings(self) -> None:
+        self.collected()
+        paths.collector_state_file().write_text(json.dumps({"history_restored": {"at": self.now, "from_copy": False}}))
+        self.assertEqual(self.check("history")["code"], "missing")
+        self.series({"generated_at": 0})
+        self.assertEqual(self.check("history")["code"], "stale")
+
+    def test_the_new_findings_have_texts(self) -> None:
+        self.make_binary()
+        self.settings(self.hook_settings())
+        self.collected()
+        self.series({"generated_at": self.now})
+        for note in (None, {"at": self.now, "from_copy": True}, {"at": self.now, "from_copy": False}):
+            paths.collector_state_file().write_text(json.dumps({"history_restored": note}))
+            for language in ("de", "en"):
+                paths.config_file().write_text(json.dumps({"language": language}))
+                text = app.doctor(home=self.home, now=self.now)[1]
+                self.assertNotIn("doctor.history", text)
+                self.assertNotIn("{", text.split("history-damaged")[0][-80:])
+                if note and not note["from_copy"]:
+                    self.assertIn(".recover", text)
 
     def test_without_an_error_it_is_ok(self) -> None:
         self.series({"generated_at": self.now})

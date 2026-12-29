@@ -13,10 +13,10 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_history, locked_history, response,
-                     synthetic_week)
+from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_file, damage_history, locked_history,
+                     response, synthetic_week)
 from test_costs import write_lines, write_meta
-from tokentempo import app, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
+from tokentempo import app, historycopy, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
 from tokentempo.forecast import HISTORY_DAYS
 from tokentempo.i18n import Translator
@@ -145,6 +145,55 @@ class UnreadableHistoryTests(TempHomeTestCase):
         app._run_bench(state, now, run=lambda *a: {"bench_version": 1})
         self.assertFalse(paths.benchmark_file().exists())
         self.assertIn("bench_error", state)
+
+
+class HistoryCopyInCollectTests(TempHomeTestCase):
+    """The copy follows the collection, the healing goes before it, and neither can stop it."""
+
+    def collect(self, now: float) -> str:
+        with contextlib.redirect_stderr(io.StringIO()) as self.err:
+            return app.collect(config=Config(), now=now)
+
+    def test_a_collection_copies_and_a_later_one_heals(self) -> None:
+        now = time.time()
+        self.collect(now)
+        self.assertTrue(paths.history_copy_file().exists())
+        damage_file(paths.database_file(), "garbage")
+        self.collect(now + 3600)
+        self.assertFalse(app.usagehours.names_stored())
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["history_restored"], {"at": int(now + 3600), "from_copy": True})
+        self.assertNotIn("bootstrap_error", state)
+        self.assertEqual(state["last_run"], now + 3600)
+
+    def test_bootstrap_heals_too(self) -> None:
+        now = time.time()
+        app.bootstrap(now=now)
+        damage_file(paths.database_file(), "garbage")
+        with contextlib.redirect_stderr(io.StringIO()):
+            app.bootstrap(now=now)
+        self.assertIn("history_restored", json.loads(paths.collector_state_file().read_text()))
+
+    def test_a_note_written_meanwhile_survives_the_end_of_the_run(self) -> None:
+        def note(*args, **kwargs):
+            write_json_atomic(paths.collector_state_file(), {"history_restored": {"at": 1, "from_copy": True}})
+
+        with mock.patch.object(app, "read_shared_cache", note):
+            self.collect(time.time())
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["history_restored"], {"at": 1, "from_copy": True})
+        self.assertIn("last_outcome", state)
+
+    def test_a_failing_copy_or_healing_does_not_stop_the_run(self) -> None:
+        now = time.time()
+        with mock.patch.object(historycopy, "write_copy", side_effect=OSError("disk full")):
+            outcome = self.collect(now)
+        self.assertIn("could not copy the history: disk full", self.err.getvalue())
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["last_outcome"], outcome)
+        self.assertNotIn("bootstrap_error", state)
+        with mock.patch.object(historycopy, "_heal", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.collect(now + 3600), outcome)
 
 
 class CollectorTests(TempHomeTestCase):

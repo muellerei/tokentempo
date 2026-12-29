@@ -21,6 +21,8 @@
 |---|---|
 | `state.json` | last state of the limits |
 | `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor) and the lasting entries they were computed with, and the paths of the log folders the last successful collection read; readable by your user only (`0600`) |
+| `history-copy.sqlite3` | a copy of `history.sqlite3`, renewed after each collection that read the session logs, at most about once an hour, so with the same contents, names included; `0600` |
+| `history-damaged.sqlite3` | only after a damage: the last broken `history.sqlite3`, set aside, names included (with `history-damaged.sqlite3-journal` if there was a journal); at most one; `0600` |
 | `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `metering.json` | your [own entries](forecast.md#own-entries) (start, end, factor or `ignore`), only there after `metering add`; readable by your user only (`0600`) |
@@ -89,6 +91,12 @@ of Claude Code, and the next report writes them to `costs-cache.json` again. Nam
 The settings of the Mac app have a button that runs the same command, while `collect_names` is off and names are
 stored, and asks first: whoever switches the storing off there can also remove there what is already stored.
 
+A history that is damaged, gone or empty is [restored from the copy](cli.md#restoring-the-history). So whoever deletes
+`history.sqlite3` by hand also has to delete `history-copy.sqlite3`, else the history comes back.
+
+`tokentempo collect --forget-names` also writes the copy anew from the history without names and deletes
+`history-damaged.sqlite3` and whatever an interrupted copy or restore left behind.
+
 `tokentempo teardown --purge` deletes all of it with the data folder.
 
 `tokentempo json` reads the project names and their sums from it for `costs.projects` and `costs_previous.projects`
@@ -115,7 +123,7 @@ Deleting: `tokentempo teardown` (`./uninstall.sh` in the clone) asks the app to 
 - The cache files listed in `shared_caches` are read without checking owner or permissions. If one of them lies in a
   folder every account can write to, such as `/tmp`, another account on the same Mac can create it while it is
   missing and feed wrong values into the display, the history and `budget.json`. List only files in your own folders.
-- The names of the usage per hour lie readable in `history.sqlite3` for every program that runs as you, like the
+- The names of the usage per hour lie readable in `history.sqlite3` and its copy for every program that runs as you, like the
   session logs themselves, only for longer.
 - macOS may refuse a background process the content of a file under `~/Documents`. A worktree there then counts as a
   project of its own.

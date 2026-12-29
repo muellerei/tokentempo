@@ -191,7 +191,7 @@ the statusline, only once a day in `collect`.
 |---|---|
 | `src/tokentempo/` | core (modules see below) |
 | `src/cli.py` | command line, entry point for all calls |
-| `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`); single parts with `python`, `ui`, `rust` |
+| `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`), all at the same time; single parts with `python`, `ui`, `rust` |
 | `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
 | `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version, the file of licence notices; used by the release and testable alone |

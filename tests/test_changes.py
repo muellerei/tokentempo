@@ -213,6 +213,10 @@ class HeldTests(unittest.TestCase):
                 used = [None] * (first - H0) + used
                 held, seen, gone = [], None, False
                 for n in range(42 * 24 + 36, len(gains), 6):
+                    # Every six hours until the end has settled and around the day the period is dropped. Between
+                    # them its hours are out of the search and nothing about it can change: every two days will do.
+                    if 51 * 24 <= n < 110 * 24 and n % 48:
+                        continue
                     start = max(first, H0 + n - changes.WINDOW_HOURS)
                     listed, held = changes.update(
                         start, percent[start - H0:n], used[start - H0:n], H0 + n, held)

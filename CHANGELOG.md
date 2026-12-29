@@ -4,6 +4,14 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `tokentempo collect` now keeps, per hour and for 400 days, what the tokens of the Claude Code session logs were used for: folder, project, branch, model, main session or subagent, effort, speed, agent role, skill, MCP server and entry point, with the raw token sums and the number of responses. Claude Code deletes its logs after 30 days by default, so what is not kept is lost for every later evaluation. Names of projects and branches are therefore stored far longer than before; message text, prompts, tool input and session IDs never are. `history.sqlite3` is now readable by your user only (`0600`). Forecast and displays are unchanged. [docs/privacy.md](docs/privacy.md#usage-per-hour)
+
+### Fixed
+
+- A line in a session log with `Infinity` as a token count or time no longer aborts the cost report and the cold start; that response is left out.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

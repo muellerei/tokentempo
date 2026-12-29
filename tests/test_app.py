@@ -9,7 +9,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, guardstats, mcp, metering, paths, sessionlogs
+from tokentempo import app, usagehours, costs, guardstats, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -335,6 +335,46 @@ class BenchRunTests(TempHomeTestCase):
         with mock.patch.object(app.benchmark, "run") as bench:
             self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
             bench.assert_not_called()
+
+
+class HarvestInCollectTests(TempHomeTestCase):
+    NOW = 1_795_600_000.0
+
+    def snapshot(self) -> None:
+        app.save_snapshot(Snapshot(int(self.NOW - 60), "statusline",
+                                   {"seven_day": Window("seven_day", 30, int(self.NOW + WEEK / 2))}, "Max 5x"), None)
+
+    def test_the_percent_values_and_the_budget_are_stored_before_and_survive_a_failure(self) -> None:
+        self.snapshot()
+        seen = []
+
+        def failing(*args, **kw):
+            seen.append((paths.budget_file().exists(), paths.collector_state_file().exists()))
+            raise RuntimeError("broken")
+
+        with mock.patch.object(usagehours, "unique_usage", failing):
+            self.assertEqual(app.collect(config=Config(), now=self.NOW), "fresh")
+        self.assertEqual(seen, [(True, True)])
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual((state["bootstrap_error"], state["last_outcome"]), ("broken", "fresh"))
+
+    def test_force_leaves_a_long_backlog_to_the_background(self) -> None:
+        self.snapshot()
+        with mock.patch.object(app.usagehours, "harvest", wraps=usagehours.harvest) as harvest:
+            app.collect(config=Config(), now=self.NOW, force=True)
+            app.collect(config=Config(), now=self.NOW + 3600)
+        self.assertEqual([(c.kwargs["backlog"], c.kwargs["plan"]) for c in harvest.call_args_list],
+                         [(False, "Max 5x"), (True, "Max 5x")])
+
+    def test_it_runs_after_waiting_and_after_a_failure_of_the_first_part(self) -> None:
+        write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000})
+        with mock.patch.object(app.usagehours, "harvest") as harvest:
+            self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
+            self.assertEqual(harvest.call_count, 1)
+            with mock.patch.object(app, "load_snapshot", side_effect=[KeyError("x"), None]), \
+                    self.assertRaises(KeyError):
+                app.collect(config=Config(), now=self.NOW, force=True)
+            self.assertEqual(harvest.call_count, 2)
 
 
 class ConfigCommandTests(TempHomeTestCase):

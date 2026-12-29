@@ -80,8 +80,13 @@ class TempHomeTestCase(unittest.TestCase):
         # The shipped periods are dated; with them a result would depend on the day the tests run.
         self._no_periods = mock.patch("tokentempo.metering.ANNOUNCED", ())
         self._no_periods.start()
+        # Nor the real settings of Claude Code, which say how long the logs are kept.
+        self._no_real_settings = mock.patch("tokentempo.usagehours._settings_file",
+                                            return_value=Path(self._tmp.name) / "claude-settings.json")
+        self._no_real_settings.start()
 
     def tearDown(self) -> None:
+        self._no_real_settings.stop()
         self._no_periods.stop()
         self._no_real_logs.stop()
         if self._old is None:

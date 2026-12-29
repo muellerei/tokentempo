@@ -69,6 +69,13 @@ Every Claude Code session reports the values from its own last answer. A session
 - Starts the [cold start](../GLOSSARY.md#cold-start) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
 - Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, and again when the list of [announced periods](forecast.md#announced-periods) in use changes (an update or the setting `announced_periods`), after every run except "waiting". The file counts only for the list it was computed with. An error or a run of over 5 seconds does not hold up the collector.
 
+## Usage per hour
+
+The same reader again: after every collector run, also after "waiting", `usagehours.py` adds the hours since the last
+success to `history.sqlite3`, at most once per hour. The first run goes back as far as the logs do, at most 400 days.
+A token count that is not a number between 0 and 10⁹ leaves out its response, for every reader of the logs. Stored
+fields and retention: [privacy.md](privacy.md#usage-per-hour).
+
 ## Costs per feature and role (`costs`)
 
 The same source as the cold start: the session logs, through `sessionlogs.unique_usage` (period, weighting with

@@ -6,7 +6,9 @@ window started. Idle periods therefore produce no rows at all.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 import time
 from contextlib import closing
 from pathlib import Path
@@ -36,17 +38,39 @@ CREATE INDEX IF NOT EXISTS idx_samples_window_time ON samples (window, observed_
 Sample = Tuple[int, float, int]  # (observed_at, used_pct, resets_at)
 
 
+def _keep_private(path: Path) -> None:
+    """The history holds project and branch names: readable by its user only.
+
+    SQLite gives its journal the mode of the database.
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        # O_EXCL: closing a descriptor of an existing database would drop the locks of this process on it.
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+        return
+    if mode != 0o600:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass  # a file of another owner: the hooks still have to work
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    def _connect(self) -> sqlite3.Connection:
+    def connect(self) -> sqlite3.Connection:
+        _keep_private(self._path)
         conn = sqlite3.connect(str(self._path), timeout=5)
         conn.executescript(SCHEMA)
         return conn
 
     def last_sample(self, window: str) -> Optional[Sample]:
-        with closing(self._connect()) as conn:
+        with closing(self.connect()) as conn:
             row = conn.execute(
                 "SELECT observed_at, used_pct, resets_at FROM samples "
                 "WHERE window = ? ORDER BY observed_at DESC, id DESC LIMIT 1",
@@ -66,7 +90,7 @@ class Store:
     def record(self, snapshot: Snapshot) -> int:
         """Store all changed windows of a snapshot; return the number of rows written."""
         written = 0
-        with closing(self._connect()) as conn, conn:
+        with closing(self.connect()) as conn, conn:
             for window in snapshot.windows.values():
                 row = conn.execute(
                     "SELECT observed_at, used_pct, resets_at FROM samples "
@@ -88,7 +112,7 @@ class Store:
         return written
 
     def samples(self, window: str, since: int = 0) -> List[Sample]:
-        with closing(self._connect()) as conn:
+        with closing(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT observed_at, used_pct, resets_at FROM samples "
                 "WHERE window = ? AND observed_at >= ? ORDER BY observed_at, id",

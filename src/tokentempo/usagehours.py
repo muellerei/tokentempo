@@ -1,0 +1,324 @@
+"""Keeps per hour what the tokens of the session logs were used for, in ``history.sqlite3``.
+
+Claude Code deletes its logs after a while; what is not kept here is missing from every later evaluation.
+Only counters and names are stored, raw and unweighted, never message text, prompts, tool input or session ids.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import stat
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
+
+from . import locking, paths, sessionlogs
+from .jsonio import read_json, safe_text, write_json_atomic
+from .sessionlogs import unique_usage
+from .store import RETENTION_DAYS, Store
+
+HOUR = 3600
+BACKLOG_LIMIT = 24 * HOUR  # a longer one takes minutes to read, which only a run without a time limit may do
+NAME_LIMIT = 512
+TEMP_FOLDER = "(temp)"
+GIT_FILE_LIMIT = 4096
+_WORKTREE_LINE = re.compile(r"gitdir: (.+)/\.git/worktrees/[^/]+/?\s*$")
+
+TEXT_COLUMNS = ("cwd", "project", "branch", "model", "effort", "speed", "agent", "skill", "mcp", "entrypoint")
+_COLUMNS = ("hour", "cwd", "project", "branch", "model", "sidechain", "effort", "speed", "agent", "skill", "mcp",
+            "entrypoint", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
+            "thinking_tokens", "responses")
+# Ten times the weighted sum, so that the comparison stays in whole numbers.
+_WEIGHT_SQL = "10 * (input_tokens + output_tokens + cache_creation_tokens) + cache_read_tokens"
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS usage_hours (
+    {", ".join(f"{c} INTEGER" for c in _COLUMNS)}
+);
+CREATE INDEX IF NOT EXISTS idx_usage_hours_hour ON usage_hours (hour);
+CREATE TABLE IF NOT EXISTS names (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS plans (observed_at INTEGER NOT NULL, plan TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS harvest (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    last_success  INTEGER NOT NULL,
+    complete_from INTEGER NOT NULL
+);
+"""
+
+# (hour, cwd, branch, model, sidechain, effort, speed, agent, skill, mcp, entrypoint)
+Key = Tuple[object, ...]
+Sums = Dict[Key, List[int]]
+
+
+class Places(NamedTuple):
+    """The only folders whose content is looked at; a hanging network drive elsewhere would stop the run."""
+
+    home: str
+    temps: Tuple[str, ...]
+
+
+def local_places() -> Places:
+    home = os.path.normpath(str(Path.home()))
+    temp = tempfile.gettempdir()
+    temps = {"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", temp, os.path.realpath(temp)}
+    return Places(home, tuple(sorted(t for t in temps if os.path.isabs(t) and not _within(home, t))))
+
+
+def _settings_file() -> Path:
+    return paths.claude_dir() / "settings.json"
+
+
+def harvest(now: float, backlog: bool, plan: Optional[str] = None, full: bool = False,
+            roots: Optional[List[Path]] = None, places: Optional[Places] = None) -> str:
+    """Add what the session logs show since the last success; ``full`` reads everything again.
+
+    Returns "ok", "fresh" (already done this hour), "pending" (too far behind and no ``backlog``),
+    "busy" (another run holds a lock) or "failed" (noted in ``collector.json``); it never raises.
+    """
+    try:
+        outcome = _run(now, backlog, plan, full, roots, places or local_places())
+    except Exception as exc:  # noqa: BLE001 - keeping the history must never stop its caller
+        print(f"tokentempo: could not keep the usage per hour: {safe_text(exc)}", file=sys.stderr)
+        _note(safe_text(exc))
+        return "failed"
+    if outcome == "ok":
+        _note(None)
+    return outcome
+
+
+def _note(error: Optional[str]) -> None:
+    """Set or remove only the error in ``collector.json``, read afresh so that a concurrent run loses nothing."""
+    try:
+        state = read_json(paths.collector_state_file(), default={})
+        state = state if isinstance(state, dict) else {}
+        if error is None:
+            if state.pop("bootstrap_error", None) is None:
+                return
+        else:
+            state["bootstrap_error"] = _encodable(error)
+        write_json_atomic(paths.collector_state_file(), state)
+    except OSError:
+        pass
+
+
+def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Optional[List[Path]],
+         places: Places) -> str:
+    with locking.exclusive(paths.usage_lock_file()) as held:
+        if not held:
+            return "busy"
+        with closing(_open()) as conn:
+            row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
+            last, complete = row if row else (None, None)
+            if last is not None and not full and last // HOUR == int(now) // HOUR:
+                return "fresh"
+            if not backlog and (last is None or now - last > BACKLOG_LIMIT):
+                return "pending"
+            bound = _ceil_hour(now - RETENTION_DAYS * 86400)
+            if last is None or full:
+                read_from = replace_from = bound
+            else:
+                # One hour earlier: a response written on several lines may cross into the next hour.
+                read_from = max(last // HOUR * HOUR - HOUR, bound)
+                replace_from = max(last // HOUR * HOUR, bound)
+            stored = {r[0] for r in conn.execute(
+                "SELECT text FROM names WHERE id IN (SELECT project FROM usage_hours)")}
+            sums = _read(roots if roots is not None else sessionlogs.log_roots(), read_from, replace_from, now)
+            rows = _with_projects(sums, stored, places)
+            complete = _complete_from(rows, last, complete, now)
+            with locking.exclusive(paths.changes_lock_file()) as held_changes:
+                if not held_changes:
+                    return "busy"
+                _write(conn, rows, plan, int(now), complete)
+    return "ok"
+
+
+def _open() -> sqlite3.Connection:
+    conn = Store(paths.database_file()).connect()
+    conn.isolation_level = None  # the one transaction below is begun and ended by hand
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def _ceil_hour(ts: float) -> int:
+    return -(int(-ts) // HOUR) * HOUR
+
+
+def _encodable(text: str) -> str:
+    """Lone surrogates, which neither SQLite nor the file system takes, become ``?``."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _read(roots: List[Path], read_from: int, replace_from: int, now: float) -> Sums:
+    # Sorted: of two copies of a response the same one counts in every run.
+    files = sorted(sessionlogs.iter_log_files(roots, read_from))
+    sums: Sums = {}
+    for entry in unique_usage(files, read_from, now):
+        hour = entry.ts // HOUR * HOUR
+        if hour < replace_from:
+            continue
+        texts = (entry.project, entry.branch, entry.model, entry.effort, entry.speed, entry.agent, entry.skill,
+                 entry.mcp_server, entry.entrypoint)
+        cwd, branch, model, effort, speed, agent, skill, mcp, entrypoint = (
+            None if t is None else _encodable(t) for t in texts)
+        key = (hour, cwd, branch, model, int(entry.sidechain), effort, speed, agent, skill, mcp, entrypoint)
+        total = sums.setdefault(key, [0] * 6)
+        for i, value in enumerate(entry.tokens[k] for k in sessionlogs.TOKEN_FIELDS):
+            total[i] += value
+        total[4] += entry.thinking
+        total[5] += 1
+    return sums
+
+
+# ---------------------------------------------------------------- projects
+
+def _within(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def _main_repo(folder: str, info: os.stat_result) -> str:
+    """For a worktree the repository it belongs to, else the folder itself (also a submodule)."""
+    if not stat.S_ISREG(info.st_mode):
+        return folder
+    try:
+        with open(os.path.join(folder, ".git"), "rb") as handle:
+            lines = handle.read(GIT_FILE_LIMIT).decode("utf-8", "replace").splitlines()
+    except OSError:
+        return folder  # macOS may refuse background processes the content of a file
+    match = _WORKTREE_LINE.match(lines[0]) if lines else None
+    if match is None or "\0" in match.group(1):
+        return folder
+    return _encodable(os.path.normpath(os.path.join(folder, match.group(1))))
+
+
+def _repository(folder: str, places: Places) -> Optional[str]:
+    """The nearest folder upwards with ``.git``, without leaving the home and temp folders."""
+    while any(_within(folder, root) for root in (places.home, *places.temps)):
+        try:
+            info = os.stat(os.path.join(folder, ".git"))
+        except (OSError, ValueError):
+            pass
+        else:
+            return folder if stat.S_ISDIR(info.st_mode) else _main_repo(folder, info)
+        if folder == os.path.dirname(folder):
+            break
+        folder = os.path.dirname(folder)
+    return None
+
+
+def _hidden_in_home(folder: str, home: str) -> Optional[str]:
+    if folder == home or not _within(folder, home):
+        return None
+    first = folder[len(home.rstrip("/")) + 1:].split("/")[0]
+    return os.path.join(home, first) if first.startswith(".") else None
+
+
+def _projects(cwds: Iterable[str], stored: Set[str], places: Places) -> Dict[str, Tuple[str, str]]:
+    """For every working directory what is stored as folder and as project."""
+    found: Dict[str, str] = {}
+    gone: List[str] = []
+    norms = {cwd: os.path.normpath(cwd) for cwd in cwds}
+    for cwd, folder in norms.items():
+        if not os.path.isabs(folder) or not any(_within(folder, r) for r in (places.home, *places.temps)):
+            found[cwd] = cwd
+        elif os.path.isdir(folder):
+            found[cwd] = _repository(folder, places) or _hidden_in_home(folder, places.home) or cwd
+        else:
+            gone.append(cwd)
+    # Deleted folders last, so that every project of this run is known to them, whatever was read first.
+    # Home contains nearly everything, so it takes in no deleted folder.
+    known = [p for p in {*found.values(), *stored} if p != TEMP_FOLDER and not _within(places.home, p)]
+    for cwd in gone:
+        folder = norms[cwd]
+        around = [p for p in known if _within(folder, p) or folder.startswith(p + ".worktrees/")]
+        found[cwd] = max(around, key=len) if around else _hidden_in_home(folder, places.home) or cwd
+
+    def public(path: str) -> str:
+        # Temp paths carry session ids.
+        return TEMP_FOLDER if any(_within(os.path.normpath(path), t) for t in places.temps) else path
+
+    return {cwd: (public(cwd), public(project)) for cwd, project in found.items()}
+
+
+def _with_projects(sums: Sums, stored: Set[str], places: Places) -> Sums:
+    """The sums keyed as the columns are stored, with the project beside the folder and names cut short."""
+    projects = _projects(dict.fromkeys(key[1] for key in sums if key[1] is not None), stored, places)
+    rows: Sums = {}
+    for (hour, cwd, *rest), values in sums.items():
+        folder, project = projects[cwd] if cwd is not None else (None, None)
+        key = tuple(v[:NAME_LIMIT] if isinstance(v, str) else v for v in (hour, folder, project, *rest))
+        total = rows.setdefault(key, [0] * len(values))
+        for i, value in enumerate(values):
+            total[i] += value
+    return rows
+
+
+# ---------------------------------------------------------------- writing
+
+def _complete_from(rows: Sums, last: Optional[int], complete: Optional[int], now: float) -> int:
+    """The first hour from which on all logs were certainly still there."""
+    days = sessionlogs.configured_retention_days(read_json(_settings_file()))
+    if days is None:
+        days = sessionlogs.CLAUDE_CODE_RETENTION_DAYS
+    kept_since = _ceil_hour(now - days * 86400)
+    if last is None:
+        first = min((key[0] for key in rows), default=int(now) // HOUR * HOUR)
+        return max(first, kept_since)
+    return kept_since if now - last > days * 86400 else complete
+
+
+def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, complete: int) -> None:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _replace_hours(conn, rows)
+        if plan:
+            name = _encodable(plan)[:NAME_LIMIT]
+            previous = conn.execute("SELECT plan FROM plans ORDER BY observed_at DESC, rowid DESC LIMIT 1").fetchone()
+            if previous is None or previous[0] != name:
+                conn.execute("INSERT INTO plans (observed_at, plan) VALUES (?, ?)", (now, name))
+        _prune(conn, now)
+        conn.execute("INSERT OR REPLACE INTO harvest (id, last_success, complete_from) VALUES (1, ?, ?)",
+                     (now, complete))
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _replace_hours(conn: sqlite3.Connection, rows: Sums) -> None:
+    """Replace an hour as a whole, and only if it has not shrunk: its logs may be deleted in the meantime.
+
+    Not the larger value per row: one response can be in two logs with different branches and would count twice.
+    """
+    hours: Dict[int, List[Tuple[Key, List[int]]]] = {}
+    for key, values in rows.items():
+        hours.setdefault(key[0], []).append((key, values))
+    ids: Dict[str, int] = {}
+
+    def number(text: object) -> object:
+        if not isinstance(text, str):
+            return text
+        if text not in ids:
+            conn.execute("INSERT OR IGNORE INTO names (text) VALUES (?)", (text,))
+            ids[text] = conn.execute("SELECT id FROM names WHERE text = ?", (text,)).fetchone()[0]
+        return ids[text]
+
+    insert = f"INSERT INTO usage_hours ({', '.join(_COLUMNS)}) VALUES ({', '.join('?' * len(_COLUMNS))})"
+    for hour, found in hours.items():
+        old = conn.execute(f"SELECT COALESCE(SUM({_WEIGHT_SQL}), 0) FROM usage_hours WHERE hour = ?",
+                           (hour,)).fetchone()[0]
+        if sum(10 * (v[0] + v[1] + v[2]) + v[3] for _, v in found) < old:
+            continue
+        conn.execute("DELETE FROM usage_hours WHERE hour = ?", (hour,))
+        conn.executemany(insert, [[number(v) for v in key] + values for key, values in found])
+
+
+def _prune(conn: sqlite3.Connection, now: int) -> None:
+    cutoff = now - RETENTION_DAYS * 86400
+    conn.execute("DELETE FROM usage_hours WHERE hour < ?", (cutoff,))
+    conn.execute("DELETE FROM plans WHERE observed_at < ?", (cutoff,))
+    used = " UNION ".join(f"SELECT {c} FROM usage_hours WHERE {c} IS NOT NULL" for c in TEXT_COLUMNS)
+    conn.execute(f"DELETE FROM names WHERE id NOT IN ({used})")

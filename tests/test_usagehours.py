@@ -1,0 +1,402 @@
+"""Usage per hour kept from the session logs: counting, retention, projects, what is never stored."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from helpers import DAY, SECRET, TempHomeTestCase, response
+from tokentempo import locking, paths, usagehours
+from tokentempo.model import Snapshot, Window
+from tokentempo.store import Store
+
+NOW = 1795600000.0  # 2026-11-24
+HOUR = 3600
+H = (int(NOW) // HOUR - 10) * HOUR  # a full hour ten hours ago
+
+TEXT_COLUMNS = ("cwd", "project", "branch", "model", "effort", "speed", "agent", "skill", "mcp", "entrypoint")
+NUMBER_COLUMNS = ("input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
+                  "thinking_tokens", "responses")
+
+
+class HarvestTestCase(TempHomeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._work = tempfile.TemporaryDirectory()
+        base = Path(self._work.name).resolve()
+        self.root = base / "logs"
+        self.home = base / "home"
+        self.temp = base / "temp"
+        for folder in (self.root, self.home, self.temp):
+            folder.mkdir()
+        self.places = usagehours.Places(str(self.home), (str(self.temp),))
+
+    def tearDown(self) -> None:
+        self._work.cleanup()
+        super().tearDown()
+
+    def log(self, name: str, *records: object, append: bool = False) -> Path:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a" if append else "w", encoding="utf-8") as handle:
+            handle.writelines(json.dumps(record) + "\n" for record in records)
+        return path
+
+    def harvest(self, now: float = NOW, backlog: bool = True, **kw: object) -> str:
+        return usagehours.harvest(now, backlog=backlog, roots=[self.root], places=self.places, **kw)
+
+    def query(self, sql: str) -> list:
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn:
+            return conn.execute(sql).fetchall()
+
+    def rows(self) -> list:
+        texts = ", ".join(f"(SELECT text FROM names WHERE id = {c}) AS {c}" for c in TEXT_COLUMNS)
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn:
+            conn.row_factory = sqlite3.Row
+            found = conn.execute(f"SELECT hour, sidechain, {texts}, {', '.join(NUMBER_COLUMNS)} FROM usage_hours "
+                                 "ORDER BY hour").fetchall()
+        return [dict(row) for row in found]
+
+    def per_hour(self) -> dict:
+        sums: dict = {}
+        for row in self.rows():
+            total = sums.setdefault(row["hour"], [0] * len(NUMBER_COLUMNS))
+            for i, column in enumerate(NUMBER_COLUMNS):
+                total[i] += row[column]
+        return sums
+
+
+def one(count: int = 1) -> list:
+    """The sums of `count` responses with the usage of the helpers."""
+    return [10 * count, 5 * count, 20 * count, 100 * count, 0, count]
+
+
+def rec(ts: float, msg_id: str, **kw: object) -> dict:
+    return response(ts, msg_id, "claude-opus-5-5", **kw)
+
+
+class CountingTests(HarvestTestCase):
+    def test_sums_per_hour_and_kind_each_response_once(self) -> None:
+        self.log("p/s.jsonl", rec(H + 10, "a"), rec(H + 11, "a"), rec(H + 20, "b"), rec(H + HOUR, "c"))
+        self.assertEqual(self.harvest(), "ok")
+        self.assertEqual(self.per_hour(), {H: one(2), H + HOUR: one()})
+        before = self.rows()
+        self.assertEqual(self.harvest(NOW + HOUR), "ok")
+        self.assertEqual(self.rows(), before)
+
+    def test_all_fields_of_a_response_are_kept(self) -> None:
+        record = rec(H, "a", sidechain=True, cwd="/srv/x")
+        record.update(effort="high", attributionAgent="bauer", attributionSkill="tdd",
+                      attributionMcpServer="qmd", entrypoint="cli")
+        record["message"]["usage"] = dict(record["message"]["usage"], speed="fast",
+                                          output_tokens_details={"thinking_tokens": 3})
+        self.log("p/s.jsonl", record)
+        self.harvest()
+        self.assertEqual(self.rows(), [dict(
+            hour=H, sidechain=1, cwd="/srv/x", project="/srv/x", branch="feat-a", model="claude-opus-5-5",
+            effort="high", speed="fast", agent="bauer", skill="tdd", mcp="qmd", entrypoint="cli",
+            input_tokens=10, output_tokens=5, cache_creation_tokens=20, cache_read_tokens=100,
+            thinking_tokens=3, responses=1)])
+
+    def test_missing_or_non_text_fields_are_null(self) -> None:
+        record = rec(H, "a", branch=None)
+        record.update(effort=3, entrypoint=["x"])
+        del record["cwd"]
+        self.log("p/s.jsonl", record)
+        self.harvest()
+        row = self.rows()[0]
+        self.assertEqual([row[c] for c in ("cwd", "project", "branch", "effort", "entrypoint")], [None] * 5)
+
+    def test_one_response_in_two_logs_counts_once_in_either_read_order(self) -> None:
+        for names in (("p/a.jsonl", "p/b.jsonl"), ("p/b.jsonl", "p/a.jsonl")):
+            with self.subTest(first=names[0]):
+                self.log(names[0], rec(H, "a", branch="one"))
+                self.log(names[1], rec(H, "a", branch="two"))
+                for step in range(3):
+                    self.harvest(NOW + step * HOUR, full=True)
+                    self.assertEqual(self.per_hour(), {H: one()})
+
+    def test_response_across_two_hours_with_a_run_between(self) -> None:
+        for second_run in (H + HOUR + 60, H + 2 * HOUR + 60):
+            with self.subTest(second_run=second_run):
+                if paths.database_file().exists():
+                    paths.database_file().unlink()
+                self.log("p/s.jsonl", rec(H + HOUR - 5, "a"))
+                self.harvest(second_run - HOUR)
+                self.log("p/s.jsonl", rec(H + HOUR + 5, "a"), append=True)
+                self.harvest(second_run)
+                self.assertEqual(self.per_hour(), {H: one()})
+
+    def test_the_hour_of_the_last_success_is_replaced_and_completed(self) -> None:
+        self.log("p/s.jsonl", rec(H + 1, "a"))
+        self.harvest(H + 60)
+        self.log("p/s.jsonl", rec(H + 120, "b"), append=True)
+        self.harvest(H + HOUR + 60)
+        self.assertEqual(self.per_hour(), {H: one(2)})
+
+
+class NumberTests(HarvestTestCase):
+    def test_bad_token_counts_leave_out_the_response_only(self) -> None:
+        records = []
+        for i, bad in enumerate((float("inf"), float("nan"), -1, 10 ** 9 + 1, 10 ** 400)):
+            record = rec(H, f"bad{i}")
+            record["message"]["usage"] = dict(record["message"]["usage"], input_tokens=bad)
+            records.append(record)
+        thinking = rec(H, "think")
+        thinking["message"]["usage"] = dict(thinking["message"]["usage"],
+                                            output_tokens_details={"thinking_tokens": float("inf")})
+        late = rec(H, "time")
+        late["timestamp"] = float("inf")
+        self.log("p/s.jsonl", *records, thinking, late, ["usage"], rec(H, "good"), rec(NOW + HOUR, "future"))
+        self.assertEqual(self.harvest(), "ok")
+        self.assertEqual(self.per_hour(), {H: one()})
+
+
+class KeepTests(HarvestTestCase):
+    def test_deleted_logs_shrink_no_hour(self) -> None:
+        log = self.log("p/s.jsonl", rec(H, "a"), rec(H + HOUR, "b"))
+        other = self.log("p/t.jsonl", rec(H + HOUR, "c"))
+        self.harvest(H + HOUR + 60)
+        kept = self.per_hour()
+        other.unlink()
+        self.harvest(H + 2 * HOUR)
+        self.assertEqual(self.per_hour(), kept)
+        log.unlink()
+        self.harvest(H + 3 * HOUR, full=True)
+        self.assertEqual(self.per_hour(), kept)
+
+    def test_rows_older_than_the_retention_are_dropped(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 399 * DAY, "young"))
+        self.harvest(NOW - 2 * DAY)
+        self.log("p/t.jsonl", rec(NOW - 399 * DAY + 3 * DAY, "younger"))
+        self.harvest(NOW - 2 * DAY + HOUR, full=True)
+        self.assertEqual(sum(v[-1] for v in self.per_hour().values()), 2)
+        self.harvest(NOW + 2 * DAY)  # the first response is now 401 days old
+        self.assertEqual(sum(v[-1] for v in self.per_hour().values()), 1)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM names WHERE text = 'feat-a'"), [(1,)])
+
+    def test_names_no_row_uses_are_dropped(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 399 * DAY, "old", branch="gone-branch"))
+        self.harvest(NOW - 2 * DAY)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM names"), [(3,)])
+        self.harvest(NOW + 2 * DAY)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM names"), [(0,)])
+
+    def test_the_first_run_reads_400_days_back(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 401 * DAY, "old"), rec(NOW - 399 * DAY, "young"))
+        self.harvest()
+        self.assertEqual(sum(v[-1] for v in self.per_hour().values()), 1)
+
+
+class RunTests(HarvestTestCase):
+    def test_fresh_pending_and_busy(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        self.assertEqual(self.harvest(H + 60, backlog=False), "pending")  # nothing kept yet
+        self.assertEqual(self.harvest(H + 60), "ok")
+        self.assertEqual(self.harvest(H + 120), "fresh")
+        self.assertEqual(self.harvest(H + 60 + DAY + 1, backlog=False), "pending")
+        self.assertEqual(self.harvest(H + 60 + DAY, backlog=False), "ok")
+
+    def test_a_held_lock_ends_the_run_at_once_and_writes_nothing(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        for lock in (paths.usage_lock_file(), paths.changes_lock_file()):
+            with self.subTest(lock=lock.name), locking.exclusive(lock), \
+                    mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+                self.assertEqual(self.harvest(), "busy")
+                if paths.database_file().exists():
+                    self.assertEqual(self.rows(), [])
+                    self.assertEqual(self.query("SELECT * FROM harvest"), [])
+
+    def test_a_failure_is_noted_and_removed_by_the_next_success(self) -> None:
+        paths.collector_state_file().write_text(json.dumps({"interval": 900}))
+        with mock.patch.object(usagehours, "unique_usage", side_effect=RuntimeError("broken")):
+            self.assertEqual(self.harvest(), "failed")
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state, {"interval": 900, "bootstrap_error": "broken"})
+        self.assertEqual(self.harvest(), "ok")
+        self.assertEqual(json.loads(paths.collector_state_file().read_text()), {"interval": 900})
+
+    def test_complete_from(self) -> None:
+        def complete_from() -> int:
+            return self.query("SELECT complete_from FROM harvest")[0][0]
+
+        def full_hour(ts: float) -> int:
+            return -(int(-ts) // HOUR) * HOUR
+
+        self.log("p/s.jsonl", rec(NOW - 100 * DAY, "old"))
+        self.harvest()
+        self.assertEqual(complete_from(), full_hour(NOW - 30 * DAY))
+        self.harvest(NOW + 30 * DAY)  # as long as the logs are kept: nothing was lost
+        self.assertEqual(complete_from(), full_hour(NOW - 30 * DAY))
+        self.harvest(NOW + 61 * DAY)
+        self.assertEqual(complete_from(), full_hour(NOW + 31 * DAY))
+
+    def test_complete_from_follows_the_logs_and_the_setting(self) -> None:
+        usagehours._settings_file().write_text(json.dumps({"cleanupPeriodDays": 200}))
+        self.log("p/s.jsonl", rec(NOW - 100 * DAY, "old"))
+        self.harvest()
+        self.assertEqual(self.query("SELECT complete_from FROM harvest"), [(int(NOW - 100 * DAY) // HOUR * HOUR,)])
+
+    def test_a_new_plan_adds_one_row_an_unknown_one_none(self) -> None:
+        for step, plan in enumerate((None, "Max 5x", "Max 5x", None, "Max 20x", "Max 20x")):
+            self.harvest(NOW + step * HOUR, plan=plan)
+        self.assertEqual(self.query("SELECT plan, observed_at FROM plans ORDER BY observed_at"),
+                         [("Max 5x", int(NOW) + HOUR), ("Max 20x", int(NOW) + 4 * HOUR)])
+
+
+class ProjectTests(HarvestTestCase):
+    def folder(self, *parts: str) -> Path:
+        path = self.home.joinpath(*parts)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def projects(self, *cwds: object) -> list:
+        self.log("p/s.jsonl", *[rec(H + i, f"m{i}", cwd=str(cwd)) for i, cwd in enumerate(cwds)])
+        self.assertEqual(self.harvest(full=True), "ok")
+        found = {row["cwd"]: row["project"] for row in self.rows()}
+        return [found[str(cwd)] for cwd in cwds]
+
+    def test_subfolder_worktree_and_deleted_worktree_are_one_project(self) -> None:
+        repo = self.folder("code", "app")
+        self.folder("code", "app", ".git", "worktrees", "wt")
+        sub = self.folder("code", "app", "src", "deep")
+        worktree = self.folder("code", "wt")
+        (worktree / ".git").write_text(f"gitdir: {repo}/.git/worktrees/wt\n")
+        relative = self.folder("code", "rel")
+        (relative / ".git").write_text("gitdir: ../app/.git/worktrees/rel\n")
+        gone = (self.home / "code" / "app.worktrees" / "old", repo / ".claude" / "worktrees" / "old")
+        cwds = [*gone, sub, worktree, relative]
+        for order in (cwds, cwds[::-1]):
+            self.assertEqual(self.projects(*order), [str(repo)] * len(cwds))
+
+    def test_a_deleted_folder_joins_a_project_stored_earlier(self) -> None:
+        repo = self.folder("code", "app")
+        self.folder("code", "app", ".git")
+        self.projects(repo)
+        gone = self.home / "code" / "app.worktrees" / "old"
+        self.log("p/s.jsonl", rec(H + 5, "n", cwd=str(gone)))
+        self.harvest(full=True)
+        self.assertEqual({row["project"] for row in self.rows()}, {str(repo)})
+
+    def test_neighbours_stay_apart_and_other_folders_stay_themselves(self) -> None:
+        for name in ("one", "two"):
+            self.folder("code", name, ".git")
+        plain = self.folder("code", "plain")
+        module = self.folder("code", "one", "sub")
+        (module / ".git").write_text("gitdir: ../.git/modules/sub\n")
+        self.assertEqual(self.projects(self.home / "code" / "one", self.home / "code" / "two", plain, module),
+                         [str(self.home / "code" / "one"), str(self.home / "code" / "two"), str(plain), str(module)])
+
+    def test_hidden_folder_in_home_and_home_is_no_container(self) -> None:
+        hidden = self.folder(".tool", "inner")
+        gone = self.home / "nowhere"
+        self.assertEqual(self.projects(hidden, self.home, gone),
+                         [str(self.home / ".tool"), str(self.home), str(gone)])
+
+    def test_temp_folders_share_one_entry(self) -> None:
+        repo = self.folder("code", "app")
+        self.folder("code", "app", ".git")
+        scratch = self.temp / "session-1234" / "scratch"
+        scratch.mkdir(parents=True)
+        (self.temp / "session-1234" / "clone" / ".git").mkdir(parents=True)
+        wt = self.temp / "session-1234" / "wt"
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {repo}/.git/worktrees/wt\n")
+        self.log("p/s.jsonl", rec(H, "a", cwd=str(scratch)), rec(H + 1, "b", cwd=str(self.temp / "session-1234" / "clone")),
+                 rec(H + 2, "c", cwd=str(wt), branch="w"))
+        self.harvest()
+        self.assertEqual({(r["cwd"], r["project"], r["responses"]) for r in self.rows()},
+                         {("(temp)", "(temp)", 2), ("(temp)", str(repo), 1)})
+
+    def test_an_unreadable_git_file_is_no_error(self) -> None:
+        folder = self.folder("code", "locked")
+        (folder / ".git").write_text("gitdir: /x/.git/worktrees/y\n")
+        (folder / ".git").chmod(0)
+        self.assertEqual(self.projects(folder), [str(folder)])
+
+    def test_folders_outside_home_and_temp_are_not_touched(self) -> None:
+        outside = "/Volumes/share/repo"
+        seen = []
+        real = os.stat
+
+        def spy(path, *args, **kw):
+            seen.append(str(path))
+            return real(path, *args, **kw)
+
+        with mock.patch("os.stat", spy):
+            self.assertEqual(self.projects(outside), [outside])
+        self.assertEqual([p for p in seen if p.startswith("/Volumes")], [])
+
+
+class NeverStoredTests(HarvestTestCase):
+    def test_no_message_text_and_no_session_id_reach_the_file(self) -> None:
+        session = "0f1e2d3c-sessionid"
+        scratch = self.temp / "claude" / session / "scratchpad"
+        scratch.mkdir(parents=True)
+        (scratch / "repo" / ".git").mkdir(parents=True)
+        records = [rec(H, "a", cwd=str(scratch)), rec(H + 1, "b", cwd=str(scratch / "repo")),
+                   rec(H + 2, "c", cwd=str(scratch / "gone"))]
+        for record in records:
+            record["sessionId"] = session
+            record["message"]["content"] = [{"type": "tool_use", "input": {"command": SECRET}}]
+        self.log(f"p/{session}.jsonl", *records)
+        self.harvest()
+        data = paths.database_file().read_bytes()
+        self.assertNotIn(SECRET.encode(), data)
+        self.assertNotIn(session.encode(), data)
+
+    def test_lone_surrogate_and_long_names(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a", branch="x\ud800y", cwd=str(self.home / "a\ud800")),
+                 rec(H, "b", branch="b" * 600))
+        self.assertEqual(self.harvest(), "ok")
+        self.assertEqual({row["branch"] for row in self.rows()}, {"x?y", "b" * 512})
+
+    def test_hostile_names_survive_storing_and_reading(self) -> None:
+        name = "<img src=x onerror=alert(1)>\u202e'; DROP TABLE names; --"
+        self.log("p/s.jsonl", rec(H, "a", branch=name, cwd="/srv/" + name))
+        self.harvest()
+        self.assertEqual((self.rows()[0]["branch"], self.rows()[0]["project"]), (name, "/srv/" + name))
+
+
+class StatuslineTests(HarvestTestCase):
+    def test_a_statusline_that_stores_during_the_transaction_loses_nothing(self) -> None:
+        store = Store(paths.database_file())
+        now = int(time.time())
+        snapshot = Snapshot(now, "statusline", {"seven_day": Window("seven_day", 42.0, now + DAY)})
+        done: dict = {}
+
+        def record() -> None:
+            started = time.monotonic()
+            done["written"] = store.record(snapshot)
+            done["seconds"] = time.monotonic() - started
+
+        thread = threading.Thread(target=record)
+        real = usagehours._prune
+
+        def during(conn, now):
+            thread.start()
+            thread.join(0.2)
+            done["waited"] = thread.is_alive()
+            real(conn, now)
+
+        self.log("p/s.jsonl", rec(H, "a"))
+        with mock.patch.object(usagehours, "_prune", during):
+            self.assertEqual(self.harvest(), "ok")
+        thread.join(5)
+        self.assertTrue(done["waited"])
+        self.assertEqual(done["written"], 1)
+        self.assertLess(done["seconds"], 0.5)
+        self.assertEqual([s[1] for s in store.samples("seven_day")], [42.0])
+        self.assertEqual(self.per_hour(), {H: one()})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -53,6 +53,16 @@ def database_file() -> Path:
     return data_dir() / "history.sqlite3"
 
 
+def usage_lock_file() -> Path:
+    """Held while the session logs are read into the usage per hour."""
+    return data_dir() / "usage.lock"
+
+
+def changes_lock_file() -> Path:
+    """Held while the usage per hour is written."""
+    return data_dir() / "changes.lock"
+
+
 def session_history_file() -> Path:
     """Hourly activity rebuilt from Claude Code session logs (cold start)."""
     return data_dir() / "session_history.json"

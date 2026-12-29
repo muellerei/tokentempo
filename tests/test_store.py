@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 import unittest
 
 from helpers import TempHomeTestCase
@@ -22,6 +23,14 @@ class StoreTests(TempHomeTestCase):
         self.assertEqual(store.record(snap(5, 11.0, resets=2_000_000_030)), 0)  # jitter
         self.assertEqual(store.record(snap(6, 11.0, resets=2_000_604_800)), 1)  # new window
         self.assertEqual(len(store.samples("seven_day")), 3)
+
+    def test_the_database_is_private_new_and_existing(self) -> None:
+        store = Store(paths.database_file())
+        store.record(snap(1, 10.0))
+        self.assertEqual(stat.S_IMODE(paths.database_file().stat().st_mode), 0o600)
+        paths.database_file().chmod(0o644)
+        store.samples("seven_day")
+        self.assertEqual(stat.S_IMODE(paths.database_file().stat().st_mode), 0o600)
 
 
 if __name__ == "__main__":

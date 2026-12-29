@@ -3,7 +3,7 @@
 ## Principles
 
 - **Everything stays local.** tokentempo sends no data anywhere, has no analytics and no account.
-- **No content.** From the Claude Code histories only timestamps, token counts, model ID, git branch (`gitBranch`), the marker for subagents (`isSidechain`) and the working directory (`cwd`) are read, never message text. Next to subagent transcripts only `agentType` and `toolUseId` are read from `meta.json`, never the task text (`description`). From `guard-log.jsonl` `costs` reads only `toolUseId`, type, requested family, level and factor. `tokentempo costs` prints only sums and stores nothing. `tokentempo doctor` only reads: from `settings.json` the entries for `hooks.PreToolUse`, `permissions.allow` and `statusLine`, from `~/.claude.json` only whether `mcpServers.tokentempo` (user or project) exists (nothing else, the file contains foreign data), from `guard-log.jsonl` only `ts`, plus the existence of the skill link, `install.json` and the version in the app's `Info.plist`; it prints none of these contents and writes nothing (at most it creates, like every command, the empty data folder). What is stored are hourly sums and shares per model family.
+- **No content.** From the Claude Code histories only timestamps, token counts, model ID, git branch (`gitBranch`), the marker for subagents (`isSidechain`), the working directory (`cwd`) and the further counters and labels listed under [Usage per hour](#usage-per-hour) are read, never message text. Next to subagent transcripts only `agentType` and `toolUseId` are read from `meta.json`, never the task text (`description`). From `guard-log.jsonl` `costs` reads only `toolUseId`, type, requested family, level and factor. `tokentempo costs` prints only sums and stores nothing. `tokentempo doctor` only reads: from `settings.json` the entries for `hooks.PreToolUse`, `permissions.allow` and `statusLine`, from `~/.claude.json` only whether `mcpServers.tokentempo` (user or project) exists (nothing else, the file contains foreign data), from `guard-log.jsonl` only `ts`, plus the existence of the skill link, `install.json` and the version in the app's `Info.plist`; it prints none of these contents and writes nothing (at most it creates, like every command, the empty data folder). What the collector stores are hourly sums, including the [usage per hour](#usage-per-hour), and shares per model family.
 - **MCP tools pass on project paths.** `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). The window is 14 days unless the agent passes `days` (up to 3650). The server is registered only on request (`tokentempo setup --mcp`, or by hand); `setup` does not register it otherwise and says what it hands out when it does. If the server was registered with `--scope user`, this applies to every Claude Code session, also in projects that should not see each other.
 - **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `collect --force`, `config api_fallback`, `config language`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
 - **No credentials stored.** The Claude Code token is read only if the usage endpoint is explicitly switched on, and is never refreshed or stored.
@@ -11,7 +11,7 @@
 
 ## Thrifty
 
-- History (SQLite) only on a change (≥ 0.5 points or a new window), kept for 400 days.
+- The history of the percentages (SQLite) only on a change (≥ 0.5 points or a new window), kept for 400 days; the usage per hour beside it, also 400 days.
 - Statusline file only on a change or every 5 minutes.
 - The collector queries only when needed, with a growing pause; nothing while the Mac is unused.
 
@@ -20,7 +20,8 @@
 | File | Contents |
 |---|---|
 | `state.json` | last state of the limits |
-| `history.sqlite3` | history (time, window, percent, reset, source) |
+| `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included; readable by your user only (`0600`) |
+| `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `session_history.json` | hourly activity sums from the Claude Code histories |
 | `collector.json` | state of the collector (beat, last run, errors, day, announced periods and outcome of the benchmark run) |
 | `benchmark.json` | error of the forecast rules per day and week, coverage, jump share, the announced periods of the shipped list it was computed with: numbers only, no fields from the logs, no personal data |
@@ -33,6 +34,44 @@
 | `logs/collector.log` | output of the collector |
 | `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |
 | `app/`, `bin/tokentempo`, `setup.lock` | the copy of the core, the wrapper that starts it, the lock that keeps two runs of `setup` apart |
+
+## Usage per hour
+
+Claude Code deletes its session logs after a while (30 days by default). So that a later evaluation still has the
+past, `tokentempo collect` keeps in `history.sqlite3`, **for 400 days**, what the tokens of each hour were used for.
+Older rows are dropped, and so is every name no row uses any more.
+
+One row per hour (UTC) and combination of:
+
+| Field | From the session log |
+|---|---|
+| folder | `cwd`; every folder in the system's temp area is stored as `(temp)`, because those paths carry session IDs |
+| project | the repository around the folder (`.git`, for a worktree its main repository), else the folder itself |
+| branch | `gitBranch` |
+| model | full model ID |
+| main session or subagent | `isSidechain` or the path `subagents/` |
+| effort | `effort` |
+| speed | `usage.speed` |
+| agent role | `attributionAgent` |
+| skill | `attributionSkill` |
+| MCP server | `attributionMcpServer` |
+| entry point | `entrypoint` |
+
+With it the sums of input, output, cache-creation and cache-read tokens and of thinking tokens
+(`output_tokens_details.thinking_tokens`), and the number of responses. A field the log does not have stays empty,
+names are cut after 512 characters.
+
+Beside it: the subscription plan with the time it changed (known only with the usage endpoint switched on; the
+Keychain is not read for this), the time of the last successful run and the first hour from which on all logs were
+still there.
+
+**Never stored:** messages, prompts, tool input, session IDs.
+
+To find the project, tokentempo looks for `.git` in folders inside your home and temp folders, and reads at most
+4 KB of a `.git` file (a worktree names its repository there). Folders elsewhere, such as network drives, are not
+looked at.
+
+`tokentempo teardown --purge` deletes all of it with the data folder.
 
 ## Files of the Mac app
 
@@ -51,9 +90,10 @@ Deleting: `tokentempo teardown` (`./uninstall.sh` in the clone) asks the app to 
   6.6 s for 14 days. The MCP server does not answer other requests in that time.
 - A rejected or failed agent start counts as running for up to 60 s, because the guard writes the log before the
   start and there is then no `meta.json` for it.
-- A line in the session logs with `Infinity` as a token count or timestamp aborts the cost report, also the
-  "Costs" section of the app. Claude Code does not write such values; the cold start reads the same
-  logs and would have the same limit.
 - The cache files listed in `shared_caches` are read without checking owner or permissions. If one of them lies in a
   folder every account can write to, such as `/tmp`, another account on the same Mac can create it while it is
   missing and feed wrong values into the display, the history and `budget.json`. List only files in your own folders.
+- The names of the usage per hour lie readable in `history.sqlite3` for every program that runs as you, like the
+  session logs themselves, only for longer.
+- macOS may refuse a background process the content of a file under `~/Documents`. A worktree there then counts as a
+  project of its own.

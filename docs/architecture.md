@@ -87,6 +87,17 @@ At the first start there is no history yet, so the [cold start](../GLOSSARY.md#c
 logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token counts and builds a rough weekly rhythm from them
 (`session_history.json`). Message content is never read.
 
+### Usage per hour
+
+After its other work, however that ended, `collect` adds to `history.sqlite3` what the tokens of each hour were used
+for (`usagehours.py`, fields: [privacy.md](privacy.md#usage-per-hour)). The percentages and `budget.json` are stored
+before, because reading the logs can take minutes. It reads from one hour before the hour of the last success, since a
+response written on several lines can cross into the next hour, and replaces an hour only as a whole and only if it
+has not shrunk, so deleted logs take nothing away. A run does nothing if the last success was in the same hour, and
+`collect --force` (the app, with a time limit) leaves a backlog of more than 24 hours to the LaunchAgent. All logs are
+read first, then one transaction writes, so the statusline does not wait. An error is noted as `bootstrap_error` in
+`collector.json` until the next success. Nothing shows these rows yet; forecast and displays do not use them.
+
 ### Forecast
 
 `forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
@@ -190,7 +201,8 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | File in the data folder | Contents |
 |---|---|
 | `state.json` | last known state of the limits |
-| `history.sqlite3` | history, changes only |
+| `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
+| `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | hourly rhythm from the session logs |
 | `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
@@ -225,12 +237,13 @@ Outside the data folder the Mac app creates only:
 |---|---|
 | `paths.py` | data folder (`TOKENTEMPO_HOME` for tests) and file paths |
 | `jsonio.py` | read JSON and JSONL, write JSON atomically |
-| `locking.py` | exclusive file lock with a short wait (`budget.json`, `guard-log.jsonl`) |
+| `locking.py` | exclusive file lock with a short wait (`budget.json`, `guard-log.jsonl`, usage per hour) |
 | `config.py` | settings with safe defaults and range checks |
 | `model.py` | `Window`, `Snapshot` |
 | `sources.py` | statusline JSON, credentials, usage endpoint |
-| `store.py` | SQLite history, writes only changes |
-| `sessionlogs.py` | reader of the session logs (time, token counts, model, branch, subagent, project; never content), cold start |
+| `store.py` | SQLite history, writes only changes; keeps the database private |
+| `sessionlogs.py` | reader of the session logs (time, token counts and metadata; never content), cold start |
+| `usagehours.py` | usage per hour from the same reader: projects, replacing of hours, retention |
 | `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
 | `guard.py` | guard for subagents (PreToolUse hook): effective model, running subagents, decision |
 | `mcp.py` | read-only MCP server on stdio (JSON-RPC with the standard library) over the same functions as the commands |

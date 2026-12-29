@@ -19,10 +19,7 @@ from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
 from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
-from .sessionlogs import HISTORY_WEEKS
-
-# Claude Code deletes session logs not active for `cleanupPeriodDays`; without the setting after this many days.
-CLAUDE_CODE_RETENTION_DAYS = 30
+from .sessionlogs import CLAUDE_CODE_RETENTION_DAYS, HISTORY_WEEKS, configured_retention_days
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
@@ -245,11 +242,9 @@ def check_install(ctx: Context) -> Dict[str, Any]:
 
 def check_retention(ctx: Context) -> Dict[str, Any]:
     """Does Claude Code keep the session logs as long as the cold start reads them?"""
-    days = (ctx.settings or {}).get("cleanupPeriodDays")
+    days = configured_retention_days(ctx.settings)
     needed = HISTORY_WEEKS * 7
-    # Anything but a whole number of days (text, bool, negative) is as good as no entry: Claude Code then uses its
-    # default, which is also what the finding says.
-    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+    if days is None:
         return _result("retention", "missing", days=CLAUDE_CODE_RETENTION_DAYS,
                        weeks=CLAUDE_CODE_RETENTION_DAYS // 7, history=HISTORY_WEEKS, needed=needed)
     if days < needed:

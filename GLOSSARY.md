@@ -49,10 +49,17 @@ The folder `setup` takes the installed core from: the clone, or Homebrew's `opt/
 The command Claude Code runs after each answer. tokentempo registers itself there, receives the limits in its input, and may append a warning segment to the line.
 
 <a id="collector"></a>**collector**:
-The background run (`collect`, started by launchd) that fills the snapshot when the statusline is silent, rebuilds the rhythm from session logs, and runs the **benchmark** once a day. Its state is `collector.json`.
+The background run (`collect`, started by launchd) that fills the snapshot when the statusline is silent, rebuilds the rhythm from session logs, runs the **benchmark** once a day and keeps the **usage per hour**. Its state is `collector.json`.
 
 <a id="session-logs"></a>**session logs**:
-Claude Code's own transcript files. tokentempo reads only timestamps, token counts, model, branch, working directory and the subagent role, never message text.
+Claude Code's own transcript files. tokentempo reads only timestamps, token counts and metadata such as model, branch, working directory and the subagent role, never message text.
+
+<a id="usage-per-hour"></a>**usage per hour**:
+What the tokens of each hour were used for, kept from the session logs for 400 days in `history.sqlite3`: raw token sums and responses per folder, project, branch, model and further labels (table `usage_hours`). It is not weighted and not yet shown anywhere.
+_Avoid_: hourly history, harvest (the run that fills it), session history (that is `session_history.json`)
+
+<a id="project"></a>**project**:
+In the usage per hour, the repository a working directory belongs to: the nearest folder upwards with `.git`, for a worktree its main repository, else the folder itself. The cost report still groups by working directory.
 
 ## Forecast
 

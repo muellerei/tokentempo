@@ -1,7 +1,7 @@
 """Reader for Claude Code session logs, and the cold start built on it.
 
-Only timestamps, token counts, model, git branch, sidechain flag and working
-directory are taken from the logs; message contents are never stored or analysed.
+Only timestamps, token counts and metadata (the fields of ``UsageEntry``) are taken
+from the logs; message contents are never stored or analysed.
 The cold start rebuilds an hourly weighting of activity, used as an early guess of
 the weekly rhythm until enough real usage weeks are recorded.
 """
@@ -22,6 +22,19 @@ HISTORY_WEEKS = 12
 SYNTHETIC_MODEL = "<synthetic>"
 # Cache reads are much cheaper than fresh input or output tokens.
 CACHE_READ_WEIGHT = 0.1
+# Claude Code deletes session logs not active for `cleanupPeriodDays`; without the setting after this many days.
+CLAUDE_CODE_RETENTION_DAYS = 30
+# Beyond this a token count is broken input, not usage.
+MAX_TOKENS = 10 ** 9
+
+
+def configured_retention_days(settings: object) -> Optional[int]:
+    """``cleanupPeriodDays`` of Claude Code's settings, None where Claude Code uses its default."""
+    days = settings.get("cleanupPeriodDays") if isinstance(settings, dict) else None
+    # Anything but a whole number of days (text, bool, negative) is as good as no entry.
+    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+        return None
+    return days
 
 
 def log_roots() -> List[Path]:
@@ -53,14 +66,25 @@ class UsageEntry(NamedTuple):
     project: Optional[str]      # cwd of the session
     tokens: Dict[str, int]      # raw sums per token kind
     path: Optional[Path] = None  # the log file the entry came from (subagent role lookup)
+    effort: Optional[str] = None
+    speed: Optional[str] = None  # usage.speed, "fast" in fast mode
+    agent: Optional[str] = None  # attributionAgent
+    skill: Optional[str] = None  # attributionSkill
+    mcp_server: Optional[str] = None  # attributionMcpServer
+    entrypoint: Optional[str] = None
+    thinking: int = 0  # thinking tokens, already part of the output tokens
 
 
-def _raw_tokens(usage: Dict[str, object]) -> Dict[str, int]:
-    result = {}
-    for key in TOKEN_FIELDS:
-        value = usage.get(key)
-        result[key] = int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
-    return result
+def _count(value: object) -> Optional[int]:
+    """A token count: 0 where the log has none, None for a number no response can have."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return 0
+    return int(value) if 0 <= value <= MAX_TOKENS else None  # also refuses NaN and Infinity
+
+
+def _raw_tokens(usage: Dict[str, object]) -> Optional[Dict[str, int]]:
+    result = {key: _count(usage.get(key)) for key in TOKEN_FIELDS}
+    return None if None in result.values() else result
 
 
 def _weight(tokens: Dict[str, int]) -> float:
@@ -85,14 +109,24 @@ def iter_usage(path: Path) -> Iterable[UsageEntry]:
                 continue
             message = record.get("message") if isinstance(record, dict) else None
             usage = message.get("usage") if isinstance(message, dict) else None
-            ts = parse_timestamp(record.get("timestamp"))
-            if not isinstance(usage, dict) or ts is None:
+            if not isinstance(usage, dict):
+                continue
+            try:
+                ts = parse_timestamp(record.get("timestamp"))
+            except (OverflowError, ValueError):  # Infinity or NaN as a time
                 continue
             key = f"{message.get('id')}:{record.get('requestId')}" if message.get("id") else None
             tokens = _raw_tokens(usage)
+            details = usage.get("output_tokens_details")
+            thinking = _count(details.get("thinking_tokens") if isinstance(details, dict) else None)
+            if ts is None or tokens is None or thinking is None:
+                continue
             yield UsageEntry(key, ts, _weight(tokens), nonempty_str(message.get("model")), nonempty_str(record.get("gitBranch")),
                              record.get("isSidechain") is True or in_subagents, nonempty_str(record.get("cwd")), tokens,
-                             path)
+                             path, *(nonempty_str(value) for value in (
+                                 record.get("effort"), usage.get("speed"), record.get("attributionAgent"),
+                                 record.get("attributionSkill"), record.get("attributionMcpServer"),
+                                 record.get("entrypoint"))), thinking)
 
 
 def iter_log_files(roots: List[Path], since: float) -> Iterable[Path]:

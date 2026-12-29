@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
-from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths
+from . import (__version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths,
+               usagehours)
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import (HISTORY_DAYS, announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
@@ -263,6 +264,8 @@ def _core_root() -> Path:
 def collect(force: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Run one collector cycle (started by launchd every 15 minutes).
 
+    The usage per hour is kept last, however the cycle ends: it can take minutes.
+    A forced run has a caller with a time limit and leaves a long backlog to the background.
     Returns a short description of what happened (for logs and tests).
     """
     config = config or load_config()
@@ -270,79 +273,93 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     state: Dict[str, object] = read_json(paths.collector_state_file(), default={}) or {}
     for key in RETIRED_STATE_KEYS:
         state.pop(key, None)
-    base = config.poll_base_minutes * 60
-    interval = float(state.get("interval", base) or base)
 
-    def finish(outcome: str, next_interval: float) -> str:
-        next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
-        state.update(interval=next_interval, next_poll_at=current + next_interval,
-                     last_run=current, last_outcome=outcome)
-        write_json_atomic(paths.collector_state_file(), state)
-        _update_budget(load_snapshot(), current, config)
-        _run_bench(state, current, config=config)
-        return outcome
+    def poll() -> str:
+        base = config.poll_base_minutes * 60
+        interval = float(state.get("interval", base) or base)
+
+        def finish(outcome: str, next_interval: float) -> str:
+            next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
+            state.update(interval=next_interval, next_poll_at=current + next_interval,
+                         last_run=current, last_outcome=outcome)
+            write_json_atomic(paths.collector_state_file(), state)
+            _update_budget(load_snapshot(), current, config)
+            _run_bench(state, current, config=config)
+            return outcome
+
+        try:
+            bootstrap(now=current)
+        except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
+            state["bootstrap_error"] = str(exc)
+        # Before the "waiting" return, so it runs in every 15-minute cycle.
+        try:
+            from . import installer  # late: the statusline path does not need it
+
+            installer.sync_fallback_copy(installer.layout(), _core_root())
+        except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
+            print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
+        if not force and current < float(state.get("next_poll_at", 0) or 0):
+            return "waiting"
+
+        # Source order (see docs/data-sources.md):
+        #   1. statusline rate_limits (pushed by the hook, local)
+        #   2. shared caches of other local tools (local file read, no request)
+        #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
+        #   4. last known value, shown with its age
+        # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
+        snapshot = load_snapshot()
+        max_age = config.stale_after_minutes * 60
+        shared = read_shared_cache(config.shared_caches, current, max_age)
+        if shared is not None:
+            if snapshot is not None:
+                shared.plan = snapshot.plan
+            merged = merge_monotonic(snapshot, shared, current)
+            if snapshot is None or merged.observed_at > snapshot.observed_at:
+                if not _same_values(snapshot, merged):
+                    store().record(merged)
+                save_snapshot(merged, snapshot)
+                snapshot = merged
+        fresh_data = bool(snapshot and current - snapshot.observed_at < max_age)
+        crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
+        if fresh_data and not crosscheck:
+            return finish("fresh-shared-cache" if shared is not None else "fresh", base)
+        if not config.api_fallback:
+            return finish("stale-no-fallback", base)
+        if not force:
+            idle = mac_idle_seconds()
+            if idle is not None and idle > config.idle_pause_minutes * 60:
+                return finish("idle", interval)
+
+        # Fallback (opt-in): the undocumented OAuth usage endpoint.
+        credentials = read_credentials()
+        if not credentials:
+            return finish("no-credentials", interval * 2)
+        try:
+            fresh = fetch_usage(credentials, now=current)
+        except RateLimitedError:
+            return finish("rate-limited", max(interval * 2, 3600))
+        except SourceError as exc:
+            state["last_error"] = str(exc)
+            return finish("error", interval * 2)
+
+        fresh.plan = plan_label(credentials)
+        fresh = merge_monotonic(snapshot, fresh, current)
+        changed = not _same_values(snapshot, fresh)
+        save_snapshot(fresh, snapshot)
+        store().record(fresh)
+        return finish("changed" if changed else "unchanged", base if changed else interval * 2)
+
+    def harvest() -> None:
+        snapshot = load_snapshot()
+        usagehours.harvest(current, backlog=not force, plan=snapshot.plan if snapshot else None)
 
     try:
-        bootstrap(now=current)
-    except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
-        state["bootstrap_error"] = str(exc)
-    # Before the "waiting" return, so it runs in every 15-minute cycle.
-    try:
-        from . import installer  # late: the statusline path does not need it
-
-        installer.sync_fallback_copy(installer.layout(), _core_root())
-    except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
-        print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
-    if not force and current < float(state.get("next_poll_at", 0) or 0):
-        return "waiting"
-
-    # Source order (see docs/data-sources.md):
-    #   1. statusline rate_limits (pushed by the hook, local)
-    #   2. shared caches of other local tools (local file read, no request)
-    #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
-    #   4. last known value, shown with its age
-    # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
-    snapshot = load_snapshot()
-    max_age = config.stale_after_minutes * 60
-    shared = read_shared_cache(config.shared_caches, current, max_age)
-    if shared is not None:
-        if snapshot is not None:
-            shared.plan = snapshot.plan
-        merged = merge_monotonic(snapshot, shared, current)
-        if snapshot is None or merged.observed_at > snapshot.observed_at:
-            if not _same_values(snapshot, merged):
-                store().record(merged)
-            save_snapshot(merged, snapshot)
-            snapshot = merged
-    fresh_data = bool(snapshot and current - snapshot.observed_at < max_age)
-    crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
-    if fresh_data and not crosscheck:
-        return finish("fresh-shared-cache" if shared is not None else "fresh", base)
-    if not config.api_fallback:
-        return finish("stale-no-fallback", base)
-    if not force:
-        idle = mac_idle_seconds()
-        if idle is not None and idle > config.idle_pause_minutes * 60:
-            return finish("idle", interval)
-
-    # Fallback (opt-in): the undocumented OAuth usage endpoint.
-    credentials = read_credentials()
-    if not credentials:
-        return finish("no-credentials", interval * 2)
-    try:
-        fresh = fetch_usage(credentials, now=current)
-    except RateLimitedError:
-        return finish("rate-limited", max(interval * 2, 3600))
-    except SourceError as exc:
-        state["last_error"] = str(exc)
-        return finish("error", interval * 2)
-
-    fresh.plan = plan_label(credentials)
-    fresh = merge_monotonic(snapshot, fresh, current)
-    changed = not _same_values(snapshot, fresh)
-    save_snapshot(fresh, snapshot)
-    store().record(fresh)
-    return finish("changed" if changed else "unchanged", base if changed else interval * 2)
+        outcome = poll()
+    except Exception:
+        harvest()
+        raise
+    harvest()
+    return outcome
 
 
 # ---------------------------------------------------------------- forecasts

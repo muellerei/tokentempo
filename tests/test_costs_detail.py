@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, WEEK, TempHomeTestCase, response
+from helpers import DAY, WEEK, TempHomeTestCase, remember_claude_dir, response
 
 from test_changes import T0, week_samples
 from test_costs import write_lines, write_meta
@@ -378,6 +378,121 @@ class PreviousWeekTests(LogsTestCase):
     def test_a_failing_report_gives_nothing(self) -> None:
         with mock.patch("tokentempo.costs.report_periods", side_effect=OSError("unreadable")):
             self.assertEqual(self.pair(), (None, None))
+
+
+class CacheSourceTests(LogsTestCase):
+    """A cache entry counts for the log folders it was computed from, and only for those."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.period = (int(self.now - 3 * DAY), int(self.now))
+        self.other = Path(self._tmp.name) / "drive"
+        write_lines(self.other / "proj" / "s2.jsonl",
+                    [response(self.now - 5 * DAY, "d1", "claude-opus-5-5", branch="on-drive", cwd="/work/myapp")])
+        self.roots = [self.root]
+        patcher = mock.patch("tokentempo.sessionlogs.log_roots", side_effect=lambda: list(self.roots))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def previous_branches(self) -> set:
+        return {row["feature"] for row in app.costs_detail(self.now, self.period)[1]["features"]}
+
+    def saved(self) -> dict:
+        return json.loads(paths.costs_cache_file().read_text())
+
+    def test_the_entries_name_the_resolved_folders_sorted(self) -> None:
+        link = Path(self._tmp.name) / "a-link"
+        link.symlink_to(self.other, target_is_directory=True)
+        self.roots = [self.root, link]
+        current, previous = app.costs_detail(self.now, self.period)
+        expected = sorted([str(self.root.resolve()), str(self.other.resolve())])
+        self.assertEqual([self.saved()[slot]["roots"] for slot in ("current", "previous")], [expected, expected])
+        self.assertNotIn("roots", current)
+        self.assertNotIn("roots", previous)
+
+    def test_the_same_folders_in_another_order_use_the_cache(self) -> None:
+        self.roots = [self.root, self.other]
+        app.costs_detail(self.now, self.period)
+        self.roots = [self.other, self.root]
+        with mock.patch("tokentempo.costs.report_periods", side_effect=AssertionError("read the logs again")):
+            app.costs_detail(self.now + 60, self.period)
+
+    def test_a_folder_that_was_missing_counts_when_it_is_back(self) -> None:
+        self.assertNotIn("on-drive", self.previous_branches())
+        self.roots = [self.root, self.other]
+        self.assertIn("on-drive", self.previous_branches())
+
+    def test_a_folder_that_is_gone_no_longer_counts(self) -> None:
+        self.roots = [self.root, self.other]
+        self.assertIn("on-drive", self.previous_branches())
+        self.roots = [self.root]
+        self.assertNotIn("on-drive", self.previous_branches())
+
+    def test_an_entry_without_the_folders_is_computed_once_more(self) -> None:
+        app.costs_detail(self.now, self.period)
+        saved = self.saved()
+        for slot in ("current", "previous"):
+            del saved[slot]["roots"]
+        paths.costs_cache_file().write_text(json.dumps(saved))
+        with mock.patch("tokentempo.costs.report_periods", wraps=costs.report_periods) as spy:
+            app.costs_detail(self.now + 60, self.period)
+            app.costs_detail(self.now + 120, self.period)
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(len(spy.call_args.args[0]), 2)
+
+    def test_folders_that_change_while_reading_are_shown_but_not_saved(self) -> None:
+        self.roots = [self.root, self.other]
+        real = costs.report_periods
+
+        def unplug(*args, **kwargs):
+            reports = real(*args, **kwargs)
+            self.roots = [self.root]
+            return reports
+
+        with mock.patch("tokentempo.costs.report_periods", side_effect=unplug):
+            current, previous = app.costs_detail(self.now, self.period)
+        self.assertIsNotNone(current)
+        self.assertIsNotNone(previous)
+        self.assertFalse(paths.costs_cache_file().exists())
+
+    def lock(self, folder: Path) -> None:
+        folder.chmod(0)  # still there, as for a background process macOS refuses an external drive
+        self.addCleanup(folder.chmod, 0o755)
+
+    def test_a_folder_that_may_not_be_listed_is_left_out_until_it_can(self) -> None:
+        remember_claude_dir(str(self.other))
+        self.roots = [self.root, self.other]
+        self.lock(self.other)
+        self.assertNotIn("on-drive", self.previous_branches())
+        self.assertEqual(self.saved()["previous"]["roots"], [str(self.root.resolve())])
+        with mock.patch("tokentempo.costs.report_periods", side_effect=AssertionError("read the logs again")):
+            self.assertNotIn("on-drive", self.previous_branches())
+        self.other.chmod(0o755)
+        self.assertIn("on-drive", self.previous_branches())
+
+    def test_a_folder_locked_or_unlocked_while_reading_gives_nothing_to_keep(self) -> None:
+        self.roots = [self.root, self.other]
+        real = costs.report_periods
+        for before, during in ((0o755, 0), (0, 0o755)):
+            def change(*args, **kwargs):
+                reports = real(*args, **kwargs)
+                self.other.chmod(during)
+                return reports
+
+            with self.subTest(before=before, during=during), \
+                    mock.patch("tokentempo.costs.report_periods", side_effect=change):
+                self.other.chmod(before)
+                self.addCleanup(self.other.chmod, 0o755)
+                self.assertIsNotNone(app.costs_detail(self.now, self.period)[1])
+                self.assertFalse(paths.costs_cache_file().exists())
+
+    def test_a_folder_name_with_bytes_that_are_no_text_is_cached(self) -> None:
+        self.roots = [self.root, Path(self._tmp.name) / "drive-\udcff"]
+        # macOS takes no such name, so the folder cannot be made; it counts as one that can be listed.
+        with mock.patch("tokentempo.paths.listable", return_value=True):
+            self.assertIsNotNone(app.costs_detail(self.now, self.period)[1])
+            with mock.patch("tokentempo.costs.report_periods", side_effect=AssertionError("read the logs again")):
+                self.assertIsNotNone(app.costs_detail(self.now + 60, self.period)[1])
 
 
 class ProjectsTests(TempHomeTestCase):

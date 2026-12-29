@@ -524,12 +524,6 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     lines.append(Line("wrapper", _done(dry_run, "write") if wrapper_new else "unchanged", str(lay.wrapper),
                       detail_first=True))
     lines.append(Line("record", status, str(lay.record), detail_first=True))
-    if folder != noted and not dry_run:
-        # It keeps the week before for good, so it would go on showing the sums of the old folder.
-        try:
-            lay.costs_cache.unlink(missing_ok=True)
-        except OSError as exc:
-            lines.append(Line("cost cache", "warning", safe_text(exc)))
     if options.core_only:
         return lines
     on_disk = previous if status == "unchanged" else copy.deepcopy(record)

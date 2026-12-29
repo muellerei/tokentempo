@@ -2341,28 +2341,6 @@ class RememberedFolderTest(InstallerTestCase):
         self.assertEqual((result.code, self.statuses(result)["mcp"]), (0, "ok"))
         self.assertEqual(seen, [("remove", None)])
 
-    def cache(self) -> Path:
-        path = self.lay.data / "costs-cache.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{}")
-        return path
-
-    def test_a_changed_folder_drops_the_cost_cache(self) -> None:
-        self.without_variable()
-        cache = self.cache()
-        self.without_variable()
-        self.assertTrue(cache.exists())
-        self.with_variable(self.cc, dry_run=True)
-        self.assertTrue(cache.exists())
-        self.with_variable(self.cc, core_only=True)
-        self.assertFalse(cache.exists())
-        cache = self.cache()
-        self.with_variable(self.cc)
-        self.without_variable()
-        self.assertTrue(cache.exists())
-        self.with_variable(self.root / "two")
-        self.assertFalse(cache.exists())
-
 
 class ForeignCollectorTest(InstallerTestCase):
     """A job under the collector's label that another installation loaded is left alone."""

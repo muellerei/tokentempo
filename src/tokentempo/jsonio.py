@@ -19,6 +19,11 @@ def safe_text(value: Any) -> str:
     return _UNSAFE_TEXT.sub("?", str(value))
 
 
+def encodable(text: str) -> str:
+    """Lone surrogates (bytes of a file name that are no text), which neither UTF-8 nor SQLite takes, become ``?``."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def read_json(path: Path, default: Any = None) -> Any:
     """Read a JSON file; return ``default`` if it is missing or invalid."""
     try:

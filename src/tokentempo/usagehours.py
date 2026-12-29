@@ -23,7 +23,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tu
 from . import changes, historycopy, locking, metering, ownentries, paths, sessionlogs
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS
-from .jsonio import read_json, safe_text, write_json_atomic
+from .jsonio import encodable, read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY
 from .sessionlogs import unique_usage
 from .store import RETENTION_DAYS, Store, has_table, open_read_only
@@ -117,7 +117,7 @@ def _note(error: Optional[str]) -> None:
             if state.pop("bootstrap_error", None) is None:
                 return
         else:
-            state["bootstrap_error"] = _encodable(error)
+            state["bootstrap_error"] = encodable(error)
         write_json_atomic(paths.collector_state_file(), state)
     except OSError:
         pass
@@ -136,7 +136,7 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
             row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
             last, complete = row if row else (None, None)
             roots = roots if roots is not None else sessionlogs.log_roots()
-            resolved = {_encodable(str(root.resolve())) for root in roots}
+            resolved = {encodable(str(root.resolve())) for root in roots}
             # A folder the last success did not read may hold usage of any time, so everything is read again.
             added = last is not None and bool(
                 resolved - {r[0] for r in conn.execute("SELECT path FROM harvest_roots")})
@@ -221,11 +221,6 @@ def _ceil_hour(ts: float) -> int:
     return -(int(-ts) // HOUR) * HOUR
 
 
-def _encodable(text: str) -> str:
-    """Lone surrogates, which neither SQLite nor the file system takes, become ``?``."""
-    return text.encode("utf-8", "replace").decode("utf-8")
-
-
 def _read(roots: List[Path], read_from: int, replace_from: int, now: float) -> Sums:
     # Sorted: of two copies of a response the same one counts in every run.
     files = sorted(sessionlogs.iter_log_files(roots, read_from))
@@ -237,7 +232,7 @@ def _read(roots: List[Path], read_from: int, replace_from: int, now: float) -> S
         texts = (entry.project, entry.branch, entry.model, entry.effort, entry.speed, entry.agent, entry.skill,
                  entry.mcp_server, entry.entrypoint)
         cwd, branch, model, effort, speed, agent, skill, mcp, entrypoint = (
-            None if t is None else _encodable(t) for t in texts)
+            None if t is None else encodable(t) for t in texts)
         key = (hour, cwd, branch, model, int(entry.sidechain), effort, speed, agent, skill, mcp, entrypoint)
         total = sums.setdefault(key, [0] * 6)
         for i, value in enumerate(entry.tokens[k] for k in sessionlogs.TOKEN_FIELDS):
@@ -265,7 +260,7 @@ def _main_repo(folder: str, info: os.stat_result) -> str:
     match = _WORKTREE_LINE.match(lines[0]) if lines else None
     if match is None or "\0" in match.group(1):
         return folder
-    return _encodable(os.path.normpath(os.path.join(folder, match.group(1))))
+    return encodable(os.path.normpath(os.path.join(folder, match.group(1))))
 
 
 def _repository(folder: str, places: Places) -> Optional[str]:
@@ -365,7 +360,7 @@ def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, 
             rows = _without_names(rows)
         _replace_hours(conn, rows)
         if plan:
-            name = _encodable(plan)[:NAME_LIMIT]
+            name = encodable(plan)[:NAME_LIMIT]
             previous = conn.execute("SELECT plan FROM plans ORDER BY observed_at DESC, rowid DESC LIMIT 1").fetchone()
             if previous is None or previous[0] != name:
                 conn.execute("INSERT INTO plans (observed_at, plan) VALUES (?, ?)", (now, name))

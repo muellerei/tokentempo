@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
-               locking, metering, ownentries, paths, usagehours)
+               locking, metering, ownentries, paths, sessionlogs, usagehours)
 from .config import LANGUAGE_VALUES, Config, ConfigError, load_config, parse_setting, read_raw_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
                         store)
 from .i18n import STATUS_SYMBOLS, Translator, detect_language
-from .jsonio import read_json, safe_text, write_json_atomic
+from .jsonio import encodable, read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
@@ -488,11 +488,19 @@ _COSTS_FIELDS = {"main", "subagent", "features", "roles", "total_weighted", "win
                  "features_omitted_weighted", "roles_omitted_weighted"}  # an entry without the last two has 5 rows: rebuilt
 
 
-def _cached_costs(saved: object, slot: str, key: Optional[float], now: float,
+def _resolved_folders(roots: List[Path]) -> List[str]:
+    """The log folders that can be listed right now, as a cache entry names them: the others add nothing to a report,
+    and it is computed again when one comes back. Encodable, or the file could not be written."""
+    return sorted(encodable(str(root.resolve())) for root in roots if paths.listable(root))
+
+
+def _cached_costs(saved: object, slot: str, key: Optional[float], folders: List[str], now: float,
                   max_age: Optional[float]) -> Optional[Dict[str, Any]]:
-    """The cached entry (`saved_at`, `since`, `data`) of ``slot`` if it is for the start ``key``, not future-dated, not older than ``max_age``."""
+    """The cached entry (`saved_at`, `since`, `roots`, `data`) of ``slot`` if it is for the start ``key`` and the log
+    ``folders``, not future-dated, not older than ``max_age``."""
     entry = saved.get(slot) if isinstance(saved, dict) else None
     if not (isinstance(entry, dict) and "since" in entry and entry["since"] == key
+            and entry.get("roots") == folders
             and isinstance(entry.get("saved_at"), (int, float)) and isinstance(entry.get("data"), dict)):
         return None
     age = now - entry["saved_at"]
@@ -524,15 +532,20 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
     `costs --json` (project, branch, role, tokens), no message text. The current report is valid for 15 minutes and
     only for the same start, so that after a reset the sums of the old week do not stay under the new heading; the
     rolling 7 days have no fixed start and are keyed by `null`. The previous week is complete and stays valid as
-    long as its start is the same. What is missing is read in one pass over the logs, from the earliest start of
-    the missing reports; if only the current one is, that is the current week alone. A missing, damaged,
-    future-dated or old-form cache (no `current` entry) is rebuilt; a failing rebuild gives no report.
+    long as its start is the same. An entry also names the resolved log folders that could be listed and counts for
+    those only; nothing is saved if they changed while the logs were read, the report is only shown then. What is
+    missing is read in one pass over the logs, from the earliest start of the missing reports; if only the current one
+    is, that is the current week alone. A missing, damaged, future-dated or old-form cache (no `current` entry) is
+    rebuilt; a failing rebuild gives no report.
     """
     span, previous_span, basis = detail_spans(now, period)
     keys = {"current": None if period is None else period[0], "previous": previous_span[0] if previous_span else None}
     saved = read_json(paths.costs_cache_file(), default=None)
-    entries = {"current": _cached_costs(saved, "current", keys["current"], now, COSTS_CACHE_SECONDS),
-               "previous": _cached_costs(saved, "previous", keys["previous"], now, None) if previous_span else None}
+    roots = sessionlogs.log_roots()
+    folders = _resolved_folders(roots)
+    entries = {"current": _cached_costs(saved, "current", keys["current"], folders, now, COSTS_CACHE_SECONDS),
+               "previous": (_cached_costs(saved, "previous", keys["previous"], folders, now, None)
+                            if previous_span else None)}
     rebuild = []
     for slot, wanted in (("current", span), ("previous", previous_span)):
         if wanted is None or entries[slot] is not None:
@@ -544,12 +557,13 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
         rebuild.append((slot, wanted))
     if rebuild:
         try:
-            reports = costs.report_periods([wanted for _, wanted in rebuild], now=now)
+            reports = costs.report_periods([wanted for _, wanted in rebuild], now=now, roots=roots)
             for (slot, wanted), data in zip(rebuild, reports):
                 data = _detail_report(data)
                 data.update({"until": int(wanted[1]), "basis": basis})
-                entries[slot] = {"saved_at": int(now), "since": keys[slot], "data": data}
-            write_json_atomic(paths.costs_cache_file(), entries)
+                entries[slot] = {"saved_at": int(now), "since": keys[slot], "roots": folders, "data": data}
+            if _resolved_folders(sessionlogs.log_roots()) == folders:
+                write_json_atomic(paths.costs_cache_file(), entries)
         except (OSError, ValueError):
             return None, None
     current, previous = entries["current"], entries["previous"]

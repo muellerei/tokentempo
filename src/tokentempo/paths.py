@@ -76,6 +76,15 @@ def _list(folder: Path) -> None:
         next(entries, None)
 
 
+def listable(folder: Path) -> bool:
+    """Whether the entries of a folder can be listed; macOS may refuse that although the folder is there."""
+    try:
+        _list(folder)
+    except OSError:
+        return False
+    return True
+
+
 def reachable(folder: Path) -> bool:
     """Whether a configuration folder, and its ``projects`` where there is one, can be listed.
 

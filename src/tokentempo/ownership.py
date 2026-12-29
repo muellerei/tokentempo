@@ -42,10 +42,6 @@ class Layout:
         return self.data / "install.json"
 
     @property
-    def costs_cache(self) -> Path:
-        return self.data / "costs-cache.json"
-
-    @property
     def lock(self) -> Path:
         return self.data / "setup.lock"
 

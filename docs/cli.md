@@ -528,8 +528,11 @@ are the same two reports over the week before: `[week.starts_at − 7 d, week.st
 its sections "Costs" and "Guard", with the same sums (project path, branch, role, model family, tokens, no message text). The
 current cost report lives for 15 minutes in `costs-cache.json`, keyed by `since`: it is valid only for the same `since`, so a reset
 does not leave sums of the old week under the new period. The previous week is complete and stays valid as long as its `since`
-is the same, without an expiry; when only the current report has expired, only its period is read. A cache of an older form
-(one entry without `current` and `previous`, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
+is the same, without an expiry; when only the current report has expired, only its period is read. Each entry also names the
+[session log folders](#claude-codes-folder) it was read from (resolved, those that can be listed) and counts for those only,
+so a folder that appears, disappears or can be listed again rebuilds both reports. If these folders change while the logs
+are read, the report is shown but not saved. A cache of an older form
+(one entry without `current` and `previous`, entries without the log folders, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If a report fails (histories or cache not readable or writable, or an invalid period with start not
 before end), `"costs": null` appears; an invalid current period leaves the previous week as it is. `json --no-costs` does not build or read the reports at all and always gives
 `"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
@@ -743,7 +746,7 @@ none of its entries counts, and `doctor` warns.
 The app, launchd and other terminals see `CLAUDE_CONFIG_DIR` not at all or with another value, so `setup` notes it in `install.json` ([ADR 0031](adr/0031-claude-codes-folder-comes-from-setup-not-from-the-caller.md)):
 
 - **Which folder:** the noted one, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. That holds for collecting, `costs`, `json`, the MCP server, `doctor` and `teardown`. The [guard](#guard-guard-for-subagents) keeps to the variable of its own session.
-- **`setup`** itself takes the variable first, then the noted folder, so it can change it. A run without the variable keeps the noted folder and writes its entries there. To go back to the default: `CLAUDE_CONFIG_DIR=~/.claude tokentempo setup`. A change removes `costs-cache.json`.
+- **`setup`** itself takes the variable first, then the noted folder, so it can change it. A run without the variable keeps the noted folder and writes its entries there. To go back to the default: `CLAUDE_CONFIG_DIR=~/.claude tokentempo setup`.
 - **The MCP entry:** with `CLAUDE_CONFIG_DIR` set, even to `~/.claude`, Claude Code reads only `.claude.json` inside that folder, without it only `~/.claude.json`. `setup --mcp` and `doctor` use the one file your sessions read: the one in the folder if it is not `~/.claude`, or if the variable of the running command names `~/.claude` and `~/.claude/.claude.json` exists; else the one in the home. `teardown` removes the entry of `setup` from both files.
 - **Session logs** are read from `projects` in this folder and, as before, in `~/.claude` and `~/.config/claude`. A folder that the last successful run did not read has all logs read again, by the next run without a time limit.
 - **Out of reach:** while the noted folder, or its `projects`, cannot be listed (missing, or macOS refuses a background process an external drive), collecting reads and writes nothing and the mark of the last success stays.

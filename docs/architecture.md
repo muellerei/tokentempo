@@ -150,12 +150,15 @@ hidden (2 Dec 2026): 32 of 32 events of the shell arrived on the beat, the JS ti
 a lock of 500 ms against showing it again immediately: The loss of focus hides the window before the click on the
 item, otherwise the second click would open it again at once.
 
-**Cache of the costs.** The costs of the app (the current subscription week and the week before, 50 items per list) live in
-`costs-cache.json`, one entry per week keyed by its start: the current week for 15 minutes, the previous week as long as its
-start is the same, because it is complete. A cold cache reads the logs once for both weeks and splits the entries by time;
-two separate reports would read the files of the current week twice. Measured cold 3.6 to 6.9 s for both weeks with 50 rows per list (five runs, median 4.3 s), with the cache under 0.1 s. A cache was chosen
-instead of a shorter window because the window shows the costs only while it is open and the number should apply to the whole week; a
-delay of up to 15 minutes is uncritical there. Without a cache every call of `json` would reread all histories.
+**Cache of the costs.** The costs of the app (the current subscription week and the week before, 50 items per list) live
+in `costs-cache.json`, one entry per week keyed by its start: the current week for 15 minutes, the previous week as long
+as its start is the same, because it is complete. Each entry names the resolved log folders that could be listed and
+counts for those only, so sums that lack a folder do not outlive its return; nothing is saved if these folders change
+during the read. A cold cache reads the logs once for both weeks and splits the entries by time; two separate reports
+would read the files of the current week twice. Measured cold 3.6 to 6.9 s for both weeks with 50 rows per list (five
+runs, median 4.3 s), with the cache under 0.1 s. A cache was chosen instead of a shorter window because the window shows
+the costs only while it is open and the number should apply to the whole week; a delay of up to 15 minutes is uncritical
+there. Without a cache every call of `json` would reread all histories.
 
 **Statusline: extra work per call** (Python 3.11.8, 1 Dec 2026, copy of the real data folder, limit 50 ms):
 
@@ -239,7 +242,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
 | `pending_drop.json` | unconfirmed big drops (possible early reset) |
-| `costs-cache.json` | compact cost reports (50 per list) for the fields `costs` and `costs_previous` of `json`, one entry per week keyed by its start: the current week valid for 15 minutes, the previous week as long as its start is the same (`paths.costs_cache_file()`, written by `app.costs_detail`) |
+| `costs-cache.json` | compact cost reports (50 per list) for the fields `costs` and `costs_previous` of `json`, one entry per week keyed by its start: the current week valid for 15 minutes, the previous week as long as its start is the same, each only for the log folders it names (`paths.costs_cache_file()`, written by `app.costs_detail`) |
 | `logs/` | logs of the collector |
 | `budget.json`, `budget.lock` | budget state for agents (schema in [cli.md](cli.md)) and its write lock |
 | `guard-log.jsonl` | starts that the guard has seen (written by `guard.py`, read by `costs` and `guardstats`), 35 days |

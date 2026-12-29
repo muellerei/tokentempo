@@ -40,7 +40,7 @@
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |
 | `guard-log.jsonl` | subagent starts of the last 35 days: time (`ts`), session (`session_id`), identifier (`toolUseId`), type (`subagent_type`), model (`model`), family (`family`), level (`level`) and factor (`factor`) and the guard's decision (`decision`: `none`, `hint`, `ask`, `ask_unattended`); no task text |
-| `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), no message text |
+| `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), and the paths of the log folders they were read from; no message text |
 | `baseline.json` | shares per model family (main session, subagents) over 14 days, once before the steering |
 | `logs/collector.log` | output of the collector |
 | `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, the path of Claude Code's folder if `CLAUDE_CONFIG_DIR` was set, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |

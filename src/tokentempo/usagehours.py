@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS harvest (
     complete_from INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS findings (start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, factor REAL NOT NULL);
+-- The log folders the last successful run read, resolved.
+CREATE TABLE IF NOT EXISTS harvest_roots (path TEXT PRIMARY KEY);
 -- The lasting own entries the findings were computed with.
 CREATE TABLE IF NOT EXISTS finding_basis (start_at INTEGER NOT NULL, factor REAL NOT NULL);
 """
@@ -84,9 +86,11 @@ def _settings_file() -> Path:
 
 def harvest(now: float, backlog: bool, plan: Optional[str] = None, full: bool = False,
             roots: Optional[List[Path]] = None, places: Optional[Places] = None) -> str:
-    """Add what the session logs show since the last success; ``full`` reads everything again.
+    """Add what the session logs show since the last success; ``full`` reads everything again, and so does
+    a log folder the last success did not read.
 
-    Returns "ok", "fresh" (already done this hour), "pending" (too far behind and no ``backlog``),
+    Returns "ok", "fresh" (already done this hour), "pending" (too far behind or a new folder, and no ``backlog``),
+    "unreachable" (the folder ``setup`` noted cannot be listed: nothing is read or written),
     "busy" (another run holds a lock) or "failed" (noted in ``collector.json``); it never raises.
     """
     try:
@@ -117,19 +121,27 @@ def _note(error: Optional[str]) -> None:
 
 def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Optional[List[Path]],
          places: Places) -> str:
+    # Without its logs a percent would seem to bring far less, and a period would be found that never was.
+    if unreachable_folder() is not None:
+        return "unreachable"
     with locking.exclusive(paths.usage_lock_file()) as held:
         if not held:
             return "busy"
         with closing(_open()) as conn:
             row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
             last, complete = row if row else (None, None)
-            if last is not None and not full and last // HOUR == int(now) // HOUR:
+            roots = roots if roots is not None else sessionlogs.log_roots()
+            resolved = {_encodable(str(root.resolve())) for root in roots}
+            # A folder the last success did not read may hold usage of any time, so everything is read again.
+            added = last is not None and bool(
+                resolved - {r[0] for r in conn.execute("SELECT path FROM harvest_roots")})
+            if last is not None and not full and not (added and backlog) and last // HOUR == int(now) // HOUR:
                 # A write that failed after the usage was stored is made up here, not only in the next hour.
                 return refresh_changes(now) if _is_behind(conn, last) else "fresh"
-            if not backlog and (last is None or now - last > BACKLOG_LIMIT):
+            if not backlog and (last is None or added or now - last > BACKLOG_LIMIT):
                 return "pending"
             bound = _ceil_hour(now - RETENTION_DAYS * 86400)
-            if last is None or full:
+            if last is None or added or full:
                 read_from = replace_from = bound
             else:
                 # One hour earlier: a response written on several lines may cross into the next hour.
@@ -137,15 +149,21 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
                 replace_from = max(last // HOUR * HOUR, bound)
             stored = {r[0] for r in conn.execute(
                 "SELECT text FROM names WHERE id IN (SELECT project FROM usage_hours)")}
-            sums = _read(roots if roots is not None else sessionlogs.log_roots(), read_from, replace_from, now)
+            sums = _read(roots, read_from, replace_from, now)
             rows = _with_projects(sums, stored, places)
-            complete = _complete_from(rows, last, complete, now)
+            complete = _complete_from(rows, None if added else last, complete, now)
             with locking.exclusive(paths.changes_lock_file()) as held_changes:
                 if not held_changes:
                     return "busy"
-                _write(conn, rows, plan, int(now), complete)
+                _write(conn, rows, plan, int(now), complete, resolved)
     # Only after the lock is given back: a second open of it would wait for itself.
     return refresh_changes(now)
+
+
+def unreachable_folder() -> Optional[Path]:
+    """The folder ``setup`` noted, if it cannot be listed right now."""
+    folder = paths.remembered_claude_dir()
+    return None if folder is None or paths.reachable(folder) else folder
 
 
 def refresh_changes(now: float) -> str:
@@ -333,7 +351,8 @@ def _complete_from(rows: Sums, last: Optional[int], complete: Optional[int], now
     return kept_since if now - last > days * 86400 else complete
 
 
-def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, complete: int) -> None:
+def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, complete: int,
+           roots: Set[str]) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
         # Read only here: reading the logs takes minutes, and a switch turned off meanwhile must still hold.
@@ -348,6 +367,9 @@ def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, 
         _prune(conn, now)
         conn.execute("INSERT OR REPLACE INTO harvest (id, last_success, complete_from) VALUES (1, ?, ?)",
                      (now, complete))
+        # Replaced, not added to: a folder missing in a run that moves the mark on is new when it comes back.
+        conn.execute("DELETE FROM harvest_roots")
+        conn.executemany("INSERT INTO harvest_roots (path) VALUES (?)", [(root,) for root in sorted(roots)])
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

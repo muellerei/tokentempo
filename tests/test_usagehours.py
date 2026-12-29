@@ -16,12 +16,14 @@ from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, response
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
-from tokentempo import changes, forecasts, locking, metering, ownentries, paths, usagehours
+from tokentempo import changes, forecasts, locking, metering, ownentries, paths, sessionlogs, usagehours
 from tokentempo.config import Config, save_config
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
 
+# Taken at import, before any test replaces it.
+LOG_ROOTS = sessionlogs.log_roots
 NOW = 1795600000.0  # 2026-11-24
 HOUR = 3600
 H = (int(NOW) // HOUR - 10) * HOUR  # a full hour ten hours ago
@@ -964,6 +966,187 @@ class OwnEntrySearchTests(HarvestTestCase):
         os.utime(paths.metering_file(), (NOW + 90, NOW + 90))
         self.assertEqual(self.harvest(NOW + 120), "ok")
         self.assertEqual(self.harvest(NOW + 180), "fresh")
+
+
+class RootTestCase(HarvestTestCase):
+    """The log folders as `log_roots` finds them, under a home of their own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        found = mock.patch("tokentempo.sessionlogs.log_roots", LOG_ROOTS)
+        found.start()
+        self.addCleanup(found.stop)
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.standard = self.home / ".claude"
+        self.own = self.home / "own"
+        self.foreign = self.home / "foreign"
+
+    def used(self, folder: Path, hour: int, count: int = 1) -> None:
+        """`count` responses in the hour `hour` of the last ten, in a log below `folder`."""
+        records = [rec(H + hour * HOUR + i, f"{folder.name}-{hour}-{i}") for i in range(count)]
+        self.log(str(folder / "projects" / "p" / f"{hour}.jsonl"), *records)
+
+    def remember(self, folder: object) -> None:
+        write_json_atomic(paths.data_dir() / "install.json", {"claude_config_dir": str(folder)})
+
+    def run_at(self, hour: int, backlog: bool = True, **kw: object) -> str:
+        return usagehours.harvest(H + hour * HOUR + 1800, backlog=backlog, places=self.places, **kw)
+
+    def responses(self) -> int:
+        return self.query("SELECT COALESCE(SUM(responses), 0) FROM usage_hours")[0][0]
+
+    def state(self) -> tuple:
+        return self.query("SELECT last_success, complete_from FROM harvest")[0]
+
+    def stored_roots(self) -> set:
+        return {row[0] for row in self.query("SELECT path FROM harvest_roots")}
+
+    def resolved(self, *folders: Path) -> set:
+        return {str((folder / "projects").resolve()) for folder in folders}
+
+
+class RememberedFolderTests(RootTestCase):
+    def test_a_run_without_the_variable_reads_the_remembered_folder(self) -> None:
+        self.remember(self.own)
+        for hour in range(10):
+            self.used(self.own, hour)
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            if hour % 2 == 0:
+                os.environ["CLAUDE_CONFIG_DIR"] = str(self.own)  # the collector, then the app without it
+            self.assertEqual(self.run_at(hour), "ok")
+        self.assertEqual(self.responses(), 10)
+
+    def test_the_variable_of_another_account_adds_nothing(self) -> None:
+        self.remember(self.own)
+        for hour in range(10):
+            self.used(self.own, hour)
+            self.used(self.foreign, hour, count=2)  # would show in the sum
+            if hour % 2:
+                os.environ["CLAUDE_CONFIG_DIR"] = str(self.foreign)
+            else:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertEqual(self.run_at(hour), "ok")
+        self.assertEqual(self.responses(), 10)
+
+    def test_a_run_before_setup_knew_the_folder_is_made_up_for(self) -> None:
+        for hour in range(10):
+            self.used(self.own if hour >= 3 else self.standard, hour)
+        self.assertEqual(self.run_at(7), "ok")  # the collector after an upgrade, nothing remembered yet
+        self.assertEqual(self.responses(), 3)
+        self.remember(self.own)
+        self.assertEqual(self.run_at(9), "ok")
+        self.assertEqual(self.responses(), 10)
+
+    def test_nothing_is_read_while_the_folder_cannot_be_reached(self) -> None:
+        self.remember(self.own)
+        self.used(self.standard, 0)
+        self.used(self.own, 0)
+        self.assertEqual(self.run_at(0), "ok")
+        before = self.state()
+        saved = paths.session_history_file().read_text()
+        for hour in range(1, 6):
+            self.used(self.own, hour)
+        away = self.home / "unplugged"
+        self.own.rename(away)
+        self.used(self.standard, 5)
+        self.assertEqual(self.run_at(5), "unreachable")
+        self.assertEqual((self.state(), self.responses()), (before, 2))
+        self.assertEqual(paths.session_history_file().read_text(), saved)
+        away.rename(self.own)
+        self.assertEqual(self.run_at(6), "ok")
+        self.assertEqual(self.responses(), 8)
+
+    def test_a_folder_that_may_not_be_listed_is_not_reachable(self) -> None:
+        self.remember(self.own)
+        self.used(self.own, 0)
+        for locked in (self.own, self.own / "projects"):
+            with self.subTest(locked=locked.name):
+                locked.chmod(0)
+                try:
+                    self.assertEqual(self.run_at(0), "unreachable")
+                finally:
+                    locked.chmod(0o755)
+        refused = mock.patch("os.scandir", side_effect=PermissionError("refused"))
+        with refused:
+            self.assertEqual(self.run_at(0), "unreachable")
+
+    def test_a_folder_without_projects_is_reachable(self) -> None:
+        self.remember(self.own)
+        self.own.mkdir()
+        self.used(self.standard, 0)
+        self.assertEqual(self.run_at(0), "ok")
+        self.assertEqual(self.responses(), 1)
+
+
+class ReadFolderTests(RootTestCase):
+    def test_the_stored_folders_are_those_of_the_last_successful_run(self) -> None:
+        self.used(self.standard, 0)
+        self.used(self.own, 0)
+        self.remember(self.own)
+        self.run_at(0)
+        self.assertEqual(self.stored_roots(), self.resolved(self.standard, self.own))
+        self.remember(self.standard)
+        self.run_at(1)
+        self.assertEqual(self.stored_roots(), self.resolved(self.standard))
+
+    def test_a_folder_that_was_missing_counts_as_new_again(self) -> None:
+        second = self.home / ".config" / "claude"
+        self.used(self.standard, 0)
+        self.used(second, 0)
+        self.run_at(0)
+        second.rename(self.home / "away")
+        self.run_at(1)
+        (self.home / "away").rename(second)
+        self.log(str(second / "projects" / "p" / "old.jsonl"), rec(H - 5 * HOUR, "old"))
+        self.assertEqual(self.run_at(2), "ok")
+        self.assertEqual(self.responses(), 3)
+
+    def test_a_new_folder_without_backlog_waits(self) -> None:
+        self.used(self.standard, 0)
+        self.run_at(0)
+        before = self.state()
+        self.used(self.own, 0)
+        self.remember(self.own)
+        self.assertEqual(self.run_at(0, backlog=False), "fresh")
+        self.assertEqual(self.run_at(1, backlog=False), "pending")
+        self.assertEqual((self.state(), self.responses()), (before, 1))
+
+    def test_a_new_folder_is_read_in_the_same_hour(self) -> None:
+        self.used(self.standard, 0)
+        self.run_at(0)
+        self.used(self.own, 0)
+        self.remember(self.own)
+        self.assertEqual(self.run_at(0), "ok")
+        self.assertEqual(self.responses(), 2)
+
+    def test_complete_from_is_computed_as_in_a_first_run(self) -> None:
+        self.used(self.standard, 5)
+        self.run_at(5)
+        self.assertEqual(self.state()[1], H + 5 * HOUR)
+        self.used(self.own, 1)
+        self.remember(self.own)
+        self.run_at(6)
+        self.assertEqual(self.state()[1], H + HOUR)
+
+    def test_reading_everything_again_without_a_new_folder_keeps_complete_from(self) -> None:
+        self.used(self.standard, 5)
+        self.run_at(5)
+        self.used(self.standard, 1)
+        self.assertEqual(self.run_at(6, full=True), "ok")
+        self.assertEqual(self.state()[1], H + 5 * HOUR)
+
+    def test_a_stand_without_stored_folders_is_read_once_in_full(self) -> None:
+        self.used(self.standard, 0)
+        self.run_at(0)
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn, conn:
+            conn.execute("DELETE FROM harvest_roots")
+        self.log(str(self.standard / "projects" / "p" / "old.jsonl"), rec(H - 30 * HOUR, "old"))
+        self.assertEqual(self.run_at(0), "ok")
+        self.assertEqual(self.responses(), 2)
+        self.assertEqual(self.run_at(0), "fresh")
 
 
 if __name__ == "__main__":

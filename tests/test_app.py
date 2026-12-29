@@ -1644,5 +1644,23 @@ class ExportCoreVersionTests(TempHomeTestCase):
         self.assertEqual(json.loads(app.export_json(Config(), time.time(), costs=False))["core_version"], __version__)
 
 
+class BootstrapUnreachableTests(TempHomeTestCase):
+    def test_the_command_says_which_folder_in_both_languages(self) -> None:
+        import contextlib
+        import io
+
+        import cli
+        gone = Path(self._tmp.name) / "gone\u202e"
+        (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": str(gone)}))
+        self.assertEqual(app.bootstrap(), "unreachable")
+        for language, word in (("de", "nicht erreichbar"), ("en", "cannot be reached")):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["bootstrap"]), 0)
+            self.assertIn(word, out.getvalue())
+            self.assertIn("gone?", out.getvalue())
+            self.assertNotIn("\u202e", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

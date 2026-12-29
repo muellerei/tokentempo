@@ -6,7 +6,11 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from .jsonio import read_json
+
 APP_NAME = "tokentempo"
+# The key of the install record that holds Claude Code's folder as ``setup`` last saw it in CLAUDE_CONFIG_DIR.
+CLAUDE_DIR_KEY = "claude_config_dir"
 
 
 def data_path(home: Optional[Path] = None) -> Path:
@@ -27,10 +31,47 @@ def data_dir() -> Path:
     return path
 
 
+def env_claude_dir() -> Optional[Path]:
+    """CLAUDE_CONFIG_DIR of this process as an absolute path, None if unset."""
+    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(os.path.abspath(os.path.expanduser(value))) if value else None
+
+
+def remembered_claude_dir(home: Optional[Path] = None) -> Optional[Path]:
+    """The folder ``setup`` noted in the install record; None without a record or a usable value in it."""
+    record = read_json(data_path(home) / "install.json", default=None)
+    value = record.get(CLAUDE_DIR_KEY) if isinstance(record, dict) else None
+    return Path(value) if isinstance(value, str) and os.path.isabs(value) and "\0" not in value else None
+
+
 def claude_dir(home: Optional[Path] = None) -> Path:
-    """Claude Code's configuration folder: CLAUDE_CONFIG_DIR if set, else ``~/.claude``."""
-    override = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(override).expanduser() if override else (home if home is not None else Path.home()) / ".claude"
+    """Claude Code's configuration folder: the one ``setup`` noted, else CLAUDE_CONFIG_DIR, else ``~/.claude``.
+
+    The noted one goes first: the app, launchd and other terminals see the variable not at all or with another value.
+    """
+    return (remembered_claude_dir(home) or env_claude_dir()
+            or (home if home is not None else Path.home()) / ".claude")
+
+
+def _list(folder: Path) -> None:
+    with os.scandir(folder) as entries:
+        next(entries, None)
+
+
+def reachable(folder: Path) -> bool:
+    """Whether a configuration folder, and its ``projects`` where there is one, can be listed.
+
+    macOS may refuse a background process the listing of an external drive, so being there is not enough.
+    """
+    try:
+        _list(folder)
+        try:
+            _list(folder / "projects")
+        except FileNotFoundError:
+            pass  # no session yet
+    except OSError:
+        return False
+    return True
 
 
 def state_file() -> Path:

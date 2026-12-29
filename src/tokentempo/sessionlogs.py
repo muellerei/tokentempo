@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set
 
+from . import paths
 from .jsonio import nonempty_str
 from .sources import parse_timestamp
 
@@ -35,14 +36,12 @@ def configured_retention_days(settings: object) -> Optional[int]:
 
 
 def log_roots() -> List[Path]:
-    roots = []
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
-    if config_dir:
-        roots.append(Path(config_dir).expanduser() / "projects")
-    roots += [Path.home() / ".claude" / "projects", Path.home() / ".config" / "claude" / "projects"]
+    roots = [paths.claude_dir() / "projects", Path.home() / ".claude" / "projects",
+             Path.home() / ".config" / "claude" / "projects"]
     seen, result = set(), []
     for root in roots:
-        if root.is_dir() and root.resolve() not in seen:
+        # Not ``Path.is_dir``: a folder that may not be searched would raise there; it drops out like a missing one.
+        if os.path.isdir(root) and root.resolve() not in seen:
             seen.add(root.resolve())
             result.append(root)
     return result

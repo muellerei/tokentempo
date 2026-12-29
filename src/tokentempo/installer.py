@@ -20,12 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
-from . import locking
+from . import locking, paths
 from .claude_config import (legacy_statusline, step_guard, step_guard_teardown, step_mcp, step_mcp_teardown, step_skill_link,
                             step_skill_link_teardown, step_statusline, step_statusline_teardown)
 from .jsonio import safe_text, write_atomic, write_json_atomic
 from .ownership import (APP_ID, COPY_PARTS, LABEL, Layout, hashes_of, layout,  # noqa: F401
-                        quote, read_record, skipped, tree_hashes, wrote_of)
+                        quote, read_record, setup_layout, skipped, tree_hashes, wrote_of)
 from .steps import Line, Result, Runner, info, run_command
 
 ADMIN_GID = 80  # macOS group "admin": Homebrew's own folders are group writable for it
@@ -237,11 +237,6 @@ def plist_bytes(lay: Layout) -> bytes:
         "StandardOutPath": str(lay.data / "logs" / "collector.log"),
         "StandardErrorPath": str(lay.data / "logs" / "collector.log"),
     }
-    # launchd knows nothing of the shell's environment, and without this the collector finds no logs and still
-    # notes a success. Not in the wrapper: the guard hook starts it from sessions with another value or none.
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
-    if config_dir:
-        job["EnvironmentVariables"] = {"CLAUDE_CONFIG_DIR": os.path.abspath(os.path.expanduser(config_dir))}
     return plistlib.dumps(job)
 
 
@@ -504,6 +499,12 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     homebrew = stable if kind == "homebrew" else None
     record = {"version": RECORD_VERSION, "origin": kind, "origin_path": str(stable), "python": pythons[0],
               "wrote": wrote}
+    # Read from the file, not through ``paths``: the record belongs to this data folder.
+    noted = previous.get(paths.CLAUDE_DIR_KEY) if previous else None
+    env = paths.env_claude_dir()
+    folder = str(env) if env else noted
+    if folder is not None:
+        record[paths.CLAUDE_DIR_KEY] = folder
     if previous is not None and previous.get("installed_at") is not None:
         record["installed_at"] = previous["installed_at"]
     # The record is written before the statusline step, and a core-only run (the app build) or an interrupted first
@@ -523,6 +524,12 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
     lines.append(Line("wrapper", _done(dry_run, "write") if wrapper_new else "unchanged", str(lay.wrapper),
                       detail_first=True))
     lines.append(Line("record", status, str(lay.record), detail_first=True))
+    if folder != noted and not dry_run:
+        # It keeps the week before for good, so it would go on showing the sums of the old folder.
+        try:
+            lay.costs_cache.unlink(missing_ok=True)
+        except OSError as exc:
+            lines.append(Line("cost cache", "warning", safe_text(exc)))
     if options.core_only:
         return lines
     on_disk = previous if status == "unchanged" else copy.deepcopy(record)

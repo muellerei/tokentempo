@@ -130,6 +130,7 @@ Guard log                 ok       No entry yet.
 Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
 Usage per hour            ok       The usage per hour is current.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
+Claude Code folder        ok       Read from /Users/<user>/.claude.
 
 To fix:
 - Hook for Agent: Optional: add the hook to settings.json if you want the guard (...).
@@ -158,6 +159,7 @@ What each check means and what to do:
 | `metering` | `metering.json`, the user's own periods, is missing or readable | Warning: none of the entries counts. The file is the user's, say so instead of changing it |
 | `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `wrapper_missing` (warning): the wrapper `bin/tokentempo` is gone or not executable, so the statusline shows nothing; rerun `tokentempo setup`. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
+| `config_dir` | the [folder of Claude Code](cli.md#claude-codes-folder) that `setup` noted can be listed, and `CLAUDE_CONFIG_DIR` of this session names the same | Warning. `unreachable`: connect the drive or allow the access. `differs` or `unrecorded`: if the folder of this session is the one that counts, run `tokentempo setup` from here; the user decides which account counts |
 
 Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.
 

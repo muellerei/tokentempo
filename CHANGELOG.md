@@ -22,7 +22,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
-- With `CLAUDE_CONFIG_DIR` set, the collector now finds the session logs: `setup` records the value in its LaunchAgent, which does not see your shell's environment. Run `tokentempo setup` again after updating, and after changing the variable.
+- With `CLAUDE_CONFIG_DIR` set, the collector and the app now find the session logs, and what is read no longer depends on who starts tokentempo: `setup` notes the folder in `install.json`, and it goes before the variable of the caller, so `costs` in a terminal with another value shows the folder of `setup` too. A log folder that was not read before has all logs read once, which also happens on the first run after the update. While the noted folder cannot be listed, nothing is read, and the new `doctor` check `config_dir` says so. Run `tokentempo setup` with the variable set after updating, and after changing it. [docs/cli.md](docs/cli.md#claude-codes-folder), [ADR 0031](docs/adr/0031-claude-codes-folder-comes-from-setup-not-from-the-caller.md)
 - A line in a session log with `Infinity` as a token count or time no longer aborts the cost report and the cold start; that response is left out.
 
 ## [0.4.0] - 2026-12-29

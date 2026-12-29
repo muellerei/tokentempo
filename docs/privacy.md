@@ -20,7 +20,7 @@
 | File | Contents |
 |---|---|
 | `state.json` | last state of the limits |
-| `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor) and the lasting entries they were computed with; readable by your user only (`0600`) |
+| `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor) and the lasting entries they were computed with, and the paths of the log folders the last successful collection read; readable by your user only (`0600`) |
 | `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `metering.json` | your [own entries](forecast.md#own-entries) (start, end, factor or `ignore`), only there after `metering add`; readable by your user only (`0600`) |
@@ -35,7 +35,7 @@
 | `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), no message text |
 | `baseline.json` | shares per model family (main session, subagents) over 14 days, once before the steering |
 | `logs/collector.log` | output of the collector |
-| `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |
+| `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, the path of Claude Code's folder if `CLAUDE_CONFIG_DIR` was set, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |
 | `app/`, `bin/tokentempo`, `setup.lock` | the copy of the core, the wrapper that starts it, the lock that keeps two runs of `setup` apart |
 
 ## Usage per hour

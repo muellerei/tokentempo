@@ -387,7 +387,8 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
 def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
     """Read the session logs now, however far behind; ``force`` reads all of them again.
 
-    Returns "collected", "cached" (already done this hour), "no-session-logs", "busy" or "failed".
+    Returns "collected", "cached" (already done this hour), "no-session-logs", "unreachable" (the folder ``setup``
+    noted cannot be listed), "busy" or "failed".
     """
     current = now if now is not None else time.time()
     outcome = _harvest(current, backlog=True, full=force)
@@ -396,6 +397,12 @@ def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
     if not paths.session_history_file().exists():
         return "no-session-logs"
     return "collected" if outcome == "ok" else "cached"
+
+
+def unreachable_text(config: Optional[Config] = None) -> str:
+    """What `bootstrap` says instead of the outcome "unreachable"."""
+    t = Translator(detect_language((config or load_config()).language))
+    return t("bootstrap.unreachable", path=safe_text(usagehours.unreachable_folder() or paths.claude_dir()))
 
 
 def _harvest(now: float, backlog: bool, full: bool = False) -> str:
@@ -710,7 +717,7 @@ def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: 
 
     options = installer.Options(no_statusline=no_statusline, core_only=core_only, dry_run=dry_run, guard=guard,
                                 mcp=mcp, skill_link=skill_link, replace_collector=replace_collector)
-    result = installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
+    result = installer.setup(installer.setup_layout(home), options=options, origin=Path(origin) if origin else None,
                              running_core=_core_root())
     # Loading the config creates the data folder, which a dry run must not do.
     config = load_config() if paths.data_path(home).is_dir() else Config()

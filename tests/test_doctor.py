@@ -777,6 +777,45 @@ class ReportTests(DoctorTestCase):
         self.assertEqual(json.loads(out.getvalue())["status"], "error")
 
 
+class ConfigDirTests(DoctorTestCase):
+    def remember(self, folder: Path) -> None:
+        (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": str(folder)}))
+
+    def code(self) -> str:
+        return self.check("config_dir")["code"]
+
+    def test_nothing_remembered_and_no_variable_is_ok(self) -> None:
+        self.assertEqual(self.code(), "ok")
+
+    def test_a_variable_that_is_not_remembered_is_a_warning(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "unrecorded"))
+
+    def test_the_variable_against_the_remembered_folder(self) -> None:
+        link = self.home / "link"
+        link.symlink_to(self.claude)
+        self.remember(self.claude)
+        self.assertEqual(self.code(), "ok")
+        for same in (self.claude, link):
+            os.environ["CLAUDE_CONFIG_DIR"] = str(same)
+            self.assertEqual(self.code(), "ok", same)
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "other")
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "differs"))
+
+    def test_an_unreachable_folder_is_a_warning_in_both_languages(self) -> None:
+        self.remember(self.home / "gone\u202e")
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "unreachable"))
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            _, text = app.doctor(home=self.home, now=self.now)
+            self.assertIn("gone?", text)
+            self.assertNotIn("\u202e", text)
+            self.assertNotIn("doctor.config_dir", text)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

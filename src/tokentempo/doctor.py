@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from . import __version__, budget, ownentries, paths
 from .config import Config, load_config
 from .i18n import Translator
-from .jsonio import read_json, read_jsonl
+from .jsonio import read_json, read_jsonl, safe_text
 from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
 from .sessionlogs import CLAUDE_CODE_RETENTION_DAYS, HISTORY_WEEKS, configured_retention_days
 
@@ -40,6 +40,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
+    "config_dir": {"ok": OK, "unreachable": WARNING, "differs": WARNING, "unrecorded": WARNING},
 }
 CHECKS = tuple(CODES)
 UNREADABLE = "unreadable"  # any check can end this way (see ``_run_check``); texts: doctor.unreadable[.fix]
@@ -242,6 +243,18 @@ def check_install(ctx: Context) -> Dict[str, Any]:
     return _result("install", "ok", origin=kind, core=core, python=chosen)
 
 
+def check_config_dir(ctx: Context) -> Dict[str, Any]:
+    """Can the noted folder of Claude Code be read, and does this session use the same one?"""
+    noted, env = paths.remembered_claude_dir(ctx.home), paths.env_claude_dir()
+    if noted is not None and not paths.reachable(noted):
+        return _result("config_dir", "unreachable", path=safe_text(noted))
+    if env is not None and noted is None:
+        return _result("config_dir", "unrecorded", variable=safe_text(env))
+    if env is not None and os.path.realpath(env) != os.path.realpath(noted):
+        return _result("config_dir", "differs", path=safe_text(noted), variable=safe_text(env))
+    return _result("config_dir", "ok", path=safe_text(ctx.claude_dir))
+
+
 def check_retention(ctx: Context) -> Dict[str, Any]:
     """Does Claude Code keep the session logs as long as the cold start reads them?"""
     days = configured_retention_days(ctx.settings)
@@ -296,7 +309,7 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
                     "retention": check_retention, "history": check_history, "metering": check_metering,
-                    "install": check_install}
+                    "install": check_install, "config_dir": check_config_dir}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:

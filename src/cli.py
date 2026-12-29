@@ -199,7 +199,7 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.collect(force=args.force))
     elif args.command == "bootstrap":
         outcome = app.bootstrap(force=args.force)
-        print(outcome)
+        print(app.unreachable_text() if outcome == "unreachable" else outcome)
         return 1 if outcome == "failed" else 0
     elif args.command == "json":
         print(app.export_json(costs=not args.no_costs))

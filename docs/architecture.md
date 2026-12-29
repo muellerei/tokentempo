@@ -95,7 +95,10 @@ read, never message content.
 ### Usage per hour
 
 After its other work, however that ended, `collect` adds to `history.sqlite3` what the tokens of each hour were used
-for (`usagehours.py`, fields: [privacy.md](privacy.md#usage-per-hour)). The percentages and `budget.json` are stored
+for (`usagehours.py`, fields: [privacy.md](privacy.md#usage-per-hour)). The logs come from
+[Claude Code's folder](cli.md#claude-codes-folder) as `setup` noted it and from the default folders. The table
+`harvest_roots` holds the folders of the last success, replaced in the same transaction: a folder that is not in it
+has all logs read again. While the noted folder cannot be listed, nothing is read or written. The percentages and `budget.json` are stored
 before, because reading the logs can take minutes. It reads from one hour before the hour of the last success, since a
 response written on several lines can cross into the next hour, and replaces an hour only as a whole and only if it
 has not shrunk, so deleted logs take nothing away. A run does nothing if the last success was in the same hour, and
@@ -221,7 +224,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
 | `metering.json`, `metering.lock` | your own periods (`metering add`) and the lock for changing them |
-| `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
+| `install.json` | the install record: origin, Python, Claude Code's folder, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
 | `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run |

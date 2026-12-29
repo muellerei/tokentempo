@@ -4,6 +4,7 @@
 Subcommands:
   statusline        read Claude Code statusline JSON from stdin, print status text
   collect [--force] run one background collector cycle (launchd)
+  collect --forget-names  remove the stored names from the usage per hour
   json              print all data as JSON (desktop app)
   bootstrap         rebuild a start history from Claude Code session logs
   config KEY VALUE  change a setting
@@ -81,7 +82,11 @@ def main(argv: "list[str] | None" = None) -> int:
 
     command("statusline", "Read Claude Code statusline JSON from stdin, record it, print the statusline text.")
     collect = command("collect", "Run one background collector cycle (started by launchd).")
-    collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
+    collect_mode = collect.add_mutually_exclusive_group()
+    collect_mode.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
+    collect_mode.add_argument("--forget-names", action="store_true",
+                              help="instead of a cycle: remove the stored names of projects, branches and so on from "
+                                   "the usage per hour, the numbers stay (needs config collect_names off)")
     json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
     json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost reports (\"costs\" and \"costs_previous\" are null)")
     boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
@@ -164,6 +169,10 @@ def main(argv: "list[str] | None" = None) -> int:
     if args.command == "statusline":
         print(app.handle_statusline(sys.stdin.read()))
     elif args.command == "collect":
+        if args.forget_names:
+            code, text = app.forget_names()
+            print(text)
+            return code
         print(app.collect(force=args.force))
     elif args.command == "bootstrap":
         print(app.bootstrap(force=args.force))

@@ -35,6 +35,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
+    "history": {"ok": OK, "failed": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
@@ -252,6 +253,12 @@ def check_retention(ctx: Context) -> Dict[str, Any]:
     return _result("retention", "ok", days=days)
 
 
+def check_history(ctx: Context) -> Dict[str, Any]:
+    """Did the last collection of the usage per hour fail? The stored error text stays out of the output."""
+    state = read_json(paths.collector_state_file(), default=None)
+    return _result("history", "failed" if isinstance(state, dict) and state.get("bootstrap_error") else "ok")
+
+
 def _last_log_ts() -> Optional[float]:
     stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
               if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
@@ -274,7 +281,7 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
-                    "retention": check_retention, "install": check_install}
+                    "retention": check_retention, "history": check_history, "install": check_install}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:

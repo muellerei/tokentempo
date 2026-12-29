@@ -54,6 +54,8 @@ class Config:
     agent_max_accuracy_error: float = 10.0
     # Count Anthropic's announced usage periods; off when one does not apply to this account.
     announced_periods: bool = True
+    # Keep names of folders, projects, branches, agent roles, skills and MCP servers in the usage per hour.
+    collect_names: bool = True
     # Append a warning segment to the Claude Code statusline when the budget gets tight.
     statusline_warning: bool = True
 

@@ -616,6 +616,28 @@ class RetentionTests(DoctorTestCase):
         self.assertIn("retention", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
 
 
+class HistoryTests(DoctorTestCase):
+    def test_a_failed_collection_is_a_warning_with_exit_code_0(self) -> None:
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken\u202e"}))
+        result = self.check("history")
+        self.assertEqual((result["status"], result["code"]), ("warning", "failed"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("collector.log", text)
+            self.assertNotIn("broken", text)
+
+    def test_without_an_error_it_is_ok(self) -> None:
+        for content in (None, {}, {"last_run": 1}, ["x"]):
+            if content is not None:
+                paths.collector_state_file().write_text(json.dumps(content))
+            self.assertEqual(self.check("history")["code"], "ok", content)
+        self.assertIn("history", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
+
+
 class ReportTests(DoctorTestCase):
     def test_exit_codes_and_json(self) -> None:
         code, text = app.doctor(as_json=True, home=self.home, now=self.now)

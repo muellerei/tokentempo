@@ -7,6 +7,7 @@ command shows its options with `--help`.
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
+| `collect --forget-names` | by hand | removes the stored names from the usage per hour (below) |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
@@ -41,6 +42,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `core_version` | text | version of the core that made the output (`__version__`); the app compares it with its own version and asks for `tokentempo setup` when they differ |
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
+| `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
 | `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |
@@ -495,6 +497,18 @@ The example shortens the lists. The collector also writes `bench_day` (local day
 as one of them differs; on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
 discarded) to `collector.json`.
 
+## `collect --forget-names`: remove stored names
+
+`tokentempo collect --forget-names` removes the names of folders, projects, branches, agent roles, skills and MCP
+servers from the [usage per hour](privacy.md#usage-per-hour). Rows that then differ in nothing are added up, so the
+numbers per hour stay; model, effort, speed, entry point and the plan history stay too. The database file is rebuilt
+afterwards, so the names are gone from its bytes. It does not collect anything. It does not go together with `--force`.
+
+One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no
+history yet. Exit code 1, with nothing changed, while the setting `collect_names` is on (the names would come back:
+run `tokentempo config collect_names off` first) or while the logs are being read and the lock stays taken for a
+second. Exit code 1 also when the database reports an error; run the command again then.
+
 ## `setup` and `teardown`: install and remove
 
 `tokentempo setup` installs for the logged-in user, `tokentempo teardown` takes it back. `install.sh` and `uninstall.sh` in the clone call them. Both print one line per step and write only inside the user's account. Every step looks at the state first and writes only on a real change, so a second run with the same switches writes nothing.
@@ -513,6 +527,8 @@ discarded) to `collector.json`.
 | `--dry-run` | show what would change; writes nothing, takes no lock, creates no folder |
 
 The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the start history (only if `session_history.json` is missing), the LaunchAgent of the collector, the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+
+While the setting `collect_names` is on, the output of `setup` ends with one line that names of projects and branches are stored for up to 400 days and how to switch that off.
 
 `teardown` takes back, in this order: the app and its login item (the app unregisters itself, 5 s limit, otherwise a hint that names "System Settings"), the statusline (an earlier statusline comes back), the hook, the MCP entry, the skill link, the LaunchAgent (a job loaded from another plist or starting another program stays loaded: `collector: kept (not ours)` with its path; only the own plist goes, and not even that if the job was loaded from it), and last `app/`, `bin/` and `install.json`. If the statusline, hook, MCP entry, skill link or collector cleanup ends with `failed`, the last three stay and a line `teardown: kept (...)` says why; the exit code is 1, and a second `teardown` tries again. For Claude Code settings, MCP and the skill link, it checks ownership against `wrote` in `install.json`. A statusline or hook must match the recorded command exactly. For a legacy installation without a record, a statusline calling the current wrapper counts as owned. If the first setup stopped early, teardown can also remove the exact command captured in `legacy_statusline`. Foreign entries are normally reported as `kept (not ours)`. If an unowned or edited statusline still calls this installation's wrapper, teardown reports an error and keeps the wrapper and install record. Remove the entry or restore the command recorded by setup before retrying. This also applies to `--purge` and is reported in `--dry-run`. It also removes what an interrupted copy or app swap left (`app.new-*`, `app.old-*` beside the copy; with `--purge` also `TokenTempo.app.new-*` and `.old-*` beside the app), as `setup` does on its next run; `--dry-run` only lists them. The usage history stays. `--purge` also deletes the data folder, `~/Applications/TokenTempo.app` and the app's own data, and refuses (`data: failed`, nothing removed) when the data folder is the home folder, a parent of it or `/`, or when it holds neither `install.json` nor the usage history (`history.sqlite3`, `session_history.json`), as with `TOKENTEMPO_HOME` pointing at a folder of something else. `teardown` runs from the copy, so it works after `brew uninstall`.
 
@@ -576,6 +592,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
+| `history` | `bootstrap_error` in `collector.json`: did the last try to keep the usage per hour fail? | | `failed` (the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output) |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 

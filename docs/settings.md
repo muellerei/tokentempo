@@ -45,10 +45,14 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `agent_min_confidence` | below this [confidence](../GLOSSARY.md#confidence) (0 to 1) the budget does not influence the model choice | `0.5` |
 | `agent_max_accuracy_error` | upgrade only if the [accuracy](../GLOSSARY.md#accuracy) (`accuracy`) is at most this many percentage points (0 to 100) | `10.0` |
 | `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
+| `collect_names` | keep names of folders, projects, branches, agent roles, skills and MCP servers in the [usage per hour](privacy.md#usage-per-hour) | `true` |
 | `announced_periods` | count Anthropic's [announced usage periods](forecast.md#announced-periods), all of them or none | `true` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
 comma-separated, `none` empties them.
+
+With `collect_names` off, every hour written from then on has no names; the numbers are collected as before. Names
+already stored stay until they age out. `tokentempo collect --forget-names` removes them ([cli.md](cli.md#collect---forget-names-remove-stored-names)).
 
 `statusline_warning` controls the statusline warning (see [features.md](features.md)), the `agent_*` switches
 the guard (see [cli.md](cli.md), section `guard`). `agent_guard_enabled` is the guard's emergency off, without touching

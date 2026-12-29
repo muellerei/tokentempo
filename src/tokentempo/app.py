@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -362,6 +363,19 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     return outcome
 
 
+def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
+    """`collect --forget-names` as (exit code, output)."""
+    config = config or load_config()
+    t = Translator(detect_language(config.language))
+    if config.collect_names:  # the next run would bring the names back
+        return 1, t("forget.names_on")
+    try:
+        outcome = usagehours.forget_names()
+    except (OSError, sqlite3.Error) as exc:
+        return 1, t("forget.failed", error=safe_text(exc))
+    return (1 if outcome == "busy" else 0), t(f"forget.{outcome}")
+
+
 # ---------------------------------------------------------------- forecasts
 
 def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
@@ -577,6 +591,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     snapshot = load_snapshot()
     result: Dict[str, object] = {"version": EXPORT_VERSION, "core_version": __version__, "now": int(current),
                                  "api_fallback": config.api_fallback,
+                                 "collect_names": config.collect_names,
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
@@ -664,8 +679,13 @@ def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: 
 
     options = installer.Options(no_statusline=no_statusline, core_only=core_only, dry_run=dry_run, guard=guard,
                                 mcp=mcp, skill_link=skill_link, replace_collector=replace_collector)
-    return installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
-                           running_core=_core_root(), bootstrap=lambda: bootstrap())
+    result = installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
+                             running_core=_core_root(), bootstrap=lambda: bootstrap())
+    # Loading the config creates the data folder, which a dry run must not do.
+    config = load_config() if paths.data_path(home).is_dir() else Config()
+    if config.collect_names:
+        result.lines.append(installer.info(Translator(detect_language(config.language))("setup.names")))
+    return result
 
 
 def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> "installer.Result":

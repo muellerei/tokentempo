@@ -3,7 +3,7 @@
 ## Principles
 
 - **Everything stays local.** tokentempo sends no data anywhere, has no analytics and no account.
-- **No content.** From the Claude Code histories only timestamps, token counts, model ID, git branch (`gitBranch`), the marker for subagents (`isSidechain`), the working directory (`cwd`) and the further counters and labels listed under [Usage per hour](#usage-per-hour) are read, never message text. Next to subagent transcripts only `agentType` and `toolUseId` are read from `meta.json`, never the task text (`description`). From `guard-log.jsonl` `costs` reads only `toolUseId`, type, requested family, level and factor. `tokentempo costs` prints only sums and stores nothing. `tokentempo doctor` only reads: from `settings.json` the entries for `hooks.PreToolUse`, `permissions.allow` and `statusLine`, from `~/.claude.json` only whether `mcpServers.tokentempo` (user or project) exists (nothing else, the file contains foreign data), from `guard-log.jsonl` only `ts`, plus the existence of the skill link, `install.json` and the version in the app's `Info.plist`; it prints none of these contents and writes nothing (at most it creates, like every command, the empty data folder). What the collector stores are hourly sums, including the [usage per hour](#usage-per-hour), and shares per model family.
+- **No content.** From the Claude Code histories only timestamps, token counts, model ID, git branch (`gitBranch`), the marker for subagents (`isSidechain`), the working directory (`cwd`) and the further counters and labels listed under [Usage per hour](#usage-per-hour) are read, never message text. Next to subagent transcripts only `agentType` and `toolUseId` are read from `meta.json`, never the task text (`description`). From `guard-log.jsonl` `costs` reads only `toolUseId`, type, requested family, level and factor. `tokentempo costs` prints only sums and stores nothing. `tokentempo doctor` only reads: from `settings.json` the entries for `hooks.PreToolUse`, `permissions.allow` and `statusLine`, from `~/.claude.json` only whether `mcpServers.tokentempo` (user or project) exists (nothing else, the file contains foreign data), from `guard-log.jsonl` only `ts`, from `collector.json` only whether `bootstrap_error` is set, plus the existence of the skill link, `install.json` and the version in the app's `Info.plist`; it prints none of these contents and writes nothing (at most it creates, like every command, the empty data folder). What the collector stores are hourly sums, including the [usage per hour](#usage-per-hour), and shares per model family.
 - **MCP tools pass on project paths.** `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). The window is 14 days unless the agent passes `days` (up to 3650). The server is registered only on request (`tokentempo setup --mcp`, or by hand); `setup` does not register it otherwise and says what it hands out when it does. If the server was registered with `--scope user`, this applies to every Claude Code session, also in projects that should not see each other.
 - **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `collect --force`, `config api_fallback`, `config language`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
 - **No credentials stored.** The Claude Code token is read only if the usage endpoint is explicitly switched on, and is never refreshed or stored.
@@ -70,6 +70,15 @@ still there.
 To find the project, tokentempo looks for `.git` in folders inside your home and temp folders, and reads at most
 4 KB of a `.git` file (a worktree names its repository there). Folders elsewhere, such as network drives, are not
 looked at.
+
+### Switching the names off and removing them
+
+`tokentempo config collect_names off` keeps folder, project, branch, agent role, skill and MCP server out of every
+hour written from then on. Model, effort, speed, entry point and all numbers are still collected. The default is on.
+
+`tokentempo collect --forget-names` removes the names already stored and keeps the numbers. It needs the setting to be
+off first. Names remain elsewhere: in the session logs of Claude Code, in `costs-cache.json`, in `guard-log.jsonl`
+(agent roles) and in backups such as Time Machine.
 
 `tokentempo teardown --purge` deletes all of it with the data folder.
 

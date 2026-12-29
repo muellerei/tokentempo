@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import unittest
@@ -475,6 +476,42 @@ class OutputTests(TempHomeTestCase):
 
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
+
+
+class CollectNamesOutputTests(TempHomeTestCase):
+    def test_json_names_the_switch(self) -> None:
+        self.assertIs(json.loads(app.export_json(Config()))["collect_names"], True)
+        app.set_config("collect_names", "off")
+        self.assertIs(json.loads(app.export_json())["collect_names"], False)
+
+
+class SetupNamesNoteTests(TempHomeTestCase):
+    """`setup` says once that names are stored, unless they are not."""
+
+    def lines(self, language: str, collect_names: bool = True) -> "list[str]":
+        from tokentempo import installer
+        from tokentempo.config import save_config
+        save_config(Config(language=language, collect_names=collect_names))
+        result = installer.Result([installer.Line("copy", "ok")])
+        with mock.patch.object(installer, "setup", return_value=result):
+            return [line.text for line in app.setup().lines]
+
+    def test_one_line_in_both_languages(self) -> None:
+        for language, word in (("de", "400 Tage"), ("en", "400 days")):
+            found = [text for text in self.lines(language) if word in text]
+            self.assertEqual(len(found), 1, language)
+            self.assertIn("config collect_names off", found[0])
+
+    def test_no_line_when_switched_off(self) -> None:
+        self.assertEqual(self.lines("en", collect_names=False), ["copy: ok"])
+
+    def test_a_dry_run_in_an_empty_home_creates_no_data_folder(self) -> None:
+        from tokentempo import installer
+        missing = Path(self._tmp.name) / "none"
+        with mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": str(missing)}), \
+                mock.patch.object(installer, "setup", return_value=installer.Result([])):
+            self.assertEqual(len(app.setup(dry_run=True).lines), 1)
+        self.assertFalse(missing.exists())
 
 
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"

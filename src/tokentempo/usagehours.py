@@ -2,6 +2,7 @@
 
 Claude Code deletes its logs after a while; what is not kept here is missing from every later evaluation.
 Only counters and names are stored, raw and unweighted, never message text, prompts, tool input or session ids.
+The names can be switched off (`collect_names`) and removed again.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from . import locking, paths, sessionlogs
+from .config import load_config
 from .jsonio import read_json, safe_text, write_json_atomic
 from .sessionlogs import unique_usage
 from .store import RETENTION_DAYS, Store
@@ -29,6 +31,7 @@ GIT_FILE_LIMIT = 4096
 _WORKTREE_LINE = re.compile(r"gitdir: (.+)/\.git/worktrees/[^/]+/?\s*$")
 
 TEXT_COLUMNS = ("cwd", "project", "branch", "model", "effort", "speed", "agent", "skill", "mcp", "entrypoint")
+NAME_COLUMNS = ("cwd", "project", "branch", "agent", "skill", "mcp")  # what `collect_names` off leaves out
 _COLUMNS = ("hour", "cwd", "project", "branch", "model", "sidechain", "effort", "speed", "agent", "skill", "mcp",
             "entrypoint", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
             "thinking_tokens", "responses")
@@ -250,10 +253,22 @@ def _with_projects(sums: Sums, stored: Set[str], places: Places) -> Sums:
     for (hour, cwd, *rest), values in sums.items():
         folder, project = projects[cwd] if cwd is not None else (None, None)
         key = tuple(v[:NAME_LIMIT] if isinstance(v, str) else v for v in (hour, folder, project, *rest))
-        total = rows.setdefault(key, [0] * len(values))
-        for i, value in enumerate(values):
-            total[i] += value
+        _add(rows, key, values)
     return rows
+
+
+def _add(rows: Sums, key: Key, values: List[int]) -> None:
+    total = rows.setdefault(key, [0] * len(values))
+    for i, value in enumerate(values):
+        total[i] += value
+
+
+def _without_names(rows: Sums) -> Sums:
+    """Rows that differ in names only become one."""
+    bare: Sums = {}
+    for key, values in rows.items():
+        _add(bare, tuple(None if column in NAME_COLUMNS else v for column, v in zip(_COLUMNS, key)), values)
+    return bare
 
 
 # ---------------------------------------------------------------- writing
@@ -273,6 +288,9 @@ def _complete_from(rows: Sums, last: Optional[int], complete: Optional[int], now
 def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, complete: int) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # Read only here: reading the logs takes minutes, and a switch turned off meanwhile must still hold.
+        if not load_config().collect_names:
+            rows = _without_names(rows)
         _replace_hours(conn, rows)
         if plan:
             name = _encodable(plan)[:NAME_LIMIT]
@@ -320,5 +338,42 @@ def _prune(conn: sqlite3.Connection, now: int) -> None:
     cutoff = now - RETENTION_DAYS * 86400
     conn.execute("DELETE FROM usage_hours WHERE hour < ?", (cutoff,))
     conn.execute("DELETE FROM plans WHERE observed_at < ?", (cutoff,))
+    _drop_unused_names(conn)
+
+
+def _drop_unused_names(conn: sqlite3.Connection) -> None:
     used = " UNION ".join(f"SELECT {c} FROM usage_hours WHERE {c} IS NOT NULL" for c in TEXT_COLUMNS)
     conn.execute(f"DELETE FROM names WHERE id NOT IN ({used})")
+
+
+# ---------------------------------------------------------------- forgetting
+
+def forget_names() -> str:
+    """Remove the stored names from the rows and from the bytes of the file; the sums stay.
+
+    Returns "ok", "none" (there is no history) or "busy" (the logs are being read); database errors propagate.
+    """
+    if not paths.database_file().exists():
+        return "none"
+    with locking.exclusive(paths.usage_lock_file()) as held:
+        if not held:
+            return "busy"
+        with closing(_open()) as conn:
+            grouped = [c for c in _COLUMNS[:12] if c not in NAME_COLUMNS]
+            fields = [f"NULL AS {c}" if c in NAME_COLUMNS else c if c in grouped else f"SUM({c}) AS {c}"
+                      for c in _COLUMNS]
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(f"CREATE TEMP TABLE bare AS SELECT {', '.join(fields)} FROM usage_hours "
+                             f"GROUP BY {', '.join('usage_hours.' + c for c in grouped)}")
+                conn.execute("DELETE FROM usage_hours")
+                conn.execute("INSERT INTO usage_hours SELECT * FROM bare")
+                _drop_unused_names(conn)
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            # Deleted values stay in free pages until the file is rebuilt. Also without any name left,
+            # so that a run after a failed VACUUM finishes the job.
+            conn.execute("VACUUM")
+    return "ok"

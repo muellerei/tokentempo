@@ -15,6 +15,7 @@ from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, response
 from tokentempo import locking, paths, usagehours
+from tokentempo.config import Config, save_config
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
 
@@ -364,6 +365,103 @@ class NeverStoredTests(HarvestTestCase):
         self.log("p/s.jsonl", rec(H, "a", branch=name, cwd="/srv/" + name))
         self.harvest()
         self.assertEqual((self.rows()[0]["branch"], self.rows()[0]["project"]), (name, "/srv/" + name))
+
+
+NAMES = ("geheimordner", "geheimzweig", "geheimrolle", "geheimskill", "geheimserver")
+NAME_FIELDS = ("cwd", "project", "branch", "agent", "skill", "mcp")
+
+
+def named(ts: float, msg_id: str, branch: str = "geheimzweig") -> dict:
+    record = rec(ts, msg_id, branch=branch, cwd="/srv/geheimordner")
+    record.update(effort="high", attributionAgent="geheimrolle", attributionSkill="geheimskill",
+                  attributionMcpServer="geheimserver", entrypoint="cli")
+    record["message"]["usage"] = dict(record["message"]["usage"], speed="fast")
+    return record
+
+
+class NameTestCase(HarvestTestCase):
+    def assert_no_name_in_the_file(self) -> None:
+        data = paths.database_file().read_bytes()
+        self.assertEqual([n for n in NAMES if n.encode() in data], [])
+        self.assertEqual([p.name for p in paths.data_dir().glob("history.sqlite3-*")], [])
+
+    def assert_only_the_other_texts(self) -> None:
+        for row in self.rows():
+            self.assertEqual([row[c] for c in NAME_FIELDS], [None] * len(NAME_FIELDS))
+            self.assertEqual((row["model"], row["effort"], row["speed"], row["entrypoint"]),
+                             ("claude-opus-5-5", "high", "fast", "cli"))
+
+
+class NamesOffTests(NameTestCase):
+    def test_no_name_reaches_the_file_and_equal_rows_become_one(self) -> None:
+        save_config(Config(collect_names=False))
+        self.log("p/s.jsonl", named(H, "a"), named(H + 1, "b", branch="geheimzweig-zwei"), named(H + HOUR, "c"))
+        self.assertEqual(self.harvest(), "ok")
+        self.assert_no_name_in_the_file()
+        self.assert_only_the_other_texts()
+        self.assertEqual([(r["hour"], r["responses"]) for r in self.rows()], [(H, 2), (H + HOUR, 1)])
+        self.assertEqual(self.per_hour(), {H: one(2), H + HOUR: one()})
+
+    def test_switched_off_while_the_logs_are_read(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        real = usagehours._read
+
+        def switching(*args):
+            sums = real(*args)
+            save_config(Config(collect_names=False))
+            return sums
+
+        with mock.patch.object(usagehours, "_read", switching):
+            self.assertEqual(self.harvest(), "ok")
+        self.assert_no_name_in_the_file()
+        self.assertEqual(self.per_hour(), {H: one()})
+
+    def test_a_full_run_takes_the_names_from_the_hours_it_replaces_only(self) -> None:
+        log = self.log("p/s.jsonl", named(H, "a"))
+        other = self.log("p/t.jsonl", named(H + HOUR, "b"), named(H + HOUR, "c"))
+        self.harvest()
+        save_config(Config(collect_names=False))
+        other.write_text(json.dumps(named(H + HOUR, "b")) + "\n")  # this hour has shrunk and stays
+        self.harvest(full=True)
+        self.assertEqual({(r["hour"], r["branch"]) for r in self.rows()}, {(H, None), (H + HOUR, "geheimzweig")})
+        self.assertEqual(self.per_hour(), {H: one(), H + HOUR: one(2)})
+
+
+class ForgetNamesTests(NameTestCase):
+    def test_names_leave_the_bytes_and_the_sums_stay(self) -> None:
+        records = [named(H + i * HOUR + j, f"m{i}-{j}", branch=f"geheimzweig-{j}") for i in range(8) for j in range(30)]
+        self.log("p/s.jsonl", *records)
+        self.harvest(plan="Max 5x")
+        before = self.per_hour()
+        self.assertEqual(usagehours.forget_names(), "ok")
+        self.assert_no_name_in_the_file()
+        self.assert_only_the_other_texts()
+        self.assertEqual(self.per_hour(), before)
+        self.assertEqual(len(self.rows()), 8)
+        self.assertEqual(sorted(t for (t,) in self.query("SELECT text FROM names")),
+                         ["claude-opus-5-5", "cli", "fast", "high"])
+        self.assertEqual(self.query("SELECT plan FROM plans"), [("Max 5x",)])
+
+    def test_rows_that_differ_in_more_than_names_stay_apart(self) -> None:
+        other = named(H, "b")
+        other.update(effort="low", isSidechain=True)
+        self.log("p/s.jsonl", named(H, "a"), other)
+        self.harvest()
+        self.assertEqual(usagehours.forget_names(), "ok")
+        self.assertEqual(sorted((r["effort"], r["sidechain"], r["responses"]) for r in self.rows()),
+                         [("high", 0, 1), ("low", 1, 1)])
+
+    def test_a_held_lock_changes_nothing(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        before = paths.database_file().read_bytes()
+        with locking.exclusive(paths.usage_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            self.assertEqual(usagehours.forget_names(), "busy")
+        self.assertEqual(paths.database_file().read_bytes(), before)
+
+    def test_without_a_history_nothing_is_created(self) -> None:
+        self.assertEqual(usagehours.forget_names(), "none")
+        self.assertFalse(paths.database_file().exists())
 
 
 class StatuslineTests(HarvestTestCase):

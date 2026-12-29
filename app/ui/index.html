@@ -298,7 +298,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     });
     const notes = [txt(fc.status === "early" ? "history.early" : "history.current")];
     if (weeks.some(w => w[2])) notes.push(txt("history.estimated"));
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${txt("app.aria.weeks")}">${p.join("")}</svg><p class="note">${notes.join(" ")}</p>`;
+    const repriced = fc.metering?.repriced_weeks;
+    const converted = repriced > 0 ? `<p class="note">${esc(TP("app.metering.repriced", repriced, { weeks: repriced }))}</p>` : "";
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${txt("app.aria.weeks")}">${p.join("")}</svg><p class="note">${notes.join(" ")}</p>${converted}`;
   }
 
   function rhythmChart(r, now) {
@@ -479,8 +481,10 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       let reserveL = txt("reserve"), reserveV = fc.status === "early" ? "–" : `${Math.max(0, Math.round(100 - fc.point))} ${txt("points")}`;
       if (fc.status === "ease" && fc.limit_at) { reserveL = txt("limit_at"); reserveV = when(fc.limit_at); }
       let paceS = "";
-      if (fc.pace_avg_24h && fc.pace_24h != null && fc.elapsed > 100 / 7) {
-        const ratio = fc.pace_24h / fc.pace_avg_24h;
+      // The core compares at the normal rate (null: nothing to compare). A core without the field gets the old figure.
+      const ratio = fc.pace_ratio !== undefined ? fc.pace_ratio
+        : fc.pace_avg_24h && fc.pace_24h != null && fc.elapsed > 100 / 7 ? fc.pace_24h / fc.pace_avg_24h : null;
+      if (ratio != null) {
         paceS = txt(ratio > 1.15 ? "pace.faster" : ratio < 0.85 ? "pace.slower" : "pace.same");
       }
       if (fc.pace_24h_estimated) paceS = paceS ? `${paceS} (${txt("app.partly_estimated")})` : txt("app.partly_estimated");
@@ -573,7 +577,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false };
-  const APP_VERSION = "48";
+  const APP_VERSION = "49";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();

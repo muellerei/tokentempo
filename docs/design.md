@@ -26,7 +26,7 @@ Below it a legend with the values and a sentence about the fair-pace mark.
 - Used: thick, solid. Estimated before the measurement began: thin, semi-transparent.
 - Fair pace (rhythm): dotted.
 - Forecast: dashed, with a gray band.
-- Earlier weeks: measured filled gray, estimated hatched with "~", this week dashed, with its sentence only when the bar is there; in the early phase there is no bar, but "forecast follows".
+- Earlier weeks: measured filled gray, estimated hatched with "~", this week dashed, with its sentence only when the bar is there; in the early phase there is no bar, but "forecast follows". When the forecast converted past weeks to the running week's rate, a sentence below the chart says so: the bars keep what counted at the time, so they do not match the usual value shown above, and the sentence explains the gap. It gives no cause, and the app names no announced period anywhere: a percent can buy more for other reasons too (another plan, other models, less work on claude.ai), and the page shows what the measurements show.
 
 ## Language
 

@@ -7,7 +7,7 @@ command shows its options with `--help`.
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
 | `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
-| `collect --forget-names` | by hand | removes the stored names from the usage per hour (below) |
+| `collect --forget-names` | by hand, Mac app | removes the stored names from the usage per hour (below) |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
@@ -30,7 +30,7 @@ command shows its options with `--help`.
 ## `json`: all data for the interface
 
 `tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
-object and otherwise calls only `collect --force` and `config` (the fixed list below). A core that delivers these fields replaces the
+object and otherwise calls only `collect --force`, `collect --forget-names` and `config` (the fixed list below). A core that delivers these fields replaces the
 Python core without the interface changing. The interface ignores an unknown field (tolerant reading).
 
 Nested fields are written with a dot (`week.factor`). `snapshot`, `week`, `five` and `rhythm` are `null` as long as
@@ -193,12 +193,13 @@ and fails as soon as one of the two sides has one more field.
 
 ## Calls of the Mac app
 
-The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, `collect --force` 100 s):
+The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, the `collect` calls 100 s):
 
 | Call | Meaning |
 |---|---|
 | `json` | read all data |
 | `collect --force` | query the sources now |
+| `collect --forget-names` | remove the [stored names](#collect---forget-names-remove-stored-names), after the question in the settings |
 | `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
 | `config language auto`, `config language de`, `config language en` | set the language of the core, the statusline and the app |
 | `config detected_periods on`, `config detected_periods off` | switch the search for [detected periods](forecast.md#detected-periods) |

@@ -415,6 +415,204 @@ test("a read that was already running does not stand in for the one after the sw
   assert.ok(calls.lastIndexOf("json") > calls.indexOf("config"), calls.join(" "));
 });
 
+// -------------------------------------------------------------- the texts of the switches
+
+const TEXTS = {
+  de: [
+    "Erkennen, wenn ein Prozent mehr oder weniger bringt",
+    "Zeigt es an der Woche an. Brachte ein Prozent eine Zeit lang deutlich mehr, rechnet die Prognose diese Zeit nach ihrem Ende um.",
+    "Namen von Projekten und Branches speichern",
+    "Damit zeigen die Kosten, wie viele Prozentpunkte jedes Projekt verbraucht hat. Gespeichert werden auch Ordner, Agentenrollen, Skills und MCP-Server, bis zu 400 Tage, nur auf diesem Mac. Ausgeschaltet kommen keine neuen Namen dazu, gespeicherte lassen sich hier entfernen.",
+  ],
+  en: [
+    "Detect when a percent brings more or less",
+    "Shows it with the week. If a percent brought clearly more for a while, the forecast converts that time once it has ended.",
+    "Store names of projects and branches",
+    "With them, the costs show how many percentage points each project used. Folders, agent roles, skills and MCP servers are stored too, for up to 400 days, only on this Mac. Switched off, no new names are added, and stored ones can be removed here.",
+  ],
+};
+
+for (const language of ["de", "en"]) {
+  test(`${language}: the two switches say what they do`, async () => {
+    const page = await runPage({ ...data(language), detected_periods: true, collect_names: true });
+    const dialog = await openSettings(page);
+    for (const text of TEXTS[language]) assert.ok(dialog.includes(`>${text}<`), text);
+  });
+}
+
+// -------------------------------------------------------------- removing the stored names
+
+const FORGET = {
+  de: {
+    button: "Gespeicherte Namen entfernen",
+    question: "Gespeicherte Namen endgültig entfernen? Die Zahlen bleiben. Die Kosten zeigen weiter Namen aus den Protokollen von Claude Code, auch in Backups können noch welche stehen.",
+    yes: "Entfernen", no: "Abbrechen",
+    done: "Gespeicherte Namen entfernt.",
+    failed: "Die Namen konnten nicht entfernt werden: ",
+  },
+  en: {
+    button: "Remove stored names",
+    question: "Remove the stored names for good? The numbers stay. The costs still show names from the session logs of Claude Code, and backups may contain some too.",
+    yes: "Remove", no: "Cancel",
+    done: "Stored names removed.",
+    failed: "The names could not be removed: ",
+  },
+};
+const FORGET_CALL = "collect --forget-names";
+const has = (dialog, id) => dialog.includes(`id="${id}"`);
+const buttonOf = (dialog, id) => dialog.match(new RegExp(`<button[^>]*id="${id}"[^>]*>[^<]*</button>`))?.[0] ?? "";
+
+// `answer` is what the core answers to the removal, an Error stands for a call that fails in the shell;
+// `hold` keeps the answer back until `release()`.
+async function forgetPage({ language = "de", extra = {}, answer = { code: 0, stdout: "ok\n", stderr: "" }, hold = false } = {}) {
+  const d = { ...data(language), detected_periods: true, collect_names: false, names_stored: true, ...extra };
+  const page = await runPage(() => d, { onConfig: args => { d[args[1]] = args[2] === "on"; } });
+  const core = page.desktop.core;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  page.desktop.core = async args => {
+    if (args[1] !== "--forget-names") return core(args);
+    page.log.calls.push(args);
+    if (hold) await held;
+    if (answer instanceof Error) throw answer;
+    if (answer.code === 0) d.names_stored = false;
+    return answer;
+  };
+  await openSettings(page);
+  page.log.calls.length = 0;
+  const dialog = () => page.el("settingsDlg").innerHTML;
+  const click = async id => { page.el(id).onclick(); await page.settle(); };
+  const calls = () => page.log.calls.map(a => a.join(" "));
+  return { page, d, dialog, click, calls, release };
+}
+
+for (const language of ["de", "en"]) {
+  test(`${language}: the button stands under the note of the switch and asks before it removes`, async () => {
+    const t = FORGET[language];
+    const { page, dialog, click, calls } = await forgetPage({ language });
+    assert.match(buttonOf(dialog(), "forgetBtn"), new RegExp(`type="button".*>${t.button}<`));
+    assert.ok(dialog().indexOf('id="forgetBtn"') > dialog().indexOf(TEXTS[language][3]), "under the note");
+    await click("forgetBtn");
+    assert.deepEqual(calls(), [], "the first click only asks");
+    assert.ok(dialog().includes(t.question));
+    assert.ok(!has(dialog(), "forgetBtn"), "the button gives way to the question");
+    assert.match(buttonOf(dialog(), "forgetCancelBtn"), new RegExp(`type="button".*>${t.no}<`));
+    assert.match(buttonOf(dialog(), "forgetConfirmBtn"), new RegExp(`type="button".*>${t.yes}<`));
+    assert.ok(dialog().indexOf('id="forgetCancelBtn"') < dialog().indexOf('id="forgetConfirmBtn"'));
+    assert.equal(page.log.focused, "forgetCancelBtn");
+    await click("forgetCancelBtn");
+    assert.deepEqual(calls(), []);
+    assert.ok(has(dialog(), "forgetBtn") && !dialog().includes(t.question));
+    assert.equal(page.log.focused, "forgetBtn");
+  });
+
+  test(`${language}: removing calls the core once, reads again and says so`, async () => {
+    const t = FORGET[language];
+    const { dialog, click, calls } = await forgetPage({ language });
+    await click("forgetBtn");
+    await click("forgetConfirmBtn");
+    assert.deepEqual(calls(), [FORGET_CALL, "json --no-costs"]);
+    assert.ok(!has(dialog(), "forgetBtn") && !has(dialog(), "forgetConfirmBtn"));
+    assert.ok(dialog().includes(`role="status">${t.done}<`), dialog());
+  });
+
+  test(`${language}: a refusal of the core arrives escaped and the button stays`, async () => {
+    const t = FORGET[language];
+    // The core explains itself on stdout; a warning on stderr must not take its place. The names are
+    // already gone from the rows when only the rebuild of the file fails.
+    const answer = { code: 1, stdout: "Run it again <now> & \"then\".\n", stderr: "tokentempo: warning: noise\n" };
+    const { page, d, dialog, click, calls } = await forgetPage({ language, answer });
+    await click("forgetBtn");
+    d.names_stored = false;
+    await click("forgetConfirmBtn");
+    assert.ok(dialog().includes(`role="alert">${t.failed}Run it again &lt;now&gt; &amp; &quot;then&quot;.<`), dialog());
+    assert.ok(!dialog().includes(t.done));
+    assert.ok(has(dialog(), "forgetBtn"), "only a second run can finish the job");
+    assert.doesNotMatch(buttonOf(dialog(), "forgetBtn"), /disabled/);
+    page.log.calls.length = 0;
+    await click("forgetBtn");
+    await click("forgetConfirmBtn");
+    assert.equal(calls()[0], FORGET_CALL);
+    await openSettings(page);
+    assert.ok(!has(dialog(), "forgetBtn"), "gone after the window is opened again");
+    assert.doesNotMatch(dialog(), /role="alert"/);
+  });
+}
+
+test("a call that fails in the shell or in a crash of the core is reported too", async () => {
+  for (const [answer, text] of [
+    [new Error("core timed out after 100 s"), "core timed out after 100 s"],
+    [{ code: 1, stdout: "", stderr: "Traceback\n" }, "Traceback"],
+    [{ code: 2, stdout: "", stderr: "" }, "exit 2"],
+  ]) {
+    const { dialog, click } = await forgetPage({ answer });
+    await click("forgetBtn");
+    await click("forgetConfirmBtn");
+    assert.ok(dialog().includes(`role="alert">${FORGET.de.failed}${text}<`), text);
+    assert.ok(has(dialog(), "forgetBtn"));
+  }
+});
+
+test("no button while names are collected, while none are stored or with an older core", async () => {
+  for (const extra of [{ collect_names: true }, { names_stored: false }, { names_stored: null }, { names_stored: undefined }, { collect_names: undefined }]) {
+    const { dialog } = await forgetPage({ extra });
+    assert.ok(!has(dialog(), "forgetBtn"), JSON.stringify(extra));
+  }
+});
+
+test("the button is locked while the removal runs and no second call starts", async () => {
+  const { page, dialog, click, calls, release } = await forgetPage({ hold: true });
+  await click("forgetBtn");
+  await click("forgetConfirmBtn");
+  assert.match(buttonOf(dialog(), "forgetBtn"), / disabled/);
+  await click("forgetConfirmBtn");
+  // Closing and opening again must not unlock it.
+  await openSettings(page);
+  assert.match(buttonOf(dialog(), "forgetBtn"), / disabled/);
+  await click("forgetBtn");
+  await click("forgetConfirmBtn");
+  assert.deepEqual(calls(), [FORGET_CALL]);
+  release();
+  await page.settle();
+  assert.ok(dialog().includes(FORGET.de.done));
+});
+
+test("opening the window again or flipping a switch drops the question", async () => {
+  const { page, dialog, click, calls } = await forgetPage();
+  await click("forgetBtn");
+  await openSettings(page);
+  assert.ok(!dialog().includes(FORGET.de.question) && has(dialog(), "forgetBtn"));
+  for (const target of [{ name: "detected_periods", checked: false }, { name: "showGuard", checked: true }]) {
+    await click("forgetBtn");
+    await flip(page, target.name, target.checked);
+    assert.ok(!dialog().includes(FORGET.de.question), target.name);
+    assert.ok(has(dialog(), "forgetBtn"), target.name);
+  }
+  assert.ok(!calls().includes(FORGET_CALL));
+});
+
+test("a read that was already running does not stand in for the one after the removal", async () => {
+  const { page, click, calls } = await forgetPage();
+  const answer = page.desktop.core;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let first = true;
+  page.desktop.core = async args => {
+    const hold = args[0] === "json" && first;
+    if (hold) first = false;
+    const result = await answer(args);
+    if (hold) await held;
+    return result;
+  };
+  page.tick();
+  await page.settle();
+  await click("forgetBtn");
+  await click("forgetConfirmBtn");
+  release();
+  await page.settle();
+  assert.ok(calls().lastIndexOf("json --no-costs") > calls().indexOf(FORGET_CALL), calls().join(" | "));
+});
+
 // -------------------------------------------------------------- the changed plan
 
 const PLAN = {

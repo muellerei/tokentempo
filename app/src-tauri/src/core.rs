@@ -11,6 +11,7 @@ const ALLOWED: &[&[&str]] = &[
     &["json"],
     &["json", "--no-costs"],
     &["collect", "--force"],
+    &["collect", "--forget-names"],
     &["config", "api_fallback", "on"],
     &["config", "api_fallback", "off"],
     &["config", "language", "auto"],
@@ -188,7 +189,14 @@ mod tests {
             assert!(!allowed(&v(&["config", key, "maybe"])), "{key}");
             assert!(!allowed(&v(&["config", key, "on", "x"])), "{key}");
         }
-        assert!(!allowed(&v(&["collect", "--forget-names"])));
+    }
+
+    #[test]
+    fn forgetting_the_stored_names_is_allowed_exactly_so() {
+        assert!(allowed(&v(&["collect", "--forget-names"])));
+        assert!(!allowed(&v(&["collect"])));
+        assert!(!allowed(&v(&["collect", "--forget-names", "--force"])));
+        assert!(!allowed(&v(&["collect", "--forget-names", "x"])));
     }
 
     #[test]
@@ -198,6 +206,7 @@ mod tests {
         assert_eq!(limit_for(&v(&["config", "api_fallback", "on"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "language", "de"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["collect", "--force"])), Duration::from_secs(100));
+        assert_eq!(limit_for(&v(&["collect", "--forget-names"])), Duration::from_secs(100));
     }
 
     #[test]

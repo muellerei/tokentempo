@@ -13,7 +13,7 @@
 | Launch at login | on/off | on (at the first start) |
 | Show guard (section "Guard") | on/off | off |
 | Show costs (section "Costs"; off, the app does not calculate the costs at all) | on/off | off |
-| Detect changes in what a percent buys (setting `detected_periods` of the core) | on/off | on |
+| Detect when a percent brings more or less (setting `detected_periods` of the core) | on/off | on |
 | Store names of projects and branches (setting `collect_names` of the core) | on/off | on |
 | Use the unofficial usage endpoint as fallback | on/off | off |
 | Language | automatic / German / English | automatic |
@@ -58,6 +58,8 @@ against your choice.
 
 With `collect_names` off, every hour written from then on has no names; the numbers are collected as before. Names
 already stored stay until they age out. `tokentempo collect --forget-names` removes them ([cli.md](cli.md#collect---forget-names-remove-stored-names)).
+The Mac app does the same with the button "Remove stored names" under the switch "Store names of projects and branches",
+shown while that switch is off and names are stored; it asks before it removes them.
 
 `statusline_warning` controls the statusline warning (see [features.md](features.md)), the `agent_*` switches
 the guard (see [cli.md](cli.md), section `guard`). `agent_guard_enabled` is the guard's emergency off, without touching

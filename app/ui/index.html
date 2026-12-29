@@ -93,6 +93,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 .opts fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
 .opts legend { font-size: 12px; color: var(--muted); padding: 0; margin-bottom: 4px; width: 100%; }
 .opts label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.forget { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.forget > span, .forget > p { width: 100%; }
 .trayrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .seg { display: inline-flex; justify-self: start; border: 1px solid var(--hair); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; font-size: 12px; padding: 4px 12px; }
@@ -795,7 +797,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "56";
+  const APP_VERSION = "57";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -866,8 +868,52 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   // The state is the one `json` names; a core older than the app names none and gets no switch.
   function analysisSwitches() {
     const rows = Object.entries(CORE_SWITCHES).filter(([key]) => typeof lastData?.[key] === "boolean")
-      .map(([key, text]) => `${check(key, txt(`app.settings.${text}`), lastData[key])}<span class="note">${txt(`app.settings.${text}_note`)}</span>`);
+      .map(([key, text]) => `${check(key, txt(`app.settings.${text}`), lastData[key])}<span class="note">${txt(`app.settings.${text}_note`)}</span>${key === "collect_names" ? forgetPart() : ""}`);
     return rows.length ? `<fieldset><legend>${txt("app.settings.analysis")}</legend>${rows.join("")}</fieldset>` : "";
+  }
+
+  // Removing the stored names: the question, the running call and its outcome. All but the running call
+  // end with the window; that one must survive it, so that no second call starts.
+  let forgetAsking = false, forgetRunning = false, forgetDone = false, forgetError = "";
+
+  function forgetPart() {
+    const button = (id, key, disabled = false) => `<button type="button" id="${id}"${disabled ? " disabled" : ""}>${txt(`app.settings.${key}`)}</button>`;
+    // After a failure the button stays even without names left: only another run can finish rebuilding the file.
+    const offered = lastData.collect_names === false && (forgetRunning || forgetError !== "" || (lastData.names_stored === true && !forgetDone));
+    let part = "";
+    if (forgetAsking) part = `<span>${txt("app.settings.forget_question")}</span>${button("forgetCancelBtn", "forget_no")}${button("forgetConfirmBtn", "forget_yes")}`;
+    else if (offered) part = button("forgetBtn", "forget", forgetRunning);
+    if (forgetError) part += `<p class="banner" role="alert">${txt("app.settings.forget_failed", { error: esc(forgetError) })}</p>`;
+    if (forgetDone) part += `<span class="note" role="status">${txt("app.settings.forget_done")}</span>`;
+    return part && `<div class="forget">${part}</div>`;
+  }
+
+  function wireForgetButtons() {
+    const wire = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+    const ask = (asking, focus) => { forgetAsking = asking; fillSettings(); $(focus)?.focus(); };
+    wire("forgetBtn", () => ask(true, "forgetCancelBtn"));
+    wire("forgetCancelBtn", () => ask(false, "forgetBtn"));
+    wire("forgetConfirmBtn", forgetNames);
+  }
+
+  async function forgetNames() {
+    if (forgetRunning) return;
+    forgetRunning = true;
+    forgetAsking = false;
+    forgetError = "";
+    fillSettings();
+    try {
+      const r = await desktop.core(["collect", "--forget-names"]);
+      // Unlike `core()`: the core explains a refusal on stdout, and a warning on stderr must not hide it.
+      if (r.code !== 0) throw new Error((r.stdout || r.stderr || `exit ${r.code}`).trim());
+      forgetDone = true;
+    } catch (e) {
+      console.warn(e);
+      forgetError = e.message.slice(0, 300);
+    }
+    await rereadAfterChange();
+    forgetRunning = false;
+    if ($("settingsDlg").open) fillSettings();
   }
 
   // Login item as the system reports it; null while unknown. Never taken from localStorage.
@@ -941,8 +987,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       box.replaceChildren(...(box.hidden ? [] : [paintTrayIcon(lastData.week || lastData.five)]));
     };
     preview();
-    form.onchange = async (ev) => {
-      const t = ev.target;
+    const change = async (t) => {
       if (t.name === "language") { await changeLanguage(t.value); return; }
       else if (t.name === "badge") settings.badge = t.value;
       else if (t.name === "trayIcon") settings.trayIcon = t.checked;
@@ -970,7 +1015,17 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       preview();
       if (lastData) { updateBadge(lastData); await updateTray(lastData); }
     };
+    form.onchange = async (ev) => {
+      // Any switch drops the question about the names, and the report of a removal is then out of date.
+      const asked = forgetAsking || forgetDone;
+      forgetAsking = false;
+      forgetDone = false;
+      await change(ev.target);
+      // Not every change draws the dialog again.
+      if (asked) fillSettings();
+    };
     wireTrayButtons(dlg);
+    wireForgetButtons();
   }
 
   // The language is a setting of the core: set it there, read the answer again and build every text,
@@ -997,10 +1052,14 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       fillSettings();
       return;
     }
-    // A read that started before the change would be shared and show the old state.
+    await rereadAfterChange();
+    fillSettings();
+  }
+
+  // A read that started before a change would be shared and show the old state.
+  async function rereadAfterChange() {
     await inflight?.promise.catch(() => {});
     await refresh(false);
-    fillSettings();
   }
 
   // Any difference counts, also a pre-release against its release: app and core come from one release.
@@ -1015,6 +1074,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       desktop.notification.state().catch(() => "unknown"),
     ]);
     settingsError = "";
+    forgetAsking = forgetDone = false;
+    forgetError = "";
     fillSettings();
     const dlg = $("settingsDlg");
     if (!dlg.open) dlg.showModal();

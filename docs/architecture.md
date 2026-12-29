@@ -48,8 +48,9 @@ The core gets its numbers in three ways, stores them locally and computes the fo
  │  Shell: Rust/Tauri (src-tauri)   │        └── mcp (stdio) ────────────────────▶ agents via MCP
  │   • calls the core only from a   │            budget_status, reserve, costs,     (docs/mcp.md)
  │     fixed list: json, collect    │            baseline_compare, rhythm,
- │     --force and config for       │            guard_stats
- │     api_fallback, language,      │
+ │     --force, collect             │            guard_stats
+ │     --forget-names and config    │
+ │     for api_fallback, language,  │
  │     detected_periods,            │
  │     collect_names                │
  │   • menu bar, Dock, window,      │
@@ -122,7 +123,7 @@ converted periods, how accurately each rule would have hit, and delivers the wid
 
 - **Mac app** (`app/`): a Tauri shell around the interface `app/ui/index.html`. Through the adapter
   `app/ui/desktop.js` (object `desktop`) the interface calls only named capabilities of the shell. The shell calls the core from a fixed
-  list (`json`, `collect --force`, `config api_fallback on|off`, `config language auto|de|en`, `config detected_periods on|off`,
+  list (`json`, `collect --force`, `collect --forget-names`, `config api_fallback on|off`, `config language auto|de|en`, `config detected_periods on|off`,
   `config collect_names on|off`), without a shell, with a timeout and abort of the
   whole process group. Every 3 minutes it triggers an event, on which the interface calls `tokentempo json`
   (also with the window hidden; a JS timer would be throttled there), and it draws the window, menu bar and

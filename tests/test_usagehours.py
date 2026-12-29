@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, response
-from tokentempo import locking, paths, usagehours
+from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
+from tokentempo import changes, locking, metering, paths, usagehours
 from tokentempo.config import Config, save_config
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
@@ -280,7 +281,7 @@ class SeriesTests(HarvestTestCase):
         self.assertEqual(self.harvest(), "ok")
         data = self.series()
         self.assertEqual(data, {"generated_at": int(NOW), "start_hour": H // HOUR,
-                                "values": [90.0, 0.0, 45.0] + [0.0] * (full_hours(NOW) - H // HOUR - 2)})
+                                "values": [90.0, 0.0, 45.0] + [0.0] * (full_hours(NOW) - H // HOUR - 2), "detected": []})
         self.assertNotIn(SECRET, paths.session_history_file().read_text())
 
     def test_only_the_last_12_weeks(self) -> None:
@@ -621,6 +622,114 @@ class StatuslineTests(HarvestTestCase):
         self.assertLess(done["seconds"], 0.5)
         self.assertEqual([s[1] for s in store.samples("seven_day")], [42.0])
         self.assertEqual(self.per_hour(), {H: one()})
+
+
+class FindingTests(HarvestTestCase):
+    """The search over the stored usage: what is left out, what is held and what reaches the series."""
+
+    def store(self, gains, tokens, model=OPUS, fast=()) -> float:
+        """Replace the history by this one; returns its end. `fast` holds tokens per hour used in fast mode."""
+        end = T0 + len(gains) * HOUR
+        samples = week_samples(gains)
+        rows = [(hour, name, None, amount) for hour, name, amount in token_hours(tokens, model)]
+        rows += [(hour, name, "fast", amount) for hour, name, amount in token_hours(list(fast), model)]
+        with closing(usagehours._open()) as conn:
+            conn.execute("BEGIN")
+            for table in ("samples", "usage_hours", "harvest"):
+                conn.execute(f"DELETE FROM {table}")
+            conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                             "VALUES (?, 'seven_day', ?, ?, 'statusline')", samples)
+            names = {text for row in rows for text in row[1:3] if text}
+            conn.executemany("INSERT OR IGNORE INTO names (text) VALUES (?)", [(n,) for n in names])
+            number = dict(conn.execute("SELECT text, id FROM names"))
+            conn.executemany("INSERT INTO usage_hours (hour, model, speed, input_tokens, output_tokens, "
+                             "cache_creation_tokens, cache_read_tokens, thinking_tokens, responses) "
+                             "VALUES (?, ?, ?, ?, 0, 0, 0, 0, 1)",
+                             [(hour * HOUR, number[m], number.get(speed), round(amount * 1e6))
+                              for hour, m, speed, amount in rows])
+            conn.execute("INSERT INTO harvest VALUES (1, ?, ?)", (end, T0))
+            conn.execute("COMMIT")
+        return end
+
+    def halved(self, seed: int = 1) -> float:
+        return self.store(*trajectory(seed, 49, lambda d: .5 if 28 <= d < 42 else 1.0))
+
+    def detected(self) -> list:
+        return json.loads(paths.session_history_file().read_text())["detected"]
+
+    def findings(self) -> list:
+        return self.query("SELECT start_at, end_at, factor FROM findings")
+
+    def test_a_finished_cheaper_period_is_held_and_listed_with_full_hours(self) -> None:
+        now = self.halved()
+        self.assertEqual(usagehours.refresh_changes(now), "ok")
+        (entry,) = self.detected()
+        self.assertEqual(changes.read_detected({"detected": [entry]}), [entry])
+        self.assertEqual((entry["start"] % HOUR, entry["end"] % HOUR, entry["running"]), (0, 0, False))
+        self.assertTrue(.42 <= entry["factor"] <= .58, entry)
+        ((start, end, factor),) = self.findings()
+        self.assertEqual((start, end, round(factor, 4)), (entry["start"], entry["end"], entry["factor"]))
+
+    def test_the_announced_periods_change_nothing(self) -> None:
+        now = self.halved()
+        during = (metering.Period(T0 + 30 * DAY, T0 + 40 * DAY, 0.5),)
+        listed = []
+        for switch in (True, False):
+            save_config(Config(announced_periods=switch))
+            with mock.patch.object(metering, "ANNOUNCED", during):
+                usagehours.refresh_changes(now)
+            listed.append(self.detected())
+        self.assertEqual(listed[0], listed[1])
+        self.assertEqual(len(listed[0]), 1)
+
+    def test_fast_mode_costs_no_percent_and_sonnet_weighs_less(self) -> None:
+        for seed in SEEDS:
+            gains, tokens = trajectory(seed, 33)
+            extra = [t if h >= 28 * 24 else 0 for h, t in enumerate(tokens)]
+            sonnet = trajectory(seed, 38, more=lambda d: 1.8 if d >= 28 else 1.0)
+            for name, args in (("fast", (gains, tokens, OPUS, extra)),
+                               ("sonnet", (*sonnet, lambda d: SONNET if d >= 28 else OPUS))):
+                with self.subTest(seed=seed, name=name):
+                    usagehours.refresh_changes(self.store(*args))
+                    self.assertEqual([e for e in self.detected() if e["running"]], [])
+
+    def test_a_finding_survives_a_run_that_stops_after_the_transaction(self) -> None:
+        now = self.halved()
+        with mock.patch.object(usagehours, "write_json_atomic", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                usagehours.refresh_changes(now)
+        held = self.findings()
+        self.assertEqual(len(held), 1)
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn, conn:
+            conn.execute("DELETE FROM usage_hours WHERE hour > ?", (T0 + DAY,))  # the search finds nothing now
+        usagehours.refresh_changes(now + 6 * HOUR)
+        self.assertEqual([(e["start"], e["end"]) for e in self.detected()], [held[0][:2]])
+
+    def test_switched_off_nothing_is_listed_and_the_findings_stay(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now)
+        listed, held = self.detected(), self.findings()
+        save_config(Config(detected_periods=False))
+        usagehours.refresh_changes(now + HOUR)
+        self.assertEqual((self.detected(), self.findings()), ([], held))
+        save_config(Config())
+        with mock.patch.object(changes, "search_all", return_value=[]):
+            usagehours.refresh_changes(now + 2 * HOUR)
+        self.assertEqual(self.detected(), listed)
+
+    def test_a_failing_search_keeps_usage_and_series_and_is_noted(self) -> None:
+        self.halved()
+        now = T0 + 49 * DAY
+        usagehours.refresh_changes(now)
+        listed = self.detected()
+        self.log("p/s.jsonl", rec(now + 10, "new"))
+        with mock.patch.object(changes, "update", side_effect=ZeroDivisionError("broken search")):
+            self.assertEqual(self.harvest(now + HOUR), "failed")
+        self.assertIn("broken search", json.loads(paths.collector_state_file().read_text())["bootstrap_error"])
+        self.assertIn(one(), self.per_hour().values())
+        series = json.loads(paths.session_history_file().read_text())
+        self.assertEqual((series["generated_at"], series["values"][-2]), (now + HOUR, 45.0))
+        self.assertEqual(series["detected"], listed)
 
 
 if __name__ == "__main__":

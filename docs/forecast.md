@@ -195,6 +195,51 @@ months stay comparable.
   looks faster than the week's average. There is none in the first 24 hours of a week or without usage.
   `pace_24h`, `pace_avg_24h` and `daily_budget` stay the points Claude reported.
 
+## Detected periods
+
+Usage can count differently without anyone announcing it. After every collection tokentempo therefore searches the
+last ten weeks for [detected periods](../GLOSSARY.md#detected-period): spans in which one percent of the week limit
+brought clearly more or clearly fewer tokens than in the rest of the time. It says what was measured, never why.
+The result is stored; the forecast and the displays do not read it yet.
+
+**What goes in,** hour by hour: the percent gained according to your own measurements, and the tokens from the
+[usage per hour](privacy.md#usage-per-hour), Opus and Fable weighted 1.6, all other models 1. The weight is an
+assumption: measured on one user's data over 26 days, one point brought 5.3 million tokens with Opus and 9.4 million
+with Sonnet and Haiku, and between 1.4 and 2.2 the search gives the same result. An hour counts from the first
+measurement of its week to the end of the week or now, also with no gain, because percent come in whole steps. Left
+out are:
+
+- tokens used in fast mode: a subscription pays it from credits only, so it costs no percent
+- hours before all logs were still there
+- hours before the first measurement of a week, and from the hour on at which the week stayed at the limit
+- hours in which the 5-hour window was full, since further work then runs on credits
+- a fall of the percent within a week
+
+The [announced periods](#announced-periods) do not go in.
+
+**The search** takes the span that best splits the hours into inside and outside, by
+`P_in² / T_in + P_out² / T_out - P² / T` (P percent, T tokens). Its factor is `(P_in / T_in) / (P_out / T_out)`; below
+1 a percent brought more.
+
+- First only spans with a factor below 1/1.5, and only without one, spans above 1.5.
+- A span holds at least 24 hours and 4 points, leaves at least 120 hours and 10 points outside, has 120 hours before
+  it, explains at least 80 % of what the best split of either kind explains, and keeps the distance against the time
+  before alone and, from 48 hours on, against the time after alone.
+- Its hours are taken out and the search runs again, at most three times.
+- It is running while it reaches into the last 24 hours before the newest hour with usage, else finished.
+
+**Holding on:** a finished period in which a percent brought more is kept until its end is 70 days old, so that it
+does not vanish while its weeks still count. For seven days after its end a finished result that differs by more than
+24 hours or 0.05 in the factor replaces it, and a running one removes it, because it had not ended. After that it no
+longer changes, and its hours leave the search. A dearer result never changes it.
+
+**Limits:** factors between 1/1.5 and 1.5 are mostly not found. Usage in claude.ai and on another computer is not
+visible and shifts the value. A change of models beyond the weight above, or strongly differing weeks, can show as a
+period for a while.
+
+`tokentempo config detected_periods off` switches the detection off: nothing is listed any more, the kept periods stay
+stored and come back with `on`.
+
 ## Band: width by days until the reset
 
 The upper edge is `max(share value, point + w)` (the share value only from 10 % of the time and with at least 3 % profile share, otherwise `point + w`), the lower `max(used, point − w)`. The half width

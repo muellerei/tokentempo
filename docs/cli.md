@@ -12,7 +12,7 @@ command shows its options with `--help`.
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
 | `bootstrap [--force]` | by hand | reads the session logs now, however far behind, and writes the hourly values of the forecast; `--force` reads all logs again. Prints `collected`, `cached` (already done this hour), `no-session-logs`, `busy` (another run is reading) or `failed` (exit code 1) |
-| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
+| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise; `detected_periods` takes effect at once and `budget.json` is written again, else the output ends with `(takes effect with the next collection)` |
 | `budget --json` | agents, hooks | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
 | `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
@@ -43,6 +43,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
+| `detected_periods` | boolean | setting `detected_periods` (the search for [detected periods](forecast.md#detected-periods) on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
 | `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |

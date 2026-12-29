@@ -33,6 +33,13 @@ class AnnouncedPeriodsSettingTests(TempHomeTestCase):
         self.assertIs(load_config().announced_periods, False)
 
 
+class DetectedPeriodsSettingTests(TempHomeTestCase):
+    def test_on_until_switched_off(self) -> None:
+        self.assertIs(load_config().detected_periods, True)
+        write_json_atomic(paths.config_file(), {"detected_periods": False})
+        self.assertIs(load_config().detected_periods, False)
+
+
 class LanguageSettingTests(TempHomeTestCase):
     """`language` takes exactly `auto`, `de` or `en`; anything else is an error and changes nothing."""
 

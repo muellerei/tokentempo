@@ -101,7 +101,10 @@ read first, then one transaction writes, so the statusline does not wait. An err
 `collector.json` until the next success.
 
 After the rows are stored, `refresh_changes` writes `session_history.json` from them alone, under `changes.lock`: the
-weighted sum of every hour of the last 12 weeks. Before the first hour from which on all logs were still there, an
+weighted sum of every hour of the last 12 weeks, with the [detected periods](forecast.md#detected-periods). For these
+it reads the samples and the rows, hands them to `changes.py` and keeps the finished findings in the table `findings`,
+in one transaction before the file is written. If the search fails, the series is written all the same, with the
+periods of the file as it was, and the error is noted. Before the first hour from which on all logs were still there, an
 hour keeps the higher value of the file as it was and the table, and an empty table writes nothing, so an installation
 that was updated keeps its old values until the first run is done.
 If this write fails, the stored usage stays and the next run writes the file, also within the same hour.
@@ -258,6 +261,7 @@ Outside the data folder the Mac app creates only:
 | `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks (continued past the limit), accuracy, reconstruction, estimates, rhythm |
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
+| `changes.py` | search for periods in which a percent brought more or fewer tokens, the rule for holding on to them, reading them from `session_history.json`; pure functions |
 | `metering.py` | the list of announced periods and the conversion of past weeks to the running week's tariff; pure functions |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |

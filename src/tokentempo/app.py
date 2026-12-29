@@ -582,6 +582,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     result: Dict[str, object] = {"version": EXPORT_VERSION, "core_version": __version__, "now": int(current),
                                  "api_fallback": config.api_fallback,
                                  "collect_names": config.collect_names,
+                                 "detected_periods": config.detected_periods,
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
@@ -890,4 +891,14 @@ def set_config(key: str, value: str) -> str:
     if key == "announced_periods" and config.announced_periods != current:
         # The bench file of the other list is dropped on reading; budget.json would stand for up to 5 minutes.
         _update_budget(load_snapshot(), time.time(), config)
-    return f"{key} = {getattr(config, key)}"
+    later = ""
+    if key == "detected_periods" and config.detected_periods != current and paths.database_file().exists():
+        now = time.time()
+        try:
+            done = usagehours.refresh_changes(now) == "ok"
+        except Exception as exc:  # noqa: BLE001 - the setting is saved; the next collection applies it
+            print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
+            done = False
+        later = "" if done else " (takes effect with the next collection)"
+        _update_budget(load_snapshot(), now, config)
+    return f"{key} = {getattr(config, key)}{later}"

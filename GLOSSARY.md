@@ -138,6 +138,10 @@ _Avoid_: full week, capped week
 A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
 _Avoid_: promotion, discount window
 
+<a id="detected-period"></a>**detected period**:
+A span of full hours, found in your own data, in which one percent of the week limit brought more or fewer tokens than in the rest of the last ten weeks. Its factor is the percent per token inside against outside (below 1: a percent brought more). It is `running` or finished. Unlike an **announced period** it states no cause.
+_Avoid_: promotion, anomaly, discount
+
 <a id="k"></a>**k**:
 The percent of the limit one unit of session-log activity costs at the normal rate, taken from measured hours of finished weeks (converted around an **announced period**). It turns log activity into percent for log weeks and for the typical level.
 _Avoid_: calibration factor, scale

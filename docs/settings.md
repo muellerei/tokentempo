@@ -47,6 +47,7 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
 | `collect_names` | keep names of folders, projects, branches, agent roles, skills and MCP servers in the [usage per hour](privacy.md#usage-per-hour) | `true` |
 | `announced_periods` | count Anthropic's [announced usage periods](forecast.md#announced-periods), all of them or none | `true` |
+| `detected_periods` | look for [detected periods](forecast.md#detected-periods), in which a percent brought more or fewer tokens than usual | `true` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
 comma-separated, `none` empties them.

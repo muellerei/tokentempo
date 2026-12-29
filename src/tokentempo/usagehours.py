@@ -3,7 +3,8 @@
 Claude Code deletes its logs after a while; what is not kept here is missing from every later evaluation.
 Only counters and names are stored, raw and unweighted, never message text, prompts, tool input or session ids.
 The names can be switched off (`collect_names`) and removed again.
-What the forecast reads about the logs (`session_history.json`) is derived from here.
+What the forecast reads about the logs (`session_history.json`) is derived from here, with the periods found
+in the stored usage.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import locking, paths, sessionlogs
+from . import changes, locking, paths, sessionlogs
 from .config import load_config
+from .forecasts import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
+from .model import FIVE_HOUR, SEVEN_DAY
 from .sessionlogs import unique_usage
 from .store import RETENTION_DAYS, Store
 
@@ -51,6 +54,7 @@ CREATE TABLE IF NOT EXISTS harvest (
     last_success  INTEGER NOT NULL,
     complete_from INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS findings (start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, factor REAL NOT NULL);
 """
 
 # (hour, cwd, branch, model, sidechain, effort, speed, agent, skill, mcp, entrypoint)
@@ -145,13 +149,21 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
 def refresh_changes(now: float) -> str:
     """Write what is derived from the stored usage again, without reading any log.
 
-    Returns "ok" or "busy" (another run is writing); database and file errors propagate.
+    Returns "ok" or "busy" (another run is writing); database and file errors propagate, those of the
+    search only after the hourly series is written.
     """
     with locking.exclusive(paths.changes_lock_file()) as held:
         if not held:
             return "busy"
         with closing(_open()) as conn:
-            _write_history(conn, now)
+            detected, failure = None, None
+            try:
+                detected = _search(conn, now)
+            except Exception as exc:  # noqa: BLE001 - the forecast needs the series whatever the search does
+                failure = exc
+            _write_history(conn, now, detected)
+            if failure is not None:
+                raise failure
     return "ok"
 
 
@@ -382,16 +394,18 @@ def _saved_hours(saved: object) -> Dict[int, float]:
         return {}
 
 
-def _write_history(conn: sqlite3.Connection, now: float) -> None:
-    """``session_history.json``: the weighted tokens of every hour of the last weeks, in hours since the epoch."""
+def _write_history(conn: sqlite3.Connection, now: float, detected: Optional[List[Dict[str, object]]]) -> None:
+    """``session_history.json``: the weighted tokens of every hour of the last weeks, in hours since the epoch,
+    and the detected periods; ``None`` keeps those of the file."""
     if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
         return  # an empty table says nothing, an older file still does
     complete = conn.execute("SELECT complete_from FROM harvest").fetchone()[0] // HOUR
     current = int(now) // HOUR
     since = int(now - sessionlogs.HISTORY_WEEKS * 7 * 86400) // HOUR
+    saved = read_json(paths.session_history_file())
     # Before the logs are complete an older file may know more, built from logs that are gone since. The first row
     # of the table is no such bound: a resumed session carries entries from months ago.
-    values = {hour: value for hour, value in _saved_hours(read_json(paths.session_history_file())).items()
+    values = {hour: value for hour, value in _saved_hours(saved).items()
               if since <= hour < complete}
     for stored, weighted in conn.execute(
             f"SELECT hour, SUM({_WEIGHT_SQL}) FROM usage_hours WHERE hour >= ? GROUP BY hour", (since * HOUR,)):
@@ -400,7 +414,44 @@ def _write_history(conn: sqlite3.Connection, now: float) -> None:
     start = min((hour for hour, value in values.items() if value > 0 and hour <= current), default=current)
     write_json_atomic(paths.session_history_file(), {
         "generated_at": int(now), "start_hour": start,
-        "values": [round(values.get(hour, 0.0), 1) for hour in range(start, current + 1)]})
+        "values": [round(values.get(hour, 0.0), 1) for hour in range(start, current + 1)],
+        "detected": changes.read_detected(saved) if detected is None else detected})
+
+
+# ---------------------------------------------------------------- detected periods
+
+def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
+    """Search the stored usage, keep the findings to hold on to and return all that hold now.
+
+    Switched off, nothing is searched and the held findings stay as they are.
+    """
+    row = conn.execute("SELECT complete_from FROM harvest").fetchone()
+    if row is None or not load_config().detected_periods:
+        return []
+    # A week more than is searched, so that the oldest week has its first measurement.
+    since = int(now - (HISTORY_DAYS + 7) * 86400)
+    store = Store(paths.database_file())
+    # Fast mode is paid from credits only: its tokens cost no percent.
+    tokens = [(hour // HOUR, model, weighted / 10) for hour, model, weighted in conn.execute(
+        f"SELECT hour, (SELECT text FROM names WHERE id = model), SUM({_WEIGHT_SQL}) FROM usage_hours "
+        "WHERE hour >= ? AND COALESCE(speed, -1) NOT IN (SELECT id FROM names WHERE text = 'fast') "
+        "GROUP BY hour, model", (since,))]
+    first, gains, spent = changes.measured_hours(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
+                                                 tokens, row[0], now)
+    held = [changes.Finding(start // HOUR, end // HOUR, factor) for start, end, factor in
+            conn.execute("SELECT start_at, end_at, factor FROM findings ORDER BY start_at")]
+    listed, kept = changes.update(first, gains, spent, int(now) // HOUR, held)
+    if kept != held:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM findings")
+            conn.executemany("INSERT INTO findings (start_at, end_at, factor) VALUES (?, ?, ?)",
+                             [(k.start * HOUR, k.end * HOUR, k.factor) for k in kept])
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return changes.as_detected(listed)
 
 
 # ---------------------------------------------------------------- forgetting

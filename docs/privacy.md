@@ -20,9 +20,9 @@
 | File | Contents |
 |---|---|
 | `state.json` | last state of the limits |
-| `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included; readable by your user only (`0600`) |
+| `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor); readable by your user only (`0600`) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
-| `session_history.json` | weighted activity per hour of the last 12 weeks, from the [usage per hour](#usage-per-hour); hours from before all logs were still there may stay from the file as it was before |
+| `session_history.json` | weighted activity per hour of the last 12 weeks, from the [usage per hour](#usage-per-hour); hours from before all logs were still there may stay from the file as it was before. Also the [detected periods](forecast.md#detected-periods): start, end, factor and whether it is running |
 | `collector.json` | state of the collector (beat, last run, errors, day, announced periods and outcome of the benchmark run) |
 | `benchmark.json` | error of the forecast rules per day and week, coverage, jump share, the announced periods of the shipped list it was computed with: numbers only, no fields from the logs, no personal data |
 | `pending_drop.json` | unconfirmed big drop (possible early reset) |

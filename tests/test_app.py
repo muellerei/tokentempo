@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -11,8 +12,8 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, usagehours, costs, guardstats, mcp, metering, paths, sessionlogs
-from tokentempo.config import Config
+from tokentempo import app, usagehours, costs, guardstats, locking, mcp, metering, paths, sessionlogs
+from tokentempo.config import Config, load_config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
@@ -992,6 +993,49 @@ class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
                     for key in ("level", "hint", "used_pct"):
                         self.assertEqual(entry[key], week[key])
                     self.assertEqual(round(entry["forecast_pct"]), round(week["forecast_pct"]))
+
+
+class DetectedPeriodsSwitchTests(TempHomeTestCase):
+    """`config detected_periods` acts at once."""
+
+    NOW = 1_796_071_626
+
+    def setUp(self) -> None:
+        super().setUp()
+        app.save_snapshot(Snapshot(self.NOW, "statusline",
+                                   {"seven_day": Window("seven_day", 30, self.NOW + DAY)}), None)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def test_json_names_the_state(self) -> None:
+        self.assertIs(json.loads(app.export_json(costs=False))["detected_periods"], True)
+        app.set_config("detected_periods", "off")
+        self.assertIs(json.loads(app.export_json(costs=False))["detected_periods"], False)
+
+    def test_the_derived_files_and_budget_json_are_written_at_once(self) -> None:
+        usagehours._open().close()  # without a history there is nothing to derive
+        with mock.patch.object(usagehours, "refresh_changes", return_value="ok") as refresh:
+            self.assertEqual(app.set_config("detected_periods", "off"), "detected_periods = False")
+            refresh.assert_called_once_with(self.NOW)
+            self.assertEqual(json.loads(paths.budget_file().read_text())["written_at"], self.NOW)
+            app.set_config("detected_periods", "off")
+            refresh.assert_called_once()
+
+    def test_a_busy_lock_or_a_failure_says_when_it_takes_effect(self) -> None:
+        usagehours._open().close()
+        later = "detected_periods = {} (takes effect with the next collection)"
+        with locking.exclusive(paths.changes_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            self.assertEqual(app.set_config("detected_periods", "off"), later.format(False))
+        with mock.patch.object(usagehours, "refresh_changes", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(app.set_config("detected_periods", "on"), later.format(True))
+        self.assertIs(load_config().detected_periods, True)
+
+    def test_without_a_history_no_database_appears(self) -> None:
+        paths.database_file().unlink(missing_ok=True)
+        with mock.patch.object(usagehours, "refresh_changes") as refresh:
+            app.set_config("detected_periods", "off")
+        refresh.assert_not_called()
 
 
 class JsonContractTests(TempHomeTestCase):

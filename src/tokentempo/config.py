@@ -90,11 +90,7 @@ def read_raw_config(path: Optional[Path] = None) -> Dict[str, Any]:
         return {}
     try:
         text = path.read_text(encoding="utf-8")
-        if not text.strip():
-            raise ConfigError("no_object")
-        data = json.loads(text)
-    except ConfigError:
-        raise
+        data = json.loads(text) if text.strip() else None
     except json.JSONDecodeError as exc:
         raise ConfigError("damaged", exc.lineno, exc.colno) from None
     except (OSError, ValueError, RecursionError):
@@ -117,6 +113,46 @@ def valid_value(name: str, value: Any) -> Any:
         return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else None
     allowed = TEXT_VALUES.get(name)
     return value if isinstance(value, str) and (allowed is None or value in allowed) else None
+
+
+# A switch takes these words only: a mistyped "on" must not switch it off.
+SWITCH_WORDS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
+
+
+def _typed_value(current: Any, text: str) -> Any:
+    """``text`` as the type of ``current``; what does not convert stays text, which ``valid_value`` drops."""
+    if isinstance(current, bool):
+        return SWITCH_WORDS.get(text.lower(), text)
+    if isinstance(current, int):
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    if isinstance(current, list):
+        items = [item.strip() for item in text.split(",") if item.strip()]
+        return [] if items == ["none"] else items
+    return text  # a float is parsed by valid_value itself
+
+
+def _expected(key: str, current: Any) -> str:
+    """What the setting takes, for the refusal; lists and free text are never refused."""
+    if isinstance(current, bool):
+        return "on or off"
+    if isinstance(current, float):
+        low, high = FLOAT_RANGES[key]
+        return f"number from {low:g} to {high:g}"
+    if isinstance(current, int):
+        return "positive whole number"
+    return f"one of {', '.join(TEXT_VALUES[key])}"
+
+
+def parse_setting(key: str, text: str) -> Any:
+    """``text`` as the value of the setting ``key``; a ``ValueError`` says what is expected instead."""
+    default = getattr(Config(), key)
+    value = valid_value(key, _typed_value(default, text))
+    if value is None:
+        raise ValueError(_expected(key, default))
+    return value
 
 
 def load_config() -> Config:

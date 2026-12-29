@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
                locking, metering, ownentries, paths, usagehours)
-from .config import (FLOAT_RANGES, LANGUAGE_VALUES, TEXT_VALUES, Config, ConfigError, load_config, read_raw_config,
-                     valid_value)
+from .config import LANGUAGE_VALUES, Config, ConfigError, load_config, parse_setting, read_raw_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
                         store)
@@ -1082,46 +1081,16 @@ def _change_entries(config: Config, done: str, change: Callable[[], ownentries.E
 
 # ---------------------------------------------------------------- config
 
-# A switch takes these words only: a mistyped "on" must not switch it off.
-SWITCH_WORDS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
-
-
-def _typed_value(current: Any, text: str) -> Any:
-    """``text`` as the type of ``current``; what does not convert stays text, which ``valid_value`` drops."""
-    if isinstance(current, bool):
-        return SWITCH_WORDS.get(text.lower(), text)
-    if isinstance(current, int):
-        try:
-            return int(text)
-        except ValueError:
-            return text
-    if isinstance(current, list):
-        items = [item.strip() for item in text.split(",") if item.strip()]
-        return [] if items == ["none"] else items
-    return text  # a float is parsed by valid_value itself
-
-
-def _expected(key: str, current: Any) -> str:
-    """What the setting takes, for the refusal; lists and free text are never refused."""
-    if isinstance(current, bool):
-        return "on or off"
-    if isinstance(current, float):
-        low, high = FLOAT_RANGES[key]
-        return f"number from {low:g} to {high:g}"
-    if isinstance(current, int):
-        return "positive whole number"
-    return f"one of {', '.join(TEXT_VALUES[key])}"
-
-
 def set_config(key: str, value: str) -> str:
     config = load_config()
     if key not in config.to_dict():
         raise SystemExit(f"unknown setting: {key}")
     current = getattr(config, key)
-    typed = valid_value(key, _typed_value(current, value))
-    if typed is None:
+    try:
+        typed = parse_setting(key, value)
+    except ValueError as exc:
         shown = safe_text(value)[:40]
-        raise SystemExit(f"invalid value for {key}: {shown} ({_expected(key, current)} expected)")
+        raise SystemExit(f"invalid value for {key}: {shown} ({exc} expected)") from None
     setattr(config, key, typed)
     _store_setting(config, key)
     if key == "announced_periods" and config.announced_periods != current:

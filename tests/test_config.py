@@ -136,6 +136,24 @@ class StrictReaderTests(TempHomeTestCase):
         self.assertEqual((raised.exception.line, raised.exception.column), (2, 20))
 
 
+class ParseSettingTests(unittest.TestCase):
+    def test_the_text_becomes_the_type_of_the_setting(self) -> None:
+        cases = {("api_fallback", "Yes"): True, ("stale_after_minutes", "7"): 7, ("agent_min_confidence", "0.3"): 0.3,
+                 ("shared_caches", "a, b"): ["a", "b"], ("shared_caches", "none"): [], ("bar_mode", "full"): "full"}
+        for (key, text), value in cases.items():
+            with self.subTest(key=key, text=text):
+                self.assertEqual(config_module.parse_setting(key, text), value)
+
+    def test_a_refusal_says_what_is_expected(self) -> None:
+        cases = {("api_fallback", "maybe"): "on or off", ("stale_after_minutes", "x"): "positive whole number",
+                 ("agent_min_confidence", "2"): "number from 0 to 1", ("bar_mode", "wide"): "one of compact, full"}
+        for (key, text), expected in cases.items():
+            with self.subTest(key=key, text=text):
+                with self.assertRaises(ValueError) as raised:
+                    config_module.parse_setting(key, text)
+                self.assertEqual(str(raised.exception), expected)
+
+
 def remove_config() -> None:
     path = paths.config_file()
     if path.is_dir() and not path.is_symlink():

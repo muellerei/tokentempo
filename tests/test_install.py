@@ -162,7 +162,7 @@ class InstallTest(unittest.TestCase):
         preferences = self.home / "Library/Preferences/.GlobalPreferences.plist"
         preferences.parent.mkdir(parents=True, exist_ok=True)
         with open(preferences, "wb") as handle:
-            plistlib.dump({"AppleLocale": "de_DE"}, handle)
+            plistlib.dump({"AppleLanguages": ["fr-FR", "de-DE"]}, handle)
         out = subprocess.run([str(wrapper), "json"], env=self.env,
                              capture_output=True, text=True, check=True).stdout
         import json

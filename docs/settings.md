@@ -45,7 +45,7 @@ line and column, values that are dropped and keys that look misspelled.
 | `idle_pause_minutes` | no queries while the Mac has been unused for this long | `30` |
 | `poll_base_minutes` / `poll_max_minutes` | beat and maximum pause of the collector | `15` / `240` |
 | `bar_mode` | statusline: `compact` (usage and forecast) or `full` (week with elapsed time); any other value counts as `compact` | `compact` |
-| `language` | `auto`, `de`, `en` | `auto` |
+| `language` | `auto`, `de`, `en`. `auto` takes the first language of the macOS list of preferred languages that is German or English, else `LC_ALL` or `LANG`, else English | `auto` |
 | `chain_statusline_command` | previous statusline that keeps being shown | set by the installer |
 | `agent_guard_enabled` | guard for subagents on/off, without touching `settings.json` | `true` |
 | `agent_parallel_threshold` | from this many running subagents the guard asks when the budget is tight | `2` |

@@ -19,6 +19,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 ### Changed
 
 - The hourly values the forecast reads from the session logs (`session_history.json`) are now written after every collection from the usage per hour, also after five weeks of own measurement; before, they were read from the logs at most once a day and no longer after those five weeks. So `k` and the weeks known from the logs keep moving, and forecasts change. Hours from before all logs were still there keep the higher value of the earlier file and the stored usage, and deleted logs shrink no hour. `setup` reads no logs any more: the first run of the collector does that in the background, and `tokentempo bootstrap` does it on demand. It now prints `collected`, `cached`, `no-session-logs`, `busy` or `failed` (exit code 1). [docs/forecast.md](docs/forecast.md#cold-start-from-the-session-logs)
+- With `language` on `auto`, tokentempo now takes the first language of the macOS list of preferred languages that it speaks, German or English, as macOS does for its menus. Before, only the region setting counted, so French before German gave English. If your list has German and English in another order than the region says, or a third language first, you may now get the other language; `tokentempo config language de` or `en` sets one regardless of the system.
 
 ### Fixed
 

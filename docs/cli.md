@@ -64,7 +64,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
 | `names_stored` | boolean or `null` | whether any hour in the [usage per hour](privacy.md#usage-per-hour) has a name (folder, project, branch, agent role, skill or MCP server); `false` also without a history; `null` if the history cannot be read |
 | `detected_periods` | boolean | setting `detected_periods` (the search for [detected periods](forecast.md#detected-periods) on or off) |
-| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
+| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the first language in the system's list of preferred languages that is `de` or `en`; if the list names neither, `LC_ALL` or `LANG` decides, else `en`. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
 | `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |
 | `snapshot.observed_at` | number | time of the measurement |

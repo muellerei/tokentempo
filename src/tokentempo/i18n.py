@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import time
 from datetime import date
@@ -690,11 +691,11 @@ STRINGS: Dict[str, Dict[str, str]] = {
 STATUS_SYMBOLS = {"room": "↗", "onpace": "→", "ease": "↘", "limited": "■", "early": "…", "none": "?"}
 
 
-SYSTEM_LANGUAGE_KEY = "AppleLocale"
+SYSTEM_LANGUAGE_KEY = "AppleLanguages"
 
 
 def _system_languages() -> List[str]:
-    """What the system says about its language, empty if it cannot be told.
+    """The languages the system is set to, the preferred one first; empty if they cannot be told.
 
     The preference file is read directly because `defaults` is a process of its own, which hangs
     under load and then changes the language of the output. Apple does not promise where the file
@@ -704,8 +705,10 @@ def _system_languages() -> List[str]:
         import plistlib  # late: only `auto` needs it, and this module is loaded by every command
         with open(Path.home() / "Library" / "Preferences" / ".GlobalPreferences.plist", "rb") as handle:
             value = plistlib.load(handle)[SYSTEM_LANGUAGE_KEY]
-        if isinstance(value, str) and value:
-            return [value]
+        if isinstance(value, list):
+            languages = [entry for entry in value if isinstance(entry, str) and entry]
+            if languages:
+                return languages
     except Exception:  # a damaged file raises many types (InvalidFileException, ExpatError, ...)
         pass
     try:
@@ -713,7 +716,9 @@ def _system_languages() -> List[str]:
                                 capture_output=True, text=True, timeout=2, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    return [result.stdout.strip()]
+    # A list in brackets, one entry per line, in quotes only where the entry is not a plain word.
+    entries = (entry.strip().strip('"') for entry in result.stdout.strip().strip("()").split(","))
+    return [entry for entry in entries if entry]
 
 
 def detect_language(preference: str = "auto") -> str:
@@ -721,7 +726,7 @@ def detect_language(preference: str = "auto") -> str:
         return preference
     candidates = _system_languages() + [os.environ.get("LC_ALL", ""), os.environ.get("LANG", "")]
     for value in candidates:
-        code = value[:2].lower()
+        code = re.split(r"[-_.@]", value, maxsplit=1)[0].lower()  # "den-CA" is not German
         if code in STRINGS:
             return code
     return "en"

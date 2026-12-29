@@ -15,7 +15,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from . import locking, paths
 from .jsonio import read_json, safe_text, write_json_atomic
@@ -24,6 +24,10 @@ from .store import Store, is_damaged, keep_private
 WAIT_SECONDS = 5  # for a lock of another process
 NOTE = "history_restored"  # in ``collector.json``
 _BUSY, _LOCKED = 5, 6  # SQLite result codes; the module names them only from Python 3.11 on
+
+
+class CopyKept(OSError):
+    """Forgetting stopped with the copy as it was: it holds what the history lost."""
 
 
 def refresh() -> None:
@@ -46,6 +50,10 @@ def write_copy() -> None:
         with closing(sqlite3.connect(str(new))) as conn:
             if conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("the new copy is damaged")
+        # Checked on what would take its place: the history can vanish after its collection, and the statusline
+        # starts an empty one.
+        if has_collected(new) is not True and usable_copy() is not False:
+            raise sqlite3.OperationalError("the history holds no finished collection, the copy of before stays")
         os.replace(new, target)
     finally:
         _remove(new)
@@ -71,10 +79,27 @@ def keep_note(state: Dict[str, object]) -> None:
         state[NOTE] = saved[NOTE]
 
 
+def usable_copy() -> Optional[bool]:
+    """Whether a healing could restore from the copy: collected and not damaged; None if that cannot be told now.
+
+    Whoever would write over it must treat None like True.
+    """
+    copy = paths.history_copy_file()
+    return False if is_damaged(copy) else has_collected(copy)
+
+
+def name_files() -> Tuple[Tuple[Path, ...], Tuple[Path, ...]]:
+    """The files beside the history that may hold names: those to look into, and the damaged ones."""
+    history = paths.database_file().resolve()
+    copy, aside = paths.history_copy_file(), paths.history_damaged_file()
+    return (copy, _beside(copy, ".new"), _beside(history, ".new")), (aside, _beside(aside, ".new"))
+
+
 def forget(has_history: bool) -> None:
     """Remove every file that may still hold forgotten names and copy the history anew.
 
     Raises if the copy cannot be written again, also while the logs are being read; the old one is gone then.
+    Raises `CopyKept` instead if the history was lost or damaged meanwhile: the old copy is all there is.
     """
     with locking.exclusive(paths.usage_lock_file()) as held:
         history = paths.database_file().resolve()
@@ -89,7 +114,9 @@ def forget(has_history: bool) -> None:
                 write_copy()
             else:
                 raise OSError("the logs are being read")
-        except BaseException:
+        except BaseException as exc:
+            if (is_damaged(history) or has_collected(history) is False) and usable_copy() is not False:
+                raise CopyKept(str(exc)) from exc
             _remove(copy)
             raise
 
@@ -111,11 +138,11 @@ def _heal(now: float) -> None:
     history = paths.database_file().resolve()  # a symlink has to stay one
     copy = paths.history_copy_file()
     damaged = _is_broken(history)
-    if not damaged and not (has_collected(history) is False and has_collected(copy)):
+    if not damaged and not (has_collected(history) is False and usable_copy()):
         return
     if damaged:
         _set_aside(history)
-    from_copy = bool(has_collected(copy)) and not is_damaged(copy)
+    from_copy = bool(usable_copy())
     new, empty = _beside(history, ".new"), _beside(history, ".empty")
     try:
         if from_copy:

@@ -19,19 +19,22 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from . import changes, locking, metering, ownentries, paths, sessionlogs
+from . import changes, historycopy, locking, metering, ownentries, paths, sessionlogs
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY
 from .sessionlogs import unique_usage
-from .store import RETENTION_DAYS, Store
+from .store import RETENTION_DAYS, Store, is_damaged
 
 HOUR = 3600
 BACKLOG_LIMIT = 24 * HOUR  # a longer one takes minutes to read, which only a run without a time limit may do
 NAME_LIMIT = 512
 TEMP_FOLDER = "(temp)"
 GIT_FILE_LIMIT = 4096
+# `user_version` of a history whose names are deleted from its rows but maybe not from its bytes: only the rebuild
+# of the file removes what earlier deletions left in free pages, and it can fail.
+NAMES_PENDING = 1
 _WORKTREE_LINE = re.compile(r"gitdir: (.+)/\.git/worktrees/[^/]+/?\s*$")
 
 TEXT_COLUMNS = ("cwd", "project", "branch", "model", "effort", "speed", "agent", "skill", "mcp", "entrypoint")
@@ -129,6 +132,8 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
             return "busy"
         with closing(_open()) as conn:
             row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
+            if row is None:
+                _refuse_over_the_copy()
             last, complete = row if row else (None, None)
             roots = roots if roots is not None else sessionlogs.log_roots()
             resolved = {_encodable(str(root.resolve())) for root in roots}
@@ -158,6 +163,14 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
                 _write(conn, rows, plan, int(now), complete, resolved)
     # Only after the lock is given back: a second open of it would wait for itself.
     return refresh_changes(now)
+
+
+def _refuse_over_the_copy() -> None:
+    """For a history that never finished a collection: the healing is still due, and what would be written here
+    would later replace the copy it needs."""
+    if historycopy.usable_copy() is not False:
+        raise sqlite3.OperationalError("the history is not restored from its copy yet, nothing was changed; "
+                                       "the next run tries again")
 
 
 def unreachable_folder() -> Optional[Path]:
@@ -622,37 +635,61 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
 # ---------------------------------------------------------------- forgetting
 
 def names_stored() -> Optional[bool]:
-    """Whether any stored hour has a name; None if the history cannot be read. Never raises."""
+    """Whether a file of the history may still hold names; None if the history cannot be read. Never raises."""
     try:
-        path = paths.database_file()
-        if not path.exists():
-            return False
-        # Read only and with a short wait: the interface is waiting for `json`.
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
-            # The statusline creates the file; the table is only there once the logs have been gathered.
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_hours'").fetchone() is None:
-                return False
-            named = " OR ".join(f"{c} IS NOT NULL" for c in NAME_COLUMNS)
-            return conn.execute(f"SELECT 1 FROM usage_hours WHERE {named} LIMIT 1").fetchone() is not None
+        readable, damaged = historycopy.name_files()
+        if any(path.exists() for path in damaged):
+            return True
+        for path in readable:
+            try:
+                if _holds_names(path):
+                    return True
+            except sqlite3.Error:
+                return True  # what cannot be looked into may hold them
+        return _holds_names(paths.database_file())  # last: the others count whatever state it is in
     except Exception as exc:  # noqa: BLE001 - a flag on the side must never stop `json`
         print(f"tokentempo: could not read the names in the history: {safe_text(exc)}", file=sys.stderr)
         return None
 
 
+def _holds_names(path: Path) -> bool:
+    if not path.exists():
+        return False
+    # Read only and with a short wait: the interface is waiting for `json`.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+        if conn.execute("PRAGMA user_version").fetchone()[0] == NAMES_PENDING:
+            return True
+        # The statusline creates the history; the table is only there once the logs have been gathered.
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_hours'").fetchone() is None:
+            return False
+        named = " OR ".join(f"{c} IS NOT NULL" for c in NAME_COLUMNS)
+        return conn.execute(f"SELECT 1 FROM usage_hours WHERE {named} LIMIT 1").fetchone() is not None
+
+
 def forget_names() -> str:
     """Remove the stored names from the rows and from the bytes of the file; the sums stay.
 
-    Returns "ok", "none" (there is no history) or "busy" (the logs are being read); database errors propagate.
+    Returns "ok", "none" (there is no history) or "busy" (the logs are being read); database errors propagate,
+    also for a history that first has to be healed.
     """
-    if not paths.database_file().exists():
-        return "none"
+    history = paths.database_file()
     with locking.exclusive(paths.usage_lock_file()) as held:
         if not held:
             return "busy"
+        # A rebuild can turn a damaged file into a whole one that lacks values, which would then replace the copy.
+        if is_damaged(history):
+            raise sqlite3.DatabaseError("the history is damaged and could not be restored")
+        if not history.exists():
+            _refuse_over_the_copy()
+            return "none"
         with closing(_open()) as conn:
+            if conn.execute("SELECT 1 FROM harvest").fetchone() is None:
+                _refuse_over_the_copy()
             grouped = [c for c in _COLUMNS[:12] if c not in NAME_COLUMNS]
             fields = [f"NULL AS {c}" if c in NAME_COLUMNS else c if c in grouped else f"SUM({c}) AS {c}"
                       for c in _COLUMNS]
+            # Overwrites what is deleted from here on, so that a failing rebuild leaves none of these names.
+            conn.execute("PRAGMA secure_delete = ON")
             conn.execute("BEGIN IMMEDIATE")
             try:
                 conn.execute(f"CREATE TEMP TABLE bare AS SELECT {', '.join(fields)} FROM usage_hours "
@@ -660,6 +697,11 @@ def forget_names() -> str:
                 conn.execute("DELETE FROM usage_hours")
                 conn.execute("INSERT INTO usage_hours SELECT * FROM bare")
                 _drop_unused_names(conn)
+                # Deleting single rows leaves copies in pages that stay in use; emptying the table overwrites them all.
+                conn.execute("CREATE TEMP TABLE kept AS SELECT * FROM names")
+                conn.execute("DELETE FROM names")
+                conn.execute("INSERT INTO names SELECT * FROM kept")
+                conn.execute(f"PRAGMA user_version = {NAMES_PENDING}")
                 conn.execute("COMMIT")
             except BaseException:
                 conn.execute("ROLLBACK")
@@ -667,4 +709,5 @@ def forget_names() -> str:
             # Deleted values stay in free pages until the file is rebuilt. Also without any name left,
             # so that a run after a failed VACUUM finishes the job.
             conn.execute("VACUUM")
+            conn.execute("PRAGMA user_version = 0")
     return "ok"

@@ -684,6 +684,92 @@ class ForgetNamesTests(NameTestCase):
         self.assertFalse(paths.database_file().exists())
 
 
+class NoRoom:
+    """A connection whose disk has no room for the second version of the file that `VACUUM` writes."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+    def execute(self, sql: str, *args: object) -> sqlite3.Cursor:
+        if sql == "VACUUM":
+            raise sqlite3.OperationalError("database or disk is full")
+        return self._conn.execute(sql, *args)
+
+
+def no_room():
+    real = usagehours._open
+    return mock.patch.object(usagehours, "_open", lambda: NoRoom(real()))
+
+
+class FailedForgettingTests(NameTestCase):
+    def names_stored(self) -> object:
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            return usagehours.names_stored()
+
+    def test_the_names_count_as_stored_until_the_file_is_rebuilt(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        historycopy.write_copy()
+        save_config(Config(collect_names=False))
+        with no_room():
+            self.assertEqual(app.forget_names()[0], 1)
+        paths.history_copy_file().unlink()  # it still has the names; the history has to tell by itself
+        self.assertIs(self.names_stored(), True)
+        self.assertEqual(self.harvest(NOW + HOUR), "ok")
+        self.assertIs(self.names_stored(), True)
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assertIs(self.names_stored(), False)
+        for path in paths.data_dir().iterdir():
+            self.assertNotIn(b"geheim", path.read_bytes(), path.name)
+
+    def test_a_failed_rebuild_leaves_no_deleted_name_in_the_file(self) -> None:
+        self.log("p/s.jsonl", *[named(H + i % 8 * HOUR, f"m{i}", branch=f"geheimzweig-{i}-" + "x" * 200)
+                                for i in range(120)])
+        self.harvest()
+        with no_room(), self.assertRaises(sqlite3.OperationalError):
+            usagehours.forget_names()
+        self.assert_no_name_in_the_file()
+
+    def test_a_file_set_aside_counts_whatever_the_history_is(self) -> None:
+        for name in ("missing", "whole", "unreadable"):
+            with self.subTest(name):
+                paths.database_file().unlink(missing_ok=True)
+                if name == "whole":
+                    with closing(usagehours._open()):
+                        pass
+                elif name == "unreadable":
+                    paths.database_file().write_bytes(b"not a database " * 100)
+                paths.history_damaged_file().write_bytes(b"geheim " * 100)
+                self.assertIs(self.names_stored(), True)
+                paths.history_damaged_file().unlink()
+        save_config(Config(collect_names=False))
+        paths.history_damaged_file().write_bytes(b"geheim " * 100)
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assertIs(self.names_stored(), False)
+
+    def test_names_that_only_another_file_still_holds_count(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        save_config(Config(collect_names=False))
+        historycopy.write_copy()
+        with_names = paths.history_copy_file().read_bytes()
+        self.assertEqual(usagehours.forget_names(), "ok")  # as if stopped before the copy is written again
+        self.assertIs(self.names_stored(), True)
+        paths.history_copy_file().unlink()
+        self.assertIs(self.names_stored(), False)
+        for name in ("history.sqlite3.new", "history-copy.sqlite3.new", "history-damaged.sqlite3.new",
+                     "history-copy.sqlite3"):
+            with self.subTest(name):
+                left = paths.data_dir() / name
+                left.write_bytes(with_names)
+                self.assertIs(self.names_stored(), True)
+                self.assertEqual(app.forget_names()[0], 0)
+                self.assertIs(self.names_stored(), False)
+
+
 class NamesStoredTests(NameTestCase):
     def row(self, **values: int) -> None:
         with closing(usagehours._open()) as conn:

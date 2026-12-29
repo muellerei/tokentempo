@@ -44,6 +44,11 @@ usable copy the history then starts empty. A locked file and one without permiss
 after the copy was made is lost, usually a value or none; the collection then reads the logs since the copy again.
 `collector.json` notes it as `history_restored`, and `doctor` tells it for seven days.
 
+While a restore is still due, nothing is written over the copy. If it fails (a lock, a full disk) or the copy cannot
+be read at the moment, a history that has never finished a collection collects nothing: the run notes
+`bootstrap_error`, `doctor` reports `failed`, `bootstrap` fails, and the next run tries the restore again. Such a
+history also never replaces the copy.
+
 ## `json`: all data for the interface
 
 `tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
@@ -62,7 +67,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
-| `names_stored` | boolean or `null` | whether any hour in the [usage per hour](privacy.md#usage-per-hour) has a name (folder, project, branch, agent role, skill or MCP server); `false` also without a history; `null` if the history cannot be read |
+| `names_stored` | boolean or `null` | whether the history or a file beside it may still hold names (folder, project, branch, agent role, skill or MCP server): a name in any hour of the [usage per hour](privacy.md#usage-per-hour) of the history or of its copy, a `--forget-names` whose rebuild of the file has not succeeded yet, a `history-damaged.sqlite3` that is still there, or what an interrupted copy or restore left behind; `false` also without any such file; `null` if the history cannot be read and no other file counts |
 | `detected_periods` | boolean | setting `detected_periods` (the search for [detected periods](forecast.md#detected-periods) on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the first language in the system's list of preferred languages that is `de` or `en`; if the list names neither, `LC_ALL` or `LANG` decides, else `en`. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
@@ -618,15 +623,22 @@ afterwards, so the names are gone from its bytes. `costs-cache.json` is deleted 
 branch and role names; the next `json` with costs builds it again from the session logs of Claude Code, with the names
 in them. It does not collect anything. It does not go together with `--force`.
 
-A damaged history is [restored](#restoring-the-history) first. Afterwards the copy of the history is written again
-without names, and `history-damaged.sqlite3` and the leftovers of interrupted copies are deleted; without a history,
-the copy goes too. If the new copy cannot be written, the old one is deleted and the exit code is 1.
+The names are overwritten in the file together with the deletion, and the rebuild also removes what earlier changes
+left in free pages. It needs room for a second version of the file; if it fails, the exit code is 1, `names_stored`
+stays `true` and running the command again finishes it.
+
+A damaged history is [restored](#restoring-the-history) first. If that restore is still due (the history is damaged,
+or has never finished a collection while its copy has), the exit code is 1 and nothing is removed, neither the copy
+nor `costs-cache.json`. If the history gets lost or damaged while the command runs, the copy stays too. Afterwards the
+copy of the history is written again without names, and `history-damaged.sqlite3` and the leftovers of interrupted
+copies are deleted; without a history, the copy goes too. If the new copy cannot be written, the old one is deleted
+and the exit code is 1.
 
 One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no
 history yet. Exit code 1, with nothing changed, while the setting `collect_names` is on (the names would come back:
 run `tokentempo config collect_names off` first) or while the logs are being read and the lock stays taken for a
-second. Exit code 1 also when the database reports an error or `costs-cache.json` cannot be deleted; run the command
-again then.
+second. Exit code 1 also, as above, while a restore is due, and when the database reports an error or
+`costs-cache.json` cannot be deleted; run the command again then.
 
 ## `setup` and `teardown`: install and remove
 

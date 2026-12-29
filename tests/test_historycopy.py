@@ -18,9 +18,11 @@ from unittest import mock
 
 from helpers import DAMAGE_KINDS, damage_file, locked_history
 from test_usagehours import H, HOUR, NOW, HarvestTestCase, rec
-from tokentempo import historycopy, locking, paths
+from tokentempo import app, historycopy, locking, paths, usagehours
+from tokentempo.config import Config, load_config
+from tokentempo.i18n import Translator, detect_language
 from tokentempo.jsonio import read_json, write_json_atomic
-from tokentempo.store import is_damaged
+from tokentempo.store import Store, is_damaged
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 WRITER = """
@@ -271,6 +273,207 @@ class HealTests(CopyTestCase):
                 for writer in writers:
                     writer.wait(timeout=30)
                 self.assertEqual(self.samples(), 2000)
+
+
+class PendingHealTests(CopyTestCase):
+    """Until the healing has happened, nothing may be written over what it would bring back."""
+
+    GONE = ("missing", "empty", "uncollected")
+
+    def lose(self, how: str) -> None:
+        self.db.unlink(missing_ok=True)
+        if how == "empty":
+            self.db.write_bytes(b"")
+        elif how == "uncollected":
+            Store(self.db).connect().close()
+
+    def fails_once(self):
+        real, calls = historycopy._backup, []
+
+        def backup(source: Path, target: Path) -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database or disk is full")
+            real(source, target)
+
+        return mock.patch.object(historycopy, "_backup", backup)
+
+    def collect(self, now: float = NOW) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            app.collect(config=Config(), now=now)
+
+    def bootstrap(self, now: float = NOW) -> str:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return app.bootstrap(now=now)
+
+    def error(self) -> object:
+        return (read_json(paths.collector_state_file(), default={}) or {}).get("bootstrap_error")
+
+    def forget(self) -> tuple:
+        write_json_atomic(paths.config_file(), {"collect_names": False})
+        with contextlib.redirect_stderr(io.StringIO()):
+            return app.forget_names()
+
+    def assert_refused(self, before: bytes, cache_kept: bool = True) -> None:
+        cache = paths.costs_cache_file()
+        cache.write_text("{}")
+        code, text = self.forget()
+        start = Translator(detect_language(load_config().language))("forget.failed", error="")
+        self.assertEqual(code, 1)
+        self.assertIn(start.split(":")[0], text)
+        self.assertEqual(self.copy.read_bytes(), before)
+        self.assertEqual(cache.exists(), cache_kept)
+
+    def test_a_failed_healing_collects_nothing_over_the_copy(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        for how in self.GONE:
+            with self.subTest(how), self.fails_once():
+                self.lose(how)
+                self.collect()
+                self.assertEqual(self.copy.read_bytes(), before)
+                self.assertIn("copy", self.error())
+                self.collect(NOW + HOUR)
+                self.assertEqual(self.samples(), 2000)
+                self.assertIsNone(self.error())
+                self.copy.write_bytes(before)
+
+    def test_bootstrap_after_a_failed_healing_fails_and_keeps_the_copy(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        for how in self.GONE:
+            with self.subTest(how), self.fails_once():
+                self.lose(how)
+                self.assertEqual(self.bootstrap(), "failed")
+                self.assertEqual(self.copy.read_bytes(), before)
+                self.bootstrap(NOW + HOUR)
+                self.assertEqual(self.samples(), 2000)
+                self.copy.write_bytes(before)
+
+    def test_a_lock_during_the_healing_leaves_the_copy(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        self.lose("empty")
+        real = historycopy.heal
+        with closing(sqlite3.connect(str(self.db), isolation_level=None)) as holder:
+            holder.execute("BEGIN EXCLUSIVE")
+
+            def heal_then_release(now: float) -> None:
+                real(now)
+                holder.execute("ROLLBACK")
+
+            with mock.patch.object(historycopy, "WAIT_SECONDS", 0.1), \
+                 mock.patch.object(historycopy, "heal", heal_then_release):
+                self.collect()
+        self.assertEqual(self.copy.read_bytes(), before)
+        self.assertIsNotNone(self.error())
+        self.collect(NOW + HOUR)
+        self.assertEqual(self.samples(), 2000)
+
+    def test_forgetting_after_a_failed_healing_deletes_nothing(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        for how in self.GONE:
+            with self.subTest(how), self.fails_once():
+                self.lose(how)
+                self.assert_refused(before)
+
+    def test_forgetting_leaves_a_damaged_history_that_could_not_be_healed(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        damage_file(self.db, "garbage")
+        broken = self.db.read_bytes()
+        with mock.patch.object(historycopy.shutil, "copyfileobj", side_effect=OSError("disk full")):
+            self.assert_refused(before)
+        self.assertEqual(self.db.read_bytes(), broken)
+
+    def test_forgetting_keeps_the_copy_of_a_history_lost_meanwhile(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        real = usagehours.forget_names
+        for how in (*self.GONE, "damaged"):
+            def forget_then_lose(how: str = how) -> str:
+                outcome = real()
+                if how == "damaged":
+                    damage_file(self.db, "garbage")
+                else:
+                    self.lose(how)
+                return outcome
+
+            with self.subTest(how), mock.patch.object(usagehours, "forget_names", forget_then_lose):
+                # The cache is derived from the logs and holds names; it goes with the names of the history.
+                self.assert_refused(before, cache_kept=False)
+            self.heal()
+
+    def test_without_a_usable_copy_a_new_history_collects(self) -> None:
+        self.collected()
+        for name in ("missing", "damaged"):
+            with self.subTest(name):
+                self.lose("uncollected")
+                if name == "missing":
+                    self.copy.unlink()
+                else:
+                    self.copy.write_bytes(b"not a database " * 100)
+                with closing(sqlite3.connect(str(self.db))) as conn, conn:
+                    conn.execute("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                                 "VALUES (1, 'seven_day', 1, 2, 'statusline')")
+                self.collect()
+                self.assertIsNone(self.error())
+                self.assertEqual(self.samples(), 1)
+                self.assertEqual(self.samples(self.copy), 1)
+
+    def test_a_copy_that_cannot_be_read_is_not_replaced(self) -> None:
+        self.collected()
+        for how in ("missing", "empty"):
+            with self.subTest(how):
+                before = self.copy.read_bytes()
+                self.lose(how)
+                self.copy.chmod(0)
+                try:
+                    self.collect()
+                finally:
+                    self.copy.chmod(0o600)
+                self.assertEqual(self.copy.read_bytes(), before)
+                self.collect(NOW + HOUR)
+                self.assertEqual(self.samples(), 2000)
+
+    def test_forgetting_does_not_rebuild_a_history_that_lost_values(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        with closing(sqlite3.connect(str(self.db))) as conn:
+            page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'samples'").fetchone()[0]
+        # An empty page where the measured values start: every statement runs, a rebuild would drop the values.
+        raw = bytearray(self.db.read_bytes())
+        raw[(page - 1) * 4096:(page - 1) * 4096 + 8] = b"\x0d\x00\x00\x00\x00\x00\x00\x00"
+        self.db.write_bytes(bytes(raw))
+        self.assertTrue(is_damaged(self.db))
+        with mock.patch.object(historycopy.shutil, "copyfileobj", side_effect=OSError("disk full")):
+            self.assert_refused(before)
+        self.assertEqual(self.db.read_bytes(), bytes(raw))
+
+    def test_an_unreadable_copy_is_not_written_over(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        self.lose("uncollected")
+        self.copy.chmod(0)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                historycopy.refresh()
+        finally:
+            self.copy.chmod(0o600)
+        self.assertEqual(self.copy.read_bytes(), before)
+
+    def test_an_uncollected_history_does_not_replace_the_copy(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        for how in ("empty", "uncollected"):
+            with self.subTest(how):
+                self.lose(how)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    historycopy.refresh()
+                self.assertIn("could not copy the history", err.getvalue())
+                self.assertEqual(self.copy.read_bytes(), before)
+                self.assertNotIn("history-copy.sqlite3.new", self.data_files())
 
 
 if __name__ == "__main__":

@@ -90,7 +90,9 @@ of Claude Code, and the next report writes them to `costs-cache.json` again. Nam
 `guard-log.jsonl` (agent roles) and in backups such as Time Machine.
 
 The settings of the Mac app have a button that runs the same command, while `collect_names` is off and names are
-stored, and asks first: whoever switches the storing off there can also remove there what is already stored.
+stored, and asks first: whoever switches the storing off there can also remove there what is already stored. Names
+count as stored as long as a file of the history [may still hold them](cli.md#json-all-data-for-the-interface), for
+example after a removal that did not finish.
 
 A history that is damaged, gone or empty is [restored from the copy](cli.md#restoring-the-history). So whoever deletes
 `history.sqlite3` by hand also has to delete `history-copy.sqlite3`, else the history comes back.

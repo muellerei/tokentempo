@@ -23,7 +23,7 @@ from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.sources import RateLimitedError
-from tokentempo.store import Store
+from tokentempo.store import Store, is_damaged
 
 
 def statusline_payload(used: float, resets: int) -> str:
@@ -160,7 +160,8 @@ class HistoryCopyInCollectTests(TempHomeTestCase):
         self.assertTrue(paths.history_copy_file().exists())
         damage_file(paths.database_file(), "garbage")
         self.collect(now + 3600)
-        self.assertFalse(app.usagehours.names_stored())
+        self.assertFalse(is_damaged(paths.database_file()))
+        self.assertIs(app.usagehours.names_stored(), True)  # the file set aside may hold names
         state = json.loads(paths.collector_state_file().read_text())
         self.assertEqual(state["history_restored"], {"at": int(now + 3600), "from_copy": True})
         self.assertNotIn("bootstrap_error", state)

@@ -22,4 +22,4 @@ Files damaged by random bytes, by cutting them in half, by broken pages and by a
 
 ## Consequences
 
-The data folder holds the history about twice, three times after a damage, names included: `collect --forget-names` has to clean the copy and delete the file set aside. Whoever deletes the history by hand also deletes the copy.
+The data folder holds the history about twice, three times after a damage, names included: `collect --forget-names` has to clean the copy and delete the file set aside. Whoever deletes the history by hand also deletes the copy. As long as a restore is due, nothing is collected, or the empty collection would replace the copy.

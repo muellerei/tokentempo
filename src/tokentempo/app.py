@@ -392,6 +392,8 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
     if outcome != "busy":
         try:
             historycopy.forget(outcome == "ok")
+        except historycopy.CopyKept as exc:
+            return 1, t("forget.failed", error=safe_text(exc))
         except (OSError, sqlite3.Error) as exc:
             return 1, t("forget.copy_failed", error=safe_text(exc))
     return (1 if outcome == "busy" else 0), t(f"forget.{outcome}")

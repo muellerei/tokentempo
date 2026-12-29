@@ -4,6 +4,8 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - tokentempo knows announced usage periods, the first one Anthropic's holiday promotion at half rate from 2026-12-21 to 2027-01-04. Earlier weeks are converted hour by hour to the rate of the running week, including the known rate of its remaining hours, so the forecast holds during a period and after it. Past weeks are still shown as Claude reported them. `accuracy`, the benchmark, `jump_share` and the rhythm from measurements are computed at the normal rate, so a period does not move them; `jump_share.total` is now `null` where there is nothing to count. Levels, `accuracy` and the guard can change because of this, which is intended. `json`, `budget --json` and `budget_status` report `metering` for the week: the tariff now, the periods that touch the running week with their phase (`upcoming`, `running`, `ended`) and how many past weeks were converted. `week.pace_ratio` in `json` is the pace of the last 24 hours against the week's average at the normal rate. The Mac app does not name a period, because it shows what the measurements show; it notes under the earlier weeks how many were converted, and its pace tile uses `pace_ratio`, so it no longer reads "faster" after a period ends (app version 49). If a period does not apply to your account, `tokentempo config announced_periods off` switches all of them off, at once everywhere; `on` brings them back. `benchmark.json` names the periods it was computed with, counts only for them and is computed again the same day after a change. [ADR 0029](docs/adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)

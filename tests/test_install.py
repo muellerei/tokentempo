@@ -157,11 +157,12 @@ class InstallTest(unittest.TestCase):
     def test_the_copied_core_names_its_language(self) -> None:
         self.core_only()
         wrapper = self.home / "Library/Application Support/tokentempo/bin/tokentempo"
-        # `auto` reads `defaults read -g AppleLocale` before LC_ALL/LANG, so a runner with an English
-        # system would answer "en"; the shim pins the system language.
-        shim = self.env_shim("defaults")
-        shim.write_text("#!/bin/sh\necho de_DE\n")
-        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+        # `auto` reads the preference file of the home before LC_ALL/LANG, so a runner with an English
+        # system would answer "en"; the file in the test home pins the system language.
+        preferences = self.home / "Library/Preferences/.GlobalPreferences.plist"
+        preferences.parent.mkdir(parents=True, exist_ok=True)
+        with open(preferences, "wb") as handle:
+            plistlib.dump({"AppleLocale": "de_DE"}, handle)
         out = subprocess.run([str(wrapper), "json"], env=self.env,
                              capture_output=True, text=True, check=True).stdout
         import json

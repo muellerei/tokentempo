@@ -6,7 +6,8 @@ import os
 import subprocess
 import time
 from datetime import date
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Dict, List, Optional
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 STRINGS: Dict[str, Dict[str, str]] = {
@@ -689,16 +690,36 @@ STRINGS: Dict[str, Dict[str, str]] = {
 STATUS_SYMBOLS = {"room": "↗", "onpace": "→", "ease": "↘", "limited": "■", "early": "…", "none": "?"}
 
 
+SYSTEM_LANGUAGE_KEY = "AppleLocale"
+
+
+def _system_languages() -> List[str]:
+    """What the system says about its language, empty if it cannot be told.
+
+    The preference file is read directly because `defaults` is a process of its own, which hangs
+    under load and then changes the language of the output. Apple does not promise where the file
+    lies, so `defaults` stays as the fallback.
+    """
+    try:
+        import plistlib  # late: only `auto` needs it, and this module is loaded by every command
+        with open(Path.home() / "Library" / "Preferences" / ".GlobalPreferences.plist", "rb") as handle:
+            value = plistlib.load(handle)[SYSTEM_LANGUAGE_KEY]
+        if isinstance(value, str) and value:
+            return [value]
+    except Exception:  # a damaged file raises many types (InvalidFileException, ExpatError, ...)
+        pass
+    try:
+        result = subprocess.run(["defaults", "read", "-g", SYSTEM_LANGUAGE_KEY],
+                                capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [result.stdout.strip()]
+
+
 def detect_language(preference: str = "auto") -> str:
     if preference in STRINGS:
         return preference
-    candidates = [os.environ.get("LC_ALL", ""), os.environ.get("LANG", "")]
-    try:
-        result = subprocess.run(["defaults", "read", "-g", "AppleLocale"],
-                                capture_output=True, text=True, timeout=2, check=False)
-        candidates.insert(0, result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    candidates = _system_languages() + [os.environ.get("LC_ALL", ""), os.environ.get("LANG", "")]
     for value in candidates:
         code = value[:2].lower()
         if code in STRINGS:

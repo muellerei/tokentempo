@@ -87,7 +87,7 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.daily_budget`, `five.daily_budget` | number or `null` | percentage points per remaining day until the limit is reached; `week` only |
 | `week.pace_24h`, `five.pace_24h` | number or `null` | usage of the last 24 hours in percentage points; `week` only |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | number or `null` | mean usage per 24 hours since the start of the window; `week` only, from one hour of window time |
-| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; can be above 100, because a week that hit the limit is [continued](forecast.md#weeks-at-the-limit) beyond it; `null` without earlier weeks; `week` only |
+| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; can be above 100, because a week that hit the limit is [continued](forecast.md#weeks-at-the-limit) beyond it; `null` without earlier weeks; `week` only; in the tariff of the running week |
 | `week.typical_weeks`, `five.typical_weeks` | whole number or `null` | over how many weeks `typical_now` is the mean (the last weeks the blend uses, at most `MAX_BLEND_WEEKS`); the app names it on the tile "Usual at this time"; `null` without `typical_now`; `week` only |
 | `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history, or from before its measurement began, or from after it hit the limit); the display then puts "~" before the number; without `typical_now` `false` |
 | `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour and was below 100 % then; for a week that ended at 100 % a forecast above it counts as a hit; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
@@ -104,8 +104,8 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.reconstructed_until`, `five.reconstructed_until` | number | hours before this value in `current_hourly` are estimated, not measured (the measurement began in the middle of the week); 0 without an estimate |
 | `week.reconstructed_value`, `five.reconstructed_value` | number | first measured value if `reconstructed_until` is greater than 0, otherwise 0 |
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
-| `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; `five` empty |
-| `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks), same form; only for weeks entirely without measurement, `five` empty |
+| `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; as Claude reported them, never converted for an [announced period](../GLOSSARY.md#announced-period); `five` empty |
+| `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks, every hour weighted with the tariff it had then, see [announced period](../GLOSSARY.md#announced-period)), same form; only for weeks entirely without measurement, `five` empty |
 
 The table names `week.…` and `five.…` in one line; the interface reads both objects the same way.
 
@@ -201,7 +201,7 @@ usage and forecast rise by the share, the expected remaining usage stays. The ba
 `--reserve-like BRANCH` estimates the share from the [weighted tokens](../GLOSSARY.md#weighted-tokens) of the branch in the cost report (same
 weighting as `costs`): branch tokens ÷ tokens of a typical week × percent of the limit that this week
 used up (calibration as in the forecast: the same [`k`](../GLOSSARY.md#k) from the measured hours of finished weeks, in the [cold start](../GLOSSARY.md#cold-start) from the
-current week, `forecast.estimate_log_weeks`, median over the reconstructed earlier weeks). The output is always a rough estimate (`"estimate": true`, text `rough estimate`). Measured
+current week, `forecast.estimate_log_weeks`, median over the reconstructed earlier weeks). The percent are those of the tariff that holds now, so during an [announced period](../GLOSSARY.md#announced-period) at half rate the same tokens take half the share. The output is always a rough estimate (`"estimate": true`, text `rough estimate`). Measured
 features are branch items (`kind` `feature`) with tokens in the window, in all projects; `no_feature` and `no_branch`
 do not count. Under 5 there is no numeric value (`no basis`). If the branch occurs in several projects,
 the project that contains the working directory (or lies within it) applies; with `--project PATH` it is

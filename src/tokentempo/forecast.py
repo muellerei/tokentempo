@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from . import metering
 from .model import Window
 from .store import RESET_TOLERANCE_SECONDS, Sample
 
@@ -127,6 +128,8 @@ class Forecast:
     past_weeks: List[Tuple[int, float]] = field(default_factory=list)
     # Percent per unit of session-log activity behind estimated_weeks; None without a basis.
     k: Optional[float] = None
+    repriced_weeks: int = 0  # measured weeks behind the forecast that were converted to the running week's tariff
+    tariff_now: float = 1.0  # how much usage counts now against normal (announced periods)
 
 
 def hourly_series(samples: Sequence[Sample], start: int, hours: int) -> List[float]:
@@ -669,7 +672,8 @@ def _reconstruct_start(hourly: List[float], first_h: float, first_value: float,
 
 def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float] = None,
                   log_hours: Optional[Dict[str, object]] = None,
-                  bench: Optional[Dict[str, object]] = None) -> Forecast:
+                  bench: Optional[Dict[str, object]] = None,
+                  periods: Sequence[metering.Period] = ()) -> Forecast:
     """Forecast the weekly window from its current value and everything learned so far.
 
     The weekly rhythm is a weighted blend of an even-pace prior, weeks rebuilt from
@@ -687,7 +691,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if current_hourly:
         current_hourly[-1] = used
     past = [s for s in samples if s[2] < window.resets_at - RESET_TOLERANCE_SECONDS]
-    measured = measured_weeks(past, current_time)
+    reported, reported_log = measured_weeks(past, current_time), log_hours
+    # Everything below reads the past in the tariff of the running week; only what is shown stays as reported.
+    measured, log_hours, repriced = metering.in_tariff_of(start, reported, log_hours, periods)
     full_weeks = [w for w in measured if w.first_idx == 0]
     log_shares = log_week_shares(log_hours, start, [w.resets_at for w in measured])
     profile, evidence = blended_profile(measured, log_hours, start, log_shares)
@@ -709,7 +715,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
                       measured_days=round(sum(WEEK_HOURS - w.first_idx for w in measured) / 24, 1),
                       reconstructed_until=reconstructed_until,
                       reconstructed_value=first_value if reconstructed_until else 0.0,
-                      past_weeks=[(w.resets_at, w.end_value) for w in measured][-8:])
+                      past_weeks=[(w.resets_at, w.end_value) for w in reported][-8:])
 
     remaining_days = max((WEEK_HOURS - now_h) / 24, 1 / 24)
     result.daily_budget = max(0.0, (100.0 - used) / remaining_days)
@@ -720,7 +726,10 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     result.pace_24h_estimated = reconstructed_until > 0 and now_h - 24 < reconstructed_until
     known = KnownPast(measured, log_hours)
     result.k = known.k_now((start, current_hourly, now_h))
-    result.estimated_weeks = estimate_log_weeks(log_hours, start, result.k, [w.resets_at for w in measured])
+    result.tariff_now = metering.tariff_at(current_time, periods)
+    result.repriced_weeks = repriced
+    result.estimated_weeks = estimate_log_weeks(metering.as_reported(reported_log, periods), start, result.k,
+                                                [w.resets_at for w in measured])
 
     grid = [now_h] + [float(h) for h in range(int(math.floor(now_h)) + 1, WEEK_HOURS + 1)]
     share_now = _interp(profile, now_h)
@@ -729,7 +738,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
     share_value = used / share_now if share_now >= MIN_SHARE and elapsed >= EARLY_ELAPSED_PCT else None
-    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
+    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start, metering.even_week(start, periods))
     past_levels = recent_levels(sourced_levels)
     point: Optional[float] = blend(used, past_levels, now_h)
     comparable = any(w[-1] > 0 for w in past_levels)

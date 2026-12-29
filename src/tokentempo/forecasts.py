@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
-from . import paths
+from . import metering, paths
 from .forecast import Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
 from .jsonio import read_json
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
@@ -62,6 +62,7 @@ def current_rhythm(now: float) -> Optional[dict]:
 def build_forecasts(snapshot: Snapshot, now: float) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
     active = snapshot.active_windows(now)
     history, log_hours = rhythm_inputs(now)
-    week = forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now)) if SEVEN_DAY in active else None
+    week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now), metering.ANNOUNCED)
+            if SEVEN_DAY in active else None)
     five = forecast_linear(active[FIVE_HOUR], now) if FIVE_HOUR in active else None
     return week, five, _choose_rhythm(history, log_hours, now)

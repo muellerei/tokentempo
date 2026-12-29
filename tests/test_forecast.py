@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import unittest
 
 from unittest import mock
@@ -11,9 +12,9 @@ from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STAT
                                    week_levels_sourced)
 from tokentempo.forecast import MAX_BLEND_WEEKS, _interp, measured_weeks
 from tokentempo.forecast import KnownPast, _backtest_errors, miss
-from tokentempo import forecast as forecast_module, forecasts, paths
+from tokentempo import forecast as forecast_module, forecasts, metering, paths
 from tokentempo.jsonio import write_json_atomic
-from tokentempo.model import Window
+from tokentempo.model import Snapshot, Window
 
 RESET = 1_800_000_000
 
@@ -551,6 +552,100 @@ def _mid_week(history_ends, used, log_hours=None, extra=()):
     now = RESET - WEEK + 84 * 3600
     samples += [(now, used, RESET)] + list(extra)
     return forecast_week(Window("seven_day", used, RESET), samples, now, log_hours)
+
+
+def _half(from_h: int, to_h: int) -> tuple:
+    """A period at half rate, in hours relative to the start of the window that resets at RESET."""
+    start = RESET - WEEK
+    return (metering.Period(start + from_h * 3600, start + to_h * 3600, 0.5),)
+
+
+def _even_samples(periods: tuple, earlier: int, now_h: int) -> list:
+    """`earlier` weeks and the running one up to hour `now_h`; every hour uses the same, 60 points a week."""
+    samples = []
+    for n in range(-earlier, 1):
+        start = RESET - WEEK + n * WEEK
+        level = 0.0
+        for h in range(168 if n < 0 else now_h):
+            level += 60.0 / 168 * metering.tariffs(periods, (start + h * 3600) // 3600, 1)[0]
+            samples.append((start + (h + 1) * 3600, level, start + WEEK))
+    return samples
+
+
+def _even_history(periods: tuple, earlier: int, now_h: int, known: tuple = None):
+    """Forecast after those weeks; `known` is the list the forecast gets (default the one behind the samples)."""
+    samples = _even_samples(periods, earlier, now_h)
+    return forecast_week(Window("seven_day", samples[-1][1], RESET), samples, RESET - WEEK + now_h * 3600,
+                         None, None, periods if known is None else known)
+
+
+class AnnouncedPeriodTests(unittest.TestCase):
+    def test_periods_that_touch_no_week_leave_the_forecast_bit_identical(self) -> None:
+        samples = []
+        for n, end in enumerate((55, 70, 62), start=1):
+            samples += synthetic_week(RESET - n * WEEK, end)
+        now = RESET - WEEK + 76 * 3600
+        samples += synthetic_week(RESET, 72, until=now)
+        window = Window("seven_day", samples[-1][1], RESET)
+        log = _log(RESET - 5 * WEEK, 6, lambda h: 1.0 + h % 7)
+        plain = forecast_week(window, samples, now, log)
+        far = forecast_week(window, samples, now, log, None, _half(-5000, -4000))
+        self.assertEqual(dataclasses.asdict(far), dataclasses.asdict(plain))
+
+    def test_weeks_at_half_rate_count_as_they_would_have_without_the_period(self) -> None:
+        periods = _half(-3 * 168, 0)
+        converted = _even_history(periods, 5, 72)
+        self.assertAlmostEqual(converted.point, 60.0, delta=0.5)
+        self.assertEqual(converted.repriced_weeks, 3)
+        self.assertEqual(converted.tariff_now, 1.0)
+        for (_, end), reported in zip(converted.past_weeks, (60.0, 60.0, 30.0, 30.0, 30.0)):
+            self.assertAlmostEqual(end, reported)     # shown as Claude reported them, not converted
+        self.assertAlmostEqual(_even_history(periods, 5, 72, known=()).point, 54.0, delta=1.0)
+
+    def test_the_known_end_of_a_period_counts_before_it_is_reached(self) -> None:
+        periods = _half(-2 * 168, 84)
+        for hour in (60, 108):
+            with self.subTest(hour=hour):
+                self.assertAlmostEqual(_even_history(periods, 4, hour).point, 45.0, delta=0.5)
+
+
+    def test_log_weeks_match_measured_weeks_and_the_past_is_shown_as_reported(self) -> None:
+        periods = _half(-3 * 168, 168)
+        now = RESET - WEEK + 84 * 3600
+        # two measured weeks and the running one in the period, before them one log week in it and one before it
+        samples = _even_samples(periods, 2, 84)
+        fc = forecast_week(Window("seven_day", samples[-1][1], RESET), samples, now,
+                           _log(RESET - 4 * WEEK, 4, lambda h: 1.0), None, periods)
+        self.assertAlmostEqual(fc.used, 15.0)
+        self.assertAlmostEqual(fc.typical_now, 15.0, delta=0.01)   # all four weeks stand at the same height
+        self.assertEqual([r for r, _ in fc.past_weeks], [RESET - 2 * WEEK, RESET - WEEK])
+        for _, end in fc.past_weeks:
+            self.assertAlmostEqual(end, 30.0)
+        self.assertEqual([r for r, _ in fc.estimated_weeks], [RESET - 4 * WEEK, RESET - 3 * WEEK])
+        for (_, end), expected in zip(fc.estimated_weeks, (60.0, 30.0)):
+            self.assertAlmostEqual(end, expected, delta=0.01)
+        self.assertEqual(fc.tariff_now, 0.5)
+
+    def test_the_week_standing_in_for_free_weeks_follows_the_tariff_of_the_running_week(self) -> None:
+        samples = []
+        for n in (3, 2, 1):
+            samples += _readings(RESET - n * WEEK, lambda h: min(100.0, 1.25 * h))
+        now = RESET - 1
+        samples.append((now, 50.0, RESET))
+        fc = forecast_week(Window("seven_day", 50.0, RESET), samples, now, None, None, _half(0, 100))
+        self.assertAlmostEqual(fc.typical_now, 130.0, delta=0.5)   # 104 with an even week that knows no tariff
+
+
+class ShippedPeriodsTests(TempHomeTestCase):
+    def test_tests_run_without_the_shipped_periods(self) -> None:
+        self.assertEqual(metering.ANNOUNCED, ())
+
+    def test_the_forecasts_read_the_list_when_they_are_built(self) -> None:
+        now = RESET - WEEK + 84 * 3600
+        snapshot = Snapshot(now, "statusline", {"seven_day": Window("seven_day", 20.0, RESET)})
+        with mock.patch.object(metering, "ANNOUNCED", _half(0, 168)):
+            week, _, _ = forecasts.build_forecasts(snapshot, now)
+        self.assertEqual(week.tariff_now, 0.5)
 
 
 class BlendTests(unittest.TestCase):

@@ -226,6 +226,7 @@ Outside the data folder the Mac app creates only:
 | `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks (continued past the limit), accuracy, reconstruction, estimates, rhythm |
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
+| `metering.py` | the list of announced periods and the conversion of past weeks to the running week's tariff; pure functions |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |
 | `claude_config.py` | the entries of `setup` in files of Claude Code (statusline, hook, MCP server, skill link) and their counterparts in `teardown`; removes only what the install record's `wrote` names; its own module so that no other step can touch these files |
@@ -238,6 +239,18 @@ Outside the data folder the Mac app creates only:
 
 Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
+
+## Adding an announced period
+
+The list is `ANNOUNCED` in `metering.py`. It holds only periods that apply to every model and plan without a break;
+anything narrower would convert weeks of people it never applied to.
+
+1. Read Anthropic's announcement: start, end (with time zone) and factor.
+2. Add the entry with full hours in epoch seconds, a comment with the source, and keep the list ascending and without
+   overlap.
+3. Run `tests/test_metering.py`, it checks the form of the list.
+4. Add a line to `CHANGELOG.md`.
+5. Release. Installed copies learn of a period only from an update.
 
 ## Technology stack
 

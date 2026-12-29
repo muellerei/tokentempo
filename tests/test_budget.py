@@ -10,9 +10,10 @@ from unittest import mock
 
 from helpers import TempHomeTestCase, WEEK
 
-from tokentempo import app, budget, locking, paths
+from tokentempo import app, budget, locking, metering, paths
 from tokentempo.config import Config
-from tokentempo.forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, Forecast
+from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, Forecast,
+                                 forecast_week)
 from tokentempo.model import Snapshot, Window
 
 NOW = 1_796_071_626
@@ -185,6 +186,23 @@ class FlagTests(unittest.TestCase):
             self.assertIn(key, week)
         self.assertIsNone(result["windows"]["five"])
         self.assertEqual(result["plan"], "Max 20x")
+
+
+class TypicalWeekTests(unittest.TestCase):
+    def test_the_share_of_the_same_tokens_follows_the_tariff_that_holds_now(self) -> None:
+        start = (WEEK_RESET - WEEK) // 3600 * 3600     # the running week, on a full hour
+        periods = (metering.Period(start - 2 * WEEK, start + 84 * 3600, 0.5),)   # two weeks before, half of this one
+        samples = [(start - n * WEEK + (h + 1) * 3600, (30.0 if n <= 2 else 60.0) * (h + 1) / 168,
+                    start - (n - 1) * WEEK) for n in (4, 3, 2, 1) for h in range(168)]
+        snapshot = Snapshot(NOW, "statusline", {"seven_day": Window("seven_day", 10.0, start + WEEK)})
+        shares = []
+        for hour in (83, 85):
+            log = {"start_hour": (start - 4 * WEEK) // 3600, "values": [1.0] * (4 * 168 + hour)}
+            now = start + hour * 3600
+            week = forecast_week(snapshot.windows["seven_day"], samples, now, log, None, periods)
+            tokens, percent = budget.typical_week(log, snapshot, week, now)
+            shares.append(percent / tokens)
+        self.assertAlmostEqual(shares[1], 2 * shares[0])
 
 
 class FileTests(TempHomeTestCase):

@@ -120,15 +120,19 @@ A past window with at least one sample of its own; its end is its last measureme
 _Avoid_: observed week, real week
 
 <a id="log-week"></a>**log week**:
-A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**. At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week in the **rhythm** (`LOG_WEEK_WEIGHT`); the **typical level** and the **blend** count it like a measured week. Its end appears in `estimated_weeks`. A log week that reached the limit cannot be told apart from one that did not, so it is never a **stopped week**.
+A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**, weighted with the tariff of the running week for the typical level and the blend and with that of its own hours in `estimated_weeks` (see **announced period**). At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week in the **rhythm** (`LOG_WEEK_WEIGHT`); the **typical level** and the **blend** count it like a measured week. Its end appears in `estimated_weeks`. A log week that reached the limit cannot be told apart from one that did not, so it is never a **stopped week**.
 _Avoid_: estimated week (the list name only)
 
 <a id="stopped-week"></a>**stopped week**:
 A measured week that stood at 100 % from some hour to its end (`stop_idx`); after a reset in mid-week the last such stretch counts. What it would have used after the stop is unknown, so the typical level and the **blend** continue it from there like a forecast made at that hour. Its end in `past_weeks` stays the reported 100 %.
 _Avoid_: full week, capped week
 
+<a id="announced-period"></a>**announced period**:
+A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week.
+_Avoid_: promotion, discount window
+
 <a id="k"></a>**k**:
-The percent of the limit one unit of session-log activity costs, taken from measured hours of finished weeks. It turns log activity into percent for log weeks and for the typical level.
+The percent of the limit one unit of session-log activity costs at the normal rate, taken from measured hours of finished weeks (converted around an **announced period**). It turns log activity into percent for log weeks and for the typical level.
 _Avoid_: calibration factor, scale
 
 <a id="cold-start"></a>**cold start**:

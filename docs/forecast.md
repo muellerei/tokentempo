@@ -117,17 +117,50 @@ same damped computation as the running week:
 `height(h) = blend(height(stop), other weeks, stop, target hour h)`
 
 - **Other weeks** are the last 10 of the same list that did not end at the limit and ended above 0, log weeks
-  included. Without one, an even week that reaches 100 % at its end stands in.
+  included. Without one, an even week that reaches 100 % at its end stands in, spread over its hours by the tariff of
+  the running week (section "Announced periods").
 - **Damping and floor** of the blend apply. The pace up to the stop is the same for every hour after it, so it is
   computed once per week.
 - **No cap:** After an early limit the continued week can reach several hundred percent (a stop at hour 20 next to
   quiet weeks up to 60 %: 535 %). The forecast of the running week stays usable.
-- **Unchanged:** `past_weeks`, the end value, the profile, the fair pace and `k` read the reported values. `k` counts
-  a stopped week only up to the stop, because activity after it brought no percent.
+- **Unchanged by this rule:** `past_weeks`, the end value, the profile, the fair pace and `k` do not see the
+  continuation. `k` counts a stopped week only up to the stop, because activity after it brought no percent. The stop
+  is always read from the reported 100 %, never from a converted value.
 - **Known limit:** A [log week](../GLOSSARY.md#log-week) that reached the limit cannot be recognized, it stays as it
   is.
 
 Why this computation and not another is in [ADR 0028](adr/0028-weeks-at-the-limit-count-with-their-demand.md).
+
+## Announced periods
+
+Anthropic sometimes announces that usage counts differently for a while, for example at half rate over the holidays.
+tokentempo ships a list of these [announced periods](../GLOSSARY.md#announced-period), each with its start, end and
+factor. The tariff of an hour is the factor of the period that holds it, otherwise 1. A week at half rate looks like a
+quiet week, so read as reported it makes the forecast too low once the period is over, and earlier normal weeks make it
+too high while the period runs.
+
+Before the forecast reads the past, every earlier week is converted to the tariff of the running week, hour by hour:
+
+`gain'(h) = gain(h) / tariff(own week, h) · tariff(running week, h)`
+
+`activity'(h) = tokens(h) · tariff(running week, h)`
+
+- **Known end:** The running week's tariff includes its remaining hours. A period that ends on Thursday already counts
+  on Monday.
+- **First value:** The first value of a week holds all hours before it, measured or not. It is converted by the log
+  activity of those hours, without logs as if every hour had the same.
+- **Fall:** Where a week falls (a reset in mid-week), the converted value falls in the same proportion, and 0 stays 0.
+- **`k`** is read from the converted log series, so it stays the percent per activity at the normal rate. Weeks known
+  only from the logs get the running week's tariff from the same series.
+- **Unchanged:** A week whose hours all have the same tariff as the running week's passes as it is. Without a period in
+  sight the forecast is bit for bit the same.
+- **Shown as it was:** `used` and `past_weeks` are what Claude reported. `estimated_weeks` weighs every hour with its
+  own tariff. `--reserve-like` uses the tariff that holds now.
+- **Known weakness:** While a period runs and usage is very high, the forecast can miss by up to 2 points more than
+  without the conversion, as long as weeks known only from the logs count. A log week cannot be recognized as stopped at the
+  limit.
+
+Why the weeks are converted this way is in [ADR 0029](adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md).
 
 ## Band: width by days until the reset
 
@@ -204,7 +237,7 @@ Everything estimated is visibly marked and is replaced by real measurements.
 
 1. **Start of the week before the measurement began:** If the measurement begins in the middle of the week, the course before is reconstructed from the Claude Code activity of that week (otherwise from the profile) and scaled to the first real value. Drawn thinner and lighter, legend "estimated before the measurement began". Applies only if the first value is ≥ 1 %.
 2. **Pace of the last 24 h:** uses this reconstruction and then carries the note "partly estimated".
-3. **Earlier weeks without measurement:** activity of the week times [`k`](../GLOSSARY.md#k), the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
+3. **Earlier weeks without measurement:** activity of the week times [`k`](../GLOSSARY.md#k), the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). Around an [announced period](../GLOSSARY.md#announced-period) both are converted to the running week's tariff first, so `k` stays the percent per activity at the normal rate, and each estimated week is shown in the tariff of its own hours. So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
 4. **Replacing:** Every week with at least one measurement has its last measurement as its final value, without a limit on the start
    or end of the measurement (not hatched). A value is stored only on a change, so a gap after it means "no
    change seen". Only weeks entirely without measurement stay estimated. After about 8 weeks nothing is estimated any more.

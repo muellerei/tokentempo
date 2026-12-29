@@ -4,6 +4,10 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- tokentempo knows announced usage periods, the first one Anthropic's holiday promotion at half rate from 2026-12-21 to 2027-01-04. Earlier weeks are converted hour by hour to the rate of the running week, including the known rate of its remaining hours, so the forecast holds during a period and after it. Past weeks are still shown as Claude reported them. Levels, `accuracy` and the guard can change because of this, which is intended. [ADR 0029](docs/adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)
+
 ### Fixed
 
 - The forecast was too low for people who often reach their limit. A week that stopped at 100 % entered the computation as a week that needed nothing after that hour. Such a week is now continued from the hour it stopped, like a forecast made then. Without a week at the limit the forecast is unchanged. `typical_now` can exceed 100 and is marked as estimated after the stop, and `k` no longer counts activity after it. `accuracy` now counts a forecast above 100 % as a hit for a week that ended there and skips weeks already at 100 % at mid-week. The benchmark file is computed once again (`bench_version` 2), until then the built-in error table applies. [ADR 0028](docs/adr/0028-weeks-at-the-limit-count-with-their-demand.md)

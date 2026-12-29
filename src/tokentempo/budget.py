@@ -291,7 +291,9 @@ def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapsho
     """(weighted tokens, % of the weekly limit) of a typical past week, from the calibration of the forecast.
 
     The calibration (``estimate_log_weeks``) converts the session-log activity of past weeks into percent of
-    the limit with the forecast's ``k``, so both read the same value. Both sides are medians over the same weeks. None without calibration.
+    the limit with the forecast's ``k``, so both read the same value. The percent are those of the tariff that
+    holds now, which is what the tokens of a planned use would cost. Both sides are medians over the same weeks.
+    None without calibration.
     """
     window = snapshot.windows.get(SEVEN_DAY) if snapshot else None
     if window is None or week is None or not log_hours:
@@ -306,7 +308,7 @@ def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapsho
         total = sum(values[offset:offset + WEEK_HOURS])
         if total > 0 and percent > 0:
             tokens.append(total)
-            percents.append(percent)
+            percents.append(percent * week.tariff_now)
     if not tokens:
         return None
     return statistics.median(tokens), statistics.median(percents)

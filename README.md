@@ -92,7 +92,7 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 
 ## What it does
 
-- **[Fair pace](GLOSSARY.md#fair-pace) and forecast.** The target for now follows your weekly rhythm, and the [forecast](GLOSSARY.md#forecast) is a [blend](GLOSSARY.md#blend) of what earlier weeks still added and how strong this week is so far. A [band](GLOSSARY.md#band) says how sure it is; it narrows with every day until the reset.
+- **[Fair pace](GLOSSARY.md#fair-pace) and forecast.** The target for now follows your weekly rhythm, and the [forecast](GLOSSARY.md#forecast) is a [blend](GLOSSARY.md#blend) of what earlier weeks still added and how strong this week is so far. A [band](GLOSSARY.md#band) says how sure it is; it narrows with every day until the reset. When Anthropic has announced that usage counts differently for a while, such as half rate over the holidays, earlier weeks are [converted](docs/forecast.md#announced-periods) to the rate of this one.
 - **Direction in arrow and word, never by color alone.** The [level](GLOSSARY.md#level) of the [factor](GLOSSARY.md#factor): `↗ room to spare`, `→ on pace`, `↘ ease off`, `■ limit reached`.
 - **Weekly limit and, if your plan has one, the 5-hour window.**
 - **Learns from day one.** At the first start it rebuilds a rough rhythm from the last 12 weeks of your session logs (the [cold start](GLOSSARY.md#cold-start)), as far as Claude Code still keeps them: it deletes logs after `cleanupPeriodDays`, 30 days by default, and `tokentempo doctor` points that out. A week you measured counts more, and a daily [benchmark](GLOSSARY.md#benchmark) replays each rule on your own weeks. [How the forecast improves](docs/forecast.md#how-the-forecast-gets-better-with-every-week). Replayed on nine real weeks, it was within about 10 % of the week end from day 4 on, roughly half the error of a straight-line estimate; on the first two days it gives a direction, not a number ([case study](docs/accuracy.md)).
@@ -250,6 +250,7 @@ The decisions behind it, most of them out of a defect or a measurement. Each is 
 - [No migration code](docs/adr/0019-no-migration-code-in-the-repository.md): one machine had old data.
 - [The app's language comes from the core](docs/adr/0020-the-apps-language-comes-from-the-core.md): one source, so statusline and app cannot disagree.
 - [Weeks at the limit count with their demand](docs/adr/0028-weeks-at-the-limit-count-with-their-demand.md): a week that stopped at 100 % is not one that needed nothing more; continuing it lowered the error of later weeks by 21 to 25 % in a simulated history with twice the usage.
+- [Past weeks are converted by a shipped list of periods](docs/adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md): a week at half rate is not a quiet week, and the cause cannot be read from the numbers.
 
 ## Contributing
 

@@ -14,7 +14,7 @@ Only the two inputs change, the weeks and the log series. The profile, the blend
 
 **Converting only earlier weeks, without the known end** was rejected: before the end of a period it was worse than doing nothing.
 
-**Converting automatically as soon as tokens and percent drift apart** was rejected: the cause is then unknown, and normal weeks already vary by 17 %.
+**Converting automatically as soon as tokens and percent drift apart** was rejected: the cause is then unknown, and normal weeks already vary by 17 %. [ADR 0030](0030-detected-periods-are-converted-only-after-they-ended.md) later allows it for finished periods in which a percent brought more; a running one is still not converted.
 
 **Loading the list from the network** was rejected: tokentempo fetches nothing from the network unless the user turns that on.
 

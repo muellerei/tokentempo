@@ -29,6 +29,67 @@ class AnnouncedListTests(unittest.TestCase):
         self.assertGreater(previous_end, 0)
 
 
+def _span(from_h: int, to_h: int, factor: float = 0.5) -> metering.Period:
+    return metering.Period(from_h * 3600, to_h * 3600, factor)
+
+
+class CombinedTests(unittest.TestCase):
+    """The announced list and the periods found in the own data, as one list to compute with."""
+
+    LIST = (_span(1000, 1200),)
+
+    def converting(self, *found: metering.Period) -> tuple:
+        return tuple(metering.combined(self.LIST, found).converting)
+
+    def shown(self, *found: metering.Period) -> list:
+        return [(s.start // 3600, s.end // 3600, s.factor, s.source)
+                for s in metering.combined(self.LIST, found).shown]
+
+    def test_without_a_find_the_list_comes_out_as_it_is(self) -> None:
+        both = metering.combined(self.LIST, ())
+        self.assertIs(both.converting, self.LIST)
+        self.assertEqual(self.shown(), [(1000, 1200, 0.5, "announced")])
+
+    def test_a_find_elsewhere_is_added_in_order(self) -> None:
+        found = _span(500, 600, 0.6)
+        self.assertEqual(self.converting(found), (found, self.LIST[0]))
+        self.assertEqual(self.shown(found), [(500, 600, 0.6, "detected"), (1000, 1200, 0.5, "announced")])
+
+    def test_edges_of_less_than_a_day_beyond_the_list_fall_away(self) -> None:
+        for found in (_span(977, 1223, 0.6), _span(1000, 1200, 0.6), _span(1050, 1100, 0.6)):
+            with self.subTest(found=found):
+                self.assertEqual(self.converting(found), self.LIST)
+                self.assertEqual(self.shown(found), [(1000, 1200, 0.5, "announced")])
+
+    def test_a_day_or_more_beyond_the_list_is_converted(self) -> None:
+        for found, extra in ((_span(976, 1100, 0.6), (976, 1000)), (_span(1100, 1224, 0.6), (1200, 1224))):
+            with self.subTest(found=found):
+                self.assertIn(_span(*extra, 0.6), self.converting(found))
+                self.assertIn((*extra, 0.6, "detected"), self.shown(found))
+
+    def test_only_what_lies_beyond_the_list_counts_and_the_list_goes_first(self) -> None:
+        self.assertEqual(self.converting(_span(990, 1368, 0.6)), (self.LIST[0], _span(1200, 1368, 0.6)))
+        self.assertEqual(self.shown(_span(990, 1368, 0.6)),
+                         [(1000, 1200, 0.5, "announced"), (1200, 1368, 0.6, "detected")])
+
+    def test_neighbours_with_the_same_factor_become_one_period_but_stay_two_sources(self) -> None:
+        self.assertEqual(self.converting(_span(1000, 1368)), (_span(1000, 1368),))
+        self.assertEqual(self.shown(_span(1000, 1368)),
+                         [(1000, 1200, 0.5, "announced"), (1200, 1368, 0.5, "detected")])
+
+    def test_a_short_gap_between_two_entries_of_the_list_is_no_edge(self) -> None:
+        entries = (_span(1000, 1200), _span(1210, 1300))
+        converting = metering.combined(entries, (_span(900, 1400, 0.6),)).converting
+        self.assertIn(_span(1200, 1210, 0.6), converting)
+
+    def test_a_short_find_of_its_own_is_no_edge(self) -> None:
+        self.assertEqual(self.converting(_span(500, 510, 0.6))[0], _span(500, 510, 0.6))
+
+    def test_two_finds_never_share_an_hour(self) -> None:
+        self.assertEqual(metering.combined((), (_span(100, 200, 0.6), _span(150, 250, 0.4))).converting,
+                         (_span(100, 200, 0.6), _span(200, 250, 0.4)))
+
+
 class WeekPeriodsTests(unittest.TestCase):
     def test_only_periods_that_share_an_hour_with_the_week_touch_it(self) -> None:
         before, first_hour = _half(START, -5, 0) + _half(START, 0, 1)

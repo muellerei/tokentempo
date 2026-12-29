@@ -20,7 +20,7 @@ command shows its options with `--help`.
 | `costs --baseline [--force]` | by hand, once before the steering | starting state of the model shares (below) |
 | `costs --compare-baseline [--days N] [--json]` | by hand, agents via MCP | model shares now next to the baseline (below) |
 | `guard-stats [--days N] [--json]` | by hand, agents via MCP | look back at the guard: starts per decision, family and level (below) |
-| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day, and after a change of the [announced periods](forecast.md#announced-periods), to `benchmark.json` |
+| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day, and after a change of the [converted periods](forecast.md#converting-a-finished-detected-period), to `benchmark.json` |
 | `doctor [--json]` | by hand, after setting up | checks the setup per item with ok, warning or error (below) |
 | `mcp` | Claude Code (MCP registration) | read-only MCP server on stdio (below) |
 | `guard` | Claude Code (PreToolUse hook for `Agent`) | guard: hint or question when the budget is tight (below) |
@@ -110,12 +110,13 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
 | `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; as Claude reported them, never converted for an [announced period](../GLOSSARY.md#announced-period); `five` empty |
 | `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks, every hour weighted with the tariff it had then, see [announced period](../GLOSSARY.md#announced-period)), same form; only for weeks entirely without measurement, `five` empty |
-| `week.metering`, `five.metering` | object or `null` | [announced periods](forecast.md#announced-periods) behind the forecast; `null` while no period touches the running week and no past week was converted; `week` only |
+| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week and no past week was converted; `week` only |
 | `week.metering.factor` | number | how much usage counts in the running hour against normal (0.5: half) |
 | `week.metering.repriced_weeks` | whole number | past measured weeks that were converted to the running week's tariff |
 | `week.metering.periods[]` | list | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
 | `week.metering.periods[].start`, `.end` | number | start and end of the period (Unix seconds) |
 | `week.metering.periods[].factor` | number | how much usage counts inside the period |
+| `week.metering.periods[].source` | text | `announced` (the shipped list) or `detected` (a finished [detected period](forecast.md#detected-periods) the forecast converts; only the hours it converts) |
 | `week.metering.periods[].phase` | text | `upcoming`, `running` or `ended` at the time of the output |
 | `week.percent_change`, `five.percent_change` | object or `null` | a [detected period](forecast.md#detected-periods) to tell about, see [percent change](#percent-change); `week` only, `five` always `null` |
 | `week.percent_change.from` | whole number | start of the period (Unix seconds, a full hour) |
@@ -255,12 +256,13 @@ With data:
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
 | `accuracy` | mean error of the blend (backtest) in percentage points of the [normal tariff](forecast.md#figures-in-the-normal-tariff), only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
-| `metering` | [announced periods](forecast.md#announced-periods) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week and no past week was converted; always `null` in the 5-hour window |
+| `metering` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week and no past week was converted; always `null` in the 5-hour window |
 | `metering.factor` | how much usage counts in the running hour against normal (0.5: half) |
 | `metering.repriced_weeks` | past measured weeks that were converted to the running week's tariff |
 | `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
 | `metering.periods[].start`, `.end` | start and end of the period (Unix seconds) |
 | `metering.periods[].factor` | how much usage counts inside the period |
+| `metering.periods[].source` | `announced` or `detected`, as `week.metering.periods[].source` in `json` |
 | `metering.periods[].phase` | `upcoming`, `running` or `ended` at the time of the computation; without new measurements `budget.json` is recomputed only every 5 minutes, so it can lag that long |
 | `percent_change` | a [detected period](forecast.md#detected-periods) in which a percent brought more or fewer tokens than usual, as `week.percent_change` in `json`, see [percent change](#percent-change); `null` without one and always in the 5-hour window. A `budget.json` written before this field existed lacks it until it is written again |
 | `percent_change.from` | start of the period (Unix seconds) |
@@ -530,8 +532,8 @@ to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--j
 (language by the setting `language`) with the error per candidate and forecast day, coverage of the upper edge per
 start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
 time limit, under a second on real data. The collector writes the same object once a day, and again when the list of
-[announced periods](forecast.md#announced-periods) in use changes, to `benchmark.json` in the data folder, numbers
-only. New fields are optional, a reader ignores the unknown.
+[converted periods](forecast.md#converting-a-finished-detected-period) changes, to `benchmark.json` in the data folder,
+numbers only. New fields are optional, a reader ignores the unknown.
 Errors and counts treat 100 % as a lower bound and leave out hours already at 100 % ([forecast.md](forecast.md#benchmark-how-well-would-each-rule-have-hit)).
 The same holds for the end of a week that stopped. All errors are in the [normal tariff](forecast.md#figures-in-the-normal-tariff).
 
@@ -539,7 +541,7 @@ The same holds for the end of a week that stopped. All errors are in the [normal
 |---|---|
 | `bench_version` | version of the case formation and error measure, 2; the forecast reads only this version |
 | `generated_at` | time of the computation (Unix seconds); the forecast discards files that are more than 48 hours old |
-| `periods` | the announced periods the computation used, a list of `{start, end, factor}` (Unix seconds); empty without any and with `announced_periods` off. The forecast reads the file only while they equal the ones in use, a missing field counts as empty |
+| `periods` | the periods the computation converted with, [announced and detected](forecast.md#converting-a-finished-detected-period) joined into one list without overlap, `{start, end, factor}` (Unix seconds); empty without any. The forecast reads the file only while they equal the ones in use, a missing field counts as empty |
 | `by_distance` | per distance `"1"` to `"7"` (whole days between start and target hour, only distances with cases): `e` mean error in points, `n` number of start days; `error_for_day` reads only these two fields, a missing distance means `n` = 0 |
 | `candidates` | per candidate `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 values, day 1 to 6 = hour ÷ 24, mean error in percent of the end value), `by_week` (reset time as text, mean error of the week) and for `blend`, `share`, `amount`, `linear` additionally `by_day_log` (log weeks only) |
 | `coverage_by_day` | 7 values for start day 0 to 6: share of the cases whose measured value was below the upper edge; `null` without cases |

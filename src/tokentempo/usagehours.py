@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from . import changes, locking, paths, sessionlogs
 from .config import Config, load_config
-from .forecasts import HISTORY_DAYS
+from .forecast import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY
 from .sessionlogs import unique_usage

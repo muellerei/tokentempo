@@ -22,6 +22,8 @@ from .metering import OVER_THRESHOLD, WEEK_HOURS
 from .model import Window
 from .store import RESET_TOLERANCE_SECONDS, Sample
 
+HISTORY_DAYS = 70  # as far back as the forecast and the search for periods look
+
 # Direction status, derived from factor = sustainable rate / expected rate.
 STATUS_EARLY = "early"      # too early in the window for a forecast
 STATUS_ROOM = "room"        # factor >= 1.25: room to spare
@@ -684,7 +686,8 @@ def _pace_ratio(current_hourly: List[float], now_h: float, resets_at: int,
 def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float] = None,
                   log_hours: Optional[Dict[str, object]] = None,
                   bench: Optional[Dict[str, object]] = None,
-                  periods: Sequence[metering.Period] = ()) -> Forecast:
+                  periods: Sequence[metering.Period] = (),
+                  shown: Optional[Sequence[metering.Source]] = None) -> Forecast:
     """Forecast the weekly window from its current value and everything learned so far.
 
     The weekly rhythm is a weighted blend of an even-pace prior, weeks rebuilt from
@@ -741,7 +744,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     result.k = known.k_now((start, current_hourly, now_h))
     result.tariff_now = metering.tariff_at(current_time, periods)
     result.repriced_weeks = repriced
-    touching = metering.week_periods(start, current_time, periods)
+    # `periods` joins what `shown` keeps apart; without `shown` they are all of the list.
+    touching = metering.week_periods(start, current_time,
+                                     metering.announced_sources(periods) if shown is None else shown)
     if touching or repriced:
         result.metering_state = {"factor": result.tariff_now, "repriced_weeks": repriced, "periods": touching}
     result.estimated_weeks = estimate_log_weeks(metering.as_reported(reported_log, periods), start, result.k,

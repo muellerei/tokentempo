@@ -112,8 +112,9 @@ If this write fails, the stored usage stays and the next run writes the file, al
 ### Forecast
 
 `forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
-common place for all outputs. `benchmark.py` recomputes once a day in the collector, and after a change of the
-announced periods, how accurately each rule would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
+common place for all outputs. It also puts together the periods that count (`effective_periods`): the announced list
+and the finished detected periods in which a percent brought more. `benchmark.py` recomputes once a day in the collector, and after a change of the
+converted periods, how accurately each rule would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
 
 ### Displays
 
@@ -262,7 +263,7 @@ Outside the data folder the Mac app creates only:
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `changes.py` | search for periods in which a percent brought more or fewer tokens, the rule for holding on to them, reading them from `session_history.json`; pure functions |
-| `metering.py` | the list of announced periods and the conversion of past weeks to the running week's tariff; pure functions |
+| `metering.py` | the list of announced periods, how detected ones join it, and the conversion of past weeks to the running week's tariff; pure functions |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |
 | `claude_config.py` | the entries of `setup` in files of Claude Code (statusline, hook, MCP server, skill link) and their counterparts in `teardown`; removes only what the install record's `wrote` names; its own module so that no other step can touch these files |

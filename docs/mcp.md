@@ -89,8 +89,9 @@ the `initialize` answer.
 - **Detected periods.** `budget_status` also carries `percent_change` for the week: whether one percent recently
   brought more or fewer tokens than usual, found in your own data, without a cause
   ([fields](cli.md#percent-change)).
-- **Announced periods.** `budget_status` says for the week which [announced periods](forecast.md#announced-periods)
-  the forecast takes into account (`metering`, fields in [budget --json](cli.md#budget---json-contract-for-agents)), so an
+- **Converted periods.** `budget_status` says for the week which [announced periods](forecast.md#announced-periods)
+  and [finished detected periods](forecast.md#converting-a-finished-detected-period) the forecast takes into account
+  (`metering`, fields in [budget --json](cli.md#budget---json-contract-for-agents)), so an
   agent can explain why a forecast changed.
 - **When to trust it.** `budget_status` and `reserve` are only a basis for decisions when `decision_allowed` is `true`.
   With `status: unknown` the budget says nothing, and an agent should decide as if tokentempo were absent.

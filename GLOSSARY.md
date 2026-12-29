@@ -135,11 +135,11 @@ A measured week that stood at 100 % from some hour to its end (`stop_idx`); afte
 _Avoid_: full week, capped week
 
 <a id="announced-period"></a>**announced period**:
-A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
+A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1; a finished **detected period** in which a percent brought more counts as such a period too, in the hours the list leaves to it. tokentempo ships the list and converts past weeks to the tariff of the running week; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
 _Avoid_: promotion, discount window
 
 <a id="detected-period"></a>**detected period**:
-A span of full hours, found in your own data, in which one percent of the week limit brought more or fewer tokens than in the rest of the last ten weeks. Its factor is the percent per token inside against outside (below 1: a percent brought more). It is `running` or finished. Unlike an **announced period** it states no cause.
+A span of full hours, found in your own data, in which one percent of the week limit brought more or fewer tokens than in the rest of the last ten weeks. Its factor is the percent per token inside against outside (below 1: a percent brought more). It is `running` or finished. Unlike an **announced period** it states no cause. Once finished, one in which a percent brought more is converted like an announced period; a running or a dearer one never is.
 _Avoid_: promotion, anomaly, discount
 
 <a id="tokens-per-point"></a>**tokens per point**:

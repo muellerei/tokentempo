@@ -202,7 +202,8 @@ last ten weeks for [detected periods](../GLOSSARY.md#detected-period): spans in 
 brought clearly more or clearly fewer tokens than in the rest of the time. It says what was measured, never why.
 The result is stored and named in `json`, `budget --json` and `budget_status` as
 [`percent_change`](cli.md#percent-change), together with [how many tokens a percent brought](cli.md#tokens-per-point)
-(`json` only). The forecast does not read it.
+(`json` only). The forecast reads it only after a period has ended
+([converting](#converting-a-finished-detected-period)).
 
 **What goes in,** hour by hour: the percent gained according to your own measurements, and the tokens from the
 [usage per hour](privacy.md#usage-per-hour), Opus and Fable weighted 1.6, all other models 1. The weight is an
@@ -242,8 +243,25 @@ period for a while.
 **Running for long:** a period that has been running for more than 28 days is the usual measure: it is no longer named
 as a change, and the usual value is taken from its start on. The limit is set, not measured.
 
-`tokentempo config detected_periods off` switches the detection off: nothing is listed any more, the kept periods stay
-stored and come back with `on`. The values of tokens per point stay, unmarked.
+`tokentempo config detected_periods off` switches the detection off: nothing is listed and nothing converted any
+more, at once. The kept periods stay stored and come back with `on`. The values of tokens per point stay, unmarked.
+
+### Converting a finished detected period
+
+A finished period in which a percent brought more (factor below 1, to two places) is converted like an
+[announced period](#announced-periods), in the forecast, the figures in the normal tariff and the benchmark. A running
+one and a dearer one are never converted.
+
+- **The list goes first,** hour by hour; with `announced_periods off` there is none. An edge of less than 24 hours by
+  which a detected period reaches beyond an announced one is left out: the search is less exact there than the list.
+  What reaches further, for example an extended promotion, is converted.
+- **One list to compute with:** the announced periods and the converted hours of the detected ones, without overlap,
+  neighbors with the same factor joined. `week.metering.periods[]` shows them by source instead, `announced` or
+  `detected`, each with its own factor. A detected period appears there only with the hours it converts.
+- **Benchmark:** the benchmark file counts for one such list only. The collector computes it again after a collection
+  that changed the list.
+
+Why only after the end is in [ADR 0030](adr/0030-detected-periods-are-converted-only-after-they-ended.md).
 
 ## Band: width by days until the reset
 
@@ -265,12 +283,12 @@ the normal tariff, so around an [announced period](../GLOSSARY.md#announced-peri
 tariff of the hours still to come (a period at half rate that ends at hour 84 makes it 0.75 at hour 0 and 1 from
 hour 84 on). The table is a share of `point` and is in the right tariff already. The weight 7 for the
 table is set, not measured. A benchmark file is valid while it has the current `bench_version`, is at most 48 hours
-old and was computed with the announced periods in use. Without a valid file the table alone applies. The confidence
+old and was computed with the [converted periods](#converting-a-finished-detected-period) in use. Without a valid file the table alone applies. The confidence
 (`confidence`) no longer enters the width.
 
 ## Benchmark: how well would each rule have hit
 
-Once a day, and again when the list of announced periods in use changes, the collector (`collect`) recomputes in the
+Once a day, and again when the list of [converted periods](#converting-a-finished-detected-period) changes, the collector (`collect`) recomputes in the
 background how accurately each rule would have hit on your data,
 without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
@@ -300,7 +318,7 @@ table.
   rate every step of one whole point would become a jump of two. An increase that holds an hour of a period is left
   out, also the first reading of a week, which holds every hour before it. A week wholly inside a period does not appear.
 - **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches, `generated_at` is at most
-  48 hours ago and `periods` equals the announced periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
+  48 hours ago and `periods` equals the converted periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.
 
 ## Sentence under the bar

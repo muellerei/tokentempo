@@ -12,7 +12,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, usagehours, costs, guardstats, locking, mcp, metering, paths, sessionlogs
+from tokentempo import app, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -875,7 +875,8 @@ class MeteringFieldTests(TempHomeTestCase):
 
         def entry(phase: str, factor: float) -> dict:
             return {"factor": factor, "repriced_weeks": 2,
-                    "periods": [{"start": start, "end": end, "factor": 0.5, "phase": phase}]}
+                    "periods": [{"start": start, "end": end, "factor": 0.5, "source": "announced",
+                                 "phase": phase}]}
 
         for name, hour, expected in (("before", 39, entry("upcoming", 1.0)), ("in it", 40, entry("running", 0.5)),
                                      ("after", 100, entry("ended", 1.0))):
@@ -891,6 +892,166 @@ class MeteringFieldTests(TempHomeTestCase):
         for name, periods in (("empty list", ()), ("elsewhere", later)):
             with self.subTest(name):
                 self.assert_metering(30, periods, None)
+
+
+class DetectedInForecastTests(TempHomeTestCase):
+    """A finished period in which a percent brought more counts like an entry of the announced list."""
+
+    RESET = MeteringFieldTests.RESET
+    START = RESET - WEEK
+    NOW = START + 60 * 3600
+    FOUND = (START - 2 * WEEK + 30 * 3600, START - WEEK + 30 * 3600)
+
+    def setUp(self) -> None:
+        super().setUp()
+        store = Store(paths.database_file())
+        for n in (3, 2, 1):
+            for ts, used, reset in synthetic_week(self.RESET - n * WEEK, 60):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, reset)}))
+        app.save_snapshot(Snapshot(self.NOW, "statusline",
+                                   {"seven_day": Window("seven_day", 30, self.RESET)}), None)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.detect()
+
+    def entry(self, start: int = FOUND[0], end: int = FOUND[1], factor: float = 0.5, running: bool = False) -> dict:
+        return {"start": start, "end": end, "factor": factor, "running": running}
+
+    def detect(self, *entries: dict) -> None:
+        """The series file with these detected periods, as `refresh_changes` writes it."""
+        first = (self.NOW - 4 * WEEK) // 3600
+        write_json_atomic(paths.session_history_file(), {
+            "generated_at": self.NOW, "start_hour": first,
+            "values": [1000.0] * (self.NOW // 3600 - first + 1), "detected": list(entries)})
+
+    def listed(self, *periods: tuple):
+        return mock.patch.object(metering, "ANNOUNCED", tuple(metering.Period(*p) for p in periods))
+
+    def outputs(self, config: "Config | None" = None) -> tuple:
+        """The whole forecasts with their rhythm, the whole bench result and the converting periods."""
+        forecast = forecasts.build_forecasts(app.load_snapshot(), self.NOW, config)
+        return (forecast, app.benchmark_data(self.NOW, config),
+                forecasts.effective_periods(config, self.NOW).converting)
+
+    def shown(self) -> list:
+        week = forecasts.build_forecasts(app.load_snapshot(), self.NOW)[0]
+        return week.metering_state["periods"] if week.metering_state else []
+
+    def test_a_running_or_a_dearer_period_changes_nothing(self) -> None:
+        off = self.outputs(Config(detected_periods=False))
+        for entry in (self.entry(running=True), self.entry(end=self.NOW, running=True), self.entry(factor=2.0),
+                      self.entry(factor=0.996)):
+            with self.subTest(entry=entry):
+                self.detect(entry)
+                self.assertEqual(self.outputs(), off)
+
+    def test_a_finished_cheaper_period_counts_like_the_same_entry_of_the_list(self) -> None:
+        nothing = self.outputs()
+        with self.listed((*self.FOUND, 0.5)):
+            announced, bench, converting = self.outputs()
+        self.detect(self.entry(factor=0.5004))  # two places
+        (week, five, rhythm_data), detected_bench, detected_converting = self.outputs()
+        self.assertEqual((detected_bench, detected_converting), (bench, converting))
+        self.assertNotEqual(detected_bench, nothing[1])
+        self.assertNotEqual(week, nothing[0][0])
+        self.assertEqual([p["source"] for p in week.metering_state["periods"]], [])  # it ended before this week
+        self.assertEqual((week, five, rhythm_data), announced)
+
+    def test_periods_names_each_source_with_its_own_factor(self) -> None:
+        hour = 3600
+        self.detect(self.entry(self.START + 10 * hour, self.START + 40 * hour, 0.6))
+        with self.listed((self.START + 40 * hour, self.START + 90 * hour, 0.5)):
+            self.assertEqual([(p["source"], p["factor"], p["start"], p["end"], p["phase"]) for p in self.shown()], [
+                ("detected", 0.6, self.START + 10 * hour, self.START + 40 * hour, "ended"),
+                ("announced", 0.5, self.START + 40 * hour, self.START + 90 * hour, "running")])
+
+    def test_up_to_23_hours_beyond_the_list_change_nothing(self) -> None:
+        start, end = self.FOUND
+        with self.listed((start, end, 0.5)):
+            alone = self.outputs()
+            self.detect(self.entry(start - 23 * 3600, end + 23 * 3600, 0.6))
+            self.assertEqual(self.outputs(), alone)
+
+    def test_a_week_beyond_the_end_of_the_list_is_converted(self) -> None:
+        start, end = self.FOUND
+        with self.listed((start, end, 0.5)):
+            alone = self.outputs()
+            self.detect(self.entry(start, end + WEEK, 0.6))
+            self.assertNotEqual(self.outputs()[1], alone[1])
+            self.assertEqual(self.outputs()[2], (metering.Period(start, end, 0.5),
+                                                 metering.Period(end, end + WEEK, 0.6)))
+
+    def test_without_a_find_the_list_comes_out_as_it_is(self) -> None:
+        with self.listed((*self.FOUND, 0.5)):
+            self.assertIs(forecasts.effective_periods(None, self.NOW).converting, metering.ANNOUNCED)
+            self.detect(self.entry(factor=0.6))     # all of it lies in the list
+            self.assertIs(forecasts.effective_periods(None, self.NOW).converting, metering.ANNOUNCED)
+
+    def test_entries_that_are_no_period_are_left_out(self) -> None:
+        for bad in ({"start": "a"}, {"factor": 0.001}, {"end": self.FOUND[0]}, {"running": None}):
+            with self.subTest(bad=bad):
+                self.detect({**self.entry(), **bad})
+                self.assertEqual(forecasts.effective_periods(None, self.NOW).converting, ())
+        for text in ("[]", "{", '{"detected": 3}'):
+            paths.session_history_file().write_text(text)
+            self.assertEqual(forecasts.effective_periods(None, self.NOW).converting, ())
+
+    def test_switching_off_takes_a_converted_period_back_at_once(self) -> None:
+        self.detect(self.entry())
+        app._run_bench({}, self.NOW, clock=BenchRunTests.Clock(0, 1))
+        stored = json.loads(paths.benchmark_file().read_text())
+        stored["by_distance"] = {str(d): {"e": 40.0, "n": 700} for d in range(1, 8)}   # a band nobody misses
+        write_json_atomic(paths.benchmark_file(), stored)
+        converted = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        converting = forecasts.effective_periods(None, self.NOW).converting
+        self.assertIsNotNone(forecasts.read_bench(self.NOW, converting))    # kept at every later read
+        self.assertIsNotNone(forecasts.read_bench(self.NOW + 3600, converting))
+        app._update_budget(app.load_snapshot(), self.NOW, Config())
+        budget_on = json.loads(paths.budget_file().read_text())["windows"]["week"]
+
+        app.set_config("detected_periods", "off")
+        self.detect(self.entry())   # an older file still names the period
+        off = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        self.assertNotEqual(off[0], converted[0])
+        budget_off = json.loads(paths.budget_file().read_text())["windows"]["week"]
+        self.assertNotEqual(budget_off["forecast_pct"], budget_on["forecast_pct"])
+        self.assertIsNone(budget_off["metering"])
+        self.assertIsNone(forecasts.read_bench(self.NOW, forecasts.effective_periods(None, self.NOW).converting))
+        paths.benchmark_file().unlink()
+        self.detect()
+        self.assertEqual(forecasts.build_forecasts(app.load_snapshot(), self.NOW), off)
+
+    def collect(self, now: int, *entries: dict, error: "str | None" = None) -> int:
+        """One collector run whose gathering leaves these periods; returns how often the bench ran."""
+        def harvest(*_args: object, **_kw: object) -> str:
+            self.detect(*entries)
+            state = json.loads(paths.collector_state_file().read_text())
+            state.pop("bootstrap_error", None)
+            if error:
+                state["bootstrap_error"] = error
+            write_json_atomic(paths.collector_state_file(), state)
+            return "ok"
+
+        with mock.patch.object(usagehours, "harvest", side_effect=harvest), \
+                mock.patch("tokentempo.installer.sync_fallback_copy"), \
+                mock.patch.object(app.benchmark, "run", wraps=app.benchmark.run) as bench:
+            app.collect(config=Config(), now=now)
+        return bench.call_count
+
+    def test_the_bench_runs_after_collecting_when_the_periods_have_changed_and_not_otherwise(self) -> None:
+        found = [{"start": self.FOUND[0], "end": self.FOUND[1], "factor": 0.5}]
+        self.assertEqual(self.collect(self.NOW), 1)                              # the run of the day
+        # the next run does not poll yet; only what gathering derived gives a reason
+        self.assertEqual(self.collect(self.NOW + 60), 0)
+        self.assertEqual(self.collect(self.NOW + 120, self.entry(), error="x"), 1)
+        self.assertEqual(json.loads(paths.benchmark_file().read_text())["periods"], found)
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual((state["bench_periods"], state["bootstrap_error"]), (found, "x"))
+        self.assertEqual(self.collect(self.NOW + 180, self.entry()), 0)
+        state = json.loads(paths.collector_state_file().read_text())
+        write_json_atomic(paths.collector_state_file(), {**state, "next_poll_at": self.NOW + 2 * DAY})
+        self.assertEqual(self.collect(self.NOW + DAY, self.entry()), 0)         # a waiting run, a new day
 
 
 class AnnouncedPeriodsSwitchTests(TempHomeTestCase):

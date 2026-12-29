@@ -13,8 +13,7 @@ from typing import Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional
 
 from . import metering
 from .costs import model_family
-from .forecast import Sample, WeekHistory, finished_groups, measured_weeks
-from .forecasts import HISTORY_DAYS
+from .forecast import HISTORY_DAYS, Sample, WeekHistory, finished_groups, measured_weeks
 from .metering import WEEK_HOURS
 from .store import RESET_TOLERANCE_SECONDS
 

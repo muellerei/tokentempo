@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 WEEK_HOURS = 168
 OVER_THRESHOLD = 100.0  # percent: the limit
+# Around an announced period the search is less exact than the list: a shorter overhang is its own error.
+EDGE_SECONDS = 24 * 3600
 
 
 class Period(NamedTuple):
@@ -22,11 +24,63 @@ class Period(NamedTuple):
     factor: float   # 0.5: usage counts half
 
 
+class Source(NamedTuple):
+    """A period as it is shown: with its own factor and where it comes from."""
+
+    start: int
+    end: int
+    factor: float
+    source: str  # "announced" or "detected"
+
+
+class Periods(NamedTuple):
+    converting: Sequence[Period]  # ascending, without overlap: what the past is converted with
+    shown: Sequence[Source]       # by start
+
+
 # Only periods that hold for every model and plan without a break; ascending, without overlap.
 ANNOUNCED = (
     # https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion
     Period(start=1797879600, end=1799020800, factor=0.5),   # 2026-12-21 19:00 to 2027-01-04 00:00 UTC
 )
+
+
+def announced_sources(periods: Sequence[Period]) -> List[Source]:
+    return [Source(*period, "announced") for period in periods]
+
+
+def _outside(period: Period, taken: Sequence[Period]) -> List[Period]:
+    """The parts of `period` that none of `taken` holds."""
+    parts = [period]
+    for other in taken:
+        parts = [Period(start, end, part.factor) for part in parts
+                 for start, end in ((part.start, min(part.end, other.start)), (max(part.start, other.end), part.end))
+                 if start < end]
+    return parts
+
+
+def combined(announced: Sequence[Period], found: Sequence[Period]) -> Periods:
+    """The announced periods, and the found ones in the hours the list leaves to them."""
+    taken = list(announced)
+    added: List[Period] = []
+    for period in sorted(found):
+        for part in _outside(period, taken):
+            edge = (part.start == period.start and any(a.start == part.end for a in announced)
+                    or part.end == period.end and any(a.end == part.start for a in announced))
+            if not (edge and part.end - part.start < EDGE_SECONDS):
+                added.append(part)
+                taken.append(part)
+    shown = sorted(announced_sources(announced) + [Source(*part, "detected") for part in added])
+    if not added:
+        return Periods(announced, shown)
+    converting: List[Period] = []
+    for period in sorted([*announced, *added]):
+        last = converting[-1] if converting else None
+        if last and last.end == period.start and last.factor == period.factor:
+            converting[-1] = last._replace(end=period.end)
+        else:
+            converting.append(period)
+    return Periods(tuple(converting), shown)
 
 
 def first_hour(start: int) -> int:
@@ -47,7 +101,7 @@ def tariff_at(now: float, periods: Sequence[Period]) -> float:
     return tariffs(periods, int(now // 3600), 1)[0]
 
 
-def week_periods(start: int, now: float, periods: Sequence[Period]) -> List[Dict[str, object]]:
+def week_periods(start: int, now: float, periods: Sequence[Source]) -> List[Dict[str, object]]:
     """The periods that touch the week at `start`, each with its phase at `now`."""
     begin = first_hour(start) * 3600
     end = begin + WEEK_HOURS * 3600

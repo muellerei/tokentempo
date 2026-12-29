@@ -16,8 +16,7 @@ from . import (__version__, benchmark, budget, costs, doctor as doctor_module, g
                usagehours)
 from .config import Config, load_config, parse_float, save_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
-from .forecasts import (announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
-                        store)
+from .forecasts import (build_forecasts, current_rhythm, effective_periods, rhythm_inputs, store)
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
@@ -215,7 +214,7 @@ BENCH_MAX_SECONDS = 5.0
 
 def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] = time.monotonic,
                run: Optional[Callable[..., Dict[str, object]]] = None, config: Optional[Config] = None) -> None:
-    """Run the bench once a day and after a change of the announced periods, and store its result;
+    """Run the bench once a day and after a change of the converting periods, and store its result;
     never raises (SystemExit aside).
 
     The day is written before the run, so an attempt the app cancels after its time limit counts too
@@ -223,7 +222,7 @@ def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] 
     result that took longer.
     """
     try:
-        _bench_once(state, now, clock, run, announced_periods(config))
+        _bench_once(state, now, clock, run, effective_periods(config, now).converting)
     except OSError:
         # The collector's own result is already stored; a full disk or missing permission only costs the bench.
         pass
@@ -350,9 +349,19 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     except Exception:
         _harvest(current, backlog=not force)
         raise
-    if _harvest(current, backlog=not force) == "ok":
+    harvested = _harvest(current, backlog=not force)
+    _bench_changed_periods(current, config)
+    if harvested == "ok":
         _update_budget(load_snapshot(), current, config)  # what was just derived, not only the next run
     return outcome
+
+
+def _bench_changed_periods(now: float, config: Config) -> None:
+    """Gathering can change the periods after the run of the bench; its file counts for one list only."""
+    # Read again: gathering writes its own notes into this file.
+    state = read_json(paths.collector_state_file(), default={}) or {}
+    if state.get("bench_periods", []) != benchmark.listed(effective_periods(config, now).converting):
+        _run_bench(state, now, config=config)
 
 
 def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
@@ -632,7 +641,7 @@ def benchmark_data(now: Optional[float] = None, config: Optional[Config] = None)
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return benchmark.run(history, log_hours, current, announced_periods(config))
+    return benchmark.run(history, log_hours, current, effective_periods(config, current).converting)
 
 
 def benchmark_json(now: Optional[float] = None) -> str:

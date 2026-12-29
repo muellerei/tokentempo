@@ -44,10 +44,10 @@ Apply every rule, in this order:
 8. **`limit_at`** per window (Unix seconds or `null`): the estimated time the limit is reached at the usual
    pace. It is an estimate; compare it with `reset_at` when you quote it ("limit around Thu 14:00, reset Fri
    09:00"). `null` means no limit is expected before the reset (also `null` when `level` is `limited`, the limit is already reached).
-9. **`metering`** on the week window: announced usage periods behind the forecast. `factor` is how much usage counts
-   now against normal (0.5: half), `periods` lists those that touch the running week with `phase` `upcoming`,
-   `running` or `ended`, and `repriced_weeks` counts the past weeks converted to the running week's rate. Use it to
-   explain why a forecast changed. `null` means no period plays a part.
+9. **`metering`** on the week window: usage periods behind the forecast. `factor` is how much usage counts
+   now against normal (0.5: half), `periods` lists those that touch the running week with `source` (`announced` by
+   Anthropic, or `detected` in the user's own data after it ended) and `phase` `upcoming`, `running` or `ended`, and
+   `repriced_weeks` counts the past weeks converted to the running week's rate. Use it to explain why a forecast changed. `null` means no period plays a part.
 10. **`percent_change`** on the week window: in the user's own data, one percent of the limit brought more (`ratio`
     above 1) or fewer (below 1) tokens than usual, since `from` (`phase` `running`) or until `until` (`ended`). The
     cause is unknown: do not name one. `null` means nothing stands out.

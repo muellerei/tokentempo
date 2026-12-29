@@ -34,7 +34,7 @@ With `--scope user` that holds for every Claude Code session, also in projects t
 not what you want, register with `--scope project` or `--scope local`. Details: [privacy.md](privacy.md).
 
 **Check.** In a new Claude Code session, `/mcp` lists `tokentempo` with its six tools. `tokentempo doctor` also checks
-that the server is registered (it reads only whether the entry exists in `~/.claude.json`).
+that the server is registered (it reads only whether the entry exists in the `.claude.json` your sessions read).
 
 **Remove.**
 

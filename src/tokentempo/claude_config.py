@@ -220,33 +220,26 @@ def step_guard_teardown(lay: Layout, dry_run: bool, record: Optional[Dict[str, A
     return Line("hook", "ok")
 
 
-def _claude_json_candidates(lay: Layout) -> List[Path]:
-    """Where ``claude mcp add --scope user`` keeps the servers: next to the config dir, else in the home."""
-    home_file = lay.home / ".claude.json"
-    return [lay.claude / ".claude.json", home_file] if lay.claude != lay.home / ".claude" else [home_file]
-
-
-def _mcp_entry(lay: Layout) -> Any:
+def _mcp_entry(file: Path) -> Any:
     """The user-scope entry ``tokentempo`` of ``mcpServers`` (anything else of the file is never looked at)."""
-    for candidate in _claude_json_candidates(lay):
-        data = read_json(candidate, default=None)
-        servers = data.get("mcpServers") if isinstance(data, dict) else None
-        if isinstance(servers, dict) and "tokentempo" in servers:
-            return servers["tokentempo"]
-    return None
+    data = read_json(file, default=None)
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return servers.get("tokentempo") if isinstance(servers, dict) else None
+
+
+def _variable_of(lay: Layout) -> Optional[Path]:
+    """The CLAUDE_CONFIG_DIR the sessions of ``lay`` run with, None if they run without it."""
+    return lay.claude if paths.needs_variable(lay.claude, lay.home) else None
 
 
 @contextlib.contextmanager
-def _claude_folder(lay: Layout) -> Iterator[None]:
-    """``claude`` writes where its variable points: point it at the folder of ``lay`` while it runs.
-
-    For the default folder the variable is taken away: set to it, ``.claude.json`` would move into the folder.
-    """
+def _claude_folder(folder: Optional[Path]) -> Iterator[None]:
+    """``claude`` writes where its variable points: set it to ``folder`` while it runs, for None take it away."""
     before = os.environ.get("CLAUDE_CONFIG_DIR")
-    if lay.claude == lay.home / ".claude":
-        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    if folder is not None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
     else:
-        os.environ["CLAUDE_CONFIG_DIR"] = str(lay.claude)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
     try:
         yield
     finally:
@@ -256,12 +249,17 @@ def _claude_folder(lay: Layout) -> Iterator[None]:
             os.environ["CLAUDE_CONFIG_DIR"] = before
 
 
-def _by_hand(lay: Layout, command: List[str]) -> str:
-    """A ``claude`` command for the user to run: it names the folder of ``lay``, which a shell may not know."""
+def _by_hand(lay: Layout, folder: Optional[Path], command: List[str]) -> str:
+    """A ``claude`` command for the user to run with the variable set to ``folder``, for None without it.
+
+    A shell may not know the folder, or have the variable set where the command must run without it.
+    """
     line = shlex.join(command)
-    if lay.claude == lay.home / ".claude":
-        return line
-    return f"CLAUDE_CONFIG_DIR={safe_text(shlex.quote(str(lay.claude)))} {line}"
+    if folder is not None:
+        return f"CLAUDE_CONFIG_DIR={safe_text(shlex.quote(str(folder)))} {line}"
+    # A ``.claude.json`` in the folder shows that a shell has run ``claude`` with the variable.
+    exported = _variable_of(lay) is not None or (lay.claude / ".claude.json").is_file()
+    return f"env -u CLAUDE_CONFIG_DIR {line}" if exported else line
 
 
 def _mcp_add(lay: Layout) -> List[str]:
@@ -279,22 +277,24 @@ def _foreign_mcp_note(lay: Layout, entry: Any) -> str:
     if isinstance(command, str):
         rest = [a for a in args if isinstance(a, str)] if isinstance(args, list) else []
         what = f"the entry runs {safe_text(shlex.join([command] + rest))}"
-    return f"{what}; to use this installation instead run: {_by_hand(lay, MCP_REMOVE)}, then tokentempo setup --mcp"
+    remove = _by_hand(lay, _variable_of(lay), MCP_REMOVE)
+    return f"{what}; to use this installation instead run: {remove}, then tokentempo setup --mcp"
 
 
 def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bool]:
     """Returns the lines and whether setup wrote the entry (for ``wrote``)."""
-    entry = _mcp_entry(lay)
+    folder = _variable_of(lay)
+    entry = _mcp_entry(paths.claude_json_file(lay.claude, lay.home))
     level = mcp_level(entry, lay) if entry is not None else None
     if entry is not None and level is None:
         return [Line("mcp", "kept", "not ours"), info(_foreign_mcp_note(lay, entry))], False
     if level == 1:
         return [Line("mcp", "unchanged"), info(MCP_NOTE)], False
     if runner(["claude", "--version"])[0] == 127:
-        return [Line("mcp", "skipped", f"claude not found in PATH; run: {_by_hand(lay, _mcp_add(lay))}")], False
+        return [Line("mcp", "skipped", f"claude not found in PATH; run: {_by_hand(lay, folder, _mcp_add(lay))}")], False
     if dry_run:
         return [Line("mcp", "would replace" if level == 3 else "would write"), info(MCP_NOTE)], False
-    with _claude_folder(lay):
+    with _claude_folder(folder):
         if level == 3 and runner(MCP_REMOVE)[0] != 0:
             return [Line("mcp", "failed", "claude mcp remove failed for the entry at the old place")], False
         code = runner(_mcp_add(lay))[0]
@@ -304,18 +304,34 @@ def step_mcp(lay: Layout, dry_run: bool, runner: Runner) -> Tuple[List[Line], bo
 
 
 def step_mcp_teardown(lay: Layout, dry_run: bool, runner: Runner, record: Optional[Dict[str, Any]]) -> Line:
-    entry = _mcp_entry(lay)
-    if entry is None:
+    # Sessions with the variable and without it do not see each other's list: ours can be in both.
+    places = {lay.home / ".claude.json": None}
+    places.setdefault(lay.claude / ".claude.json", lay.claude)
+    found = [(file, folder, _mcp_entry(file)) for file, folder in places.items()]
+    found = [(file, folder, entry) for file, folder, entry in found if entry is not None]
+    if not found:
         return Line("mcp", "unchanged")
-    if wrote_of(record).get("mcp") is not True or mcp_level(entry, lay) != 1:
+    ours = [(file, folder) for file, folder, entry in found if mcp_level(entry, lay) == 1]
+    if wrote_of(record).get("mcp") is not True or not ours:
         return Line("mcp", "kept", "not ours")
     if dry_run:
         return Line("mcp", "would remove")
-    with _claude_folder(lay):
-        code = runner(MCP_REMOVE)[0]
-    if code == 127:
-        return Line("mcp", "warning", f"claude not found in PATH; run: {_by_hand(lay, MCP_REMOVE)}")
-    return Line("mcp", "ok") if code == 0 else Line("mcp", "failed", f"claude mcp remove exited with {code}")
+    by_hand: List[str] = []
+    failed = 0
+    for file, folder in ours:
+        if _mcp_entry(file) is None:  # a link to the file that the entry was just removed from
+            continue
+        with _claude_folder(folder):
+            code = runner(MCP_REMOVE)[0]
+        if code == 127:
+            by_hand.append(_by_hand(lay, folder, MCP_REMOVE))
+        elif code != 0:
+            failed = code
+    if failed:
+        return Line("mcp", "failed", f"claude mcp remove exited with {failed}")
+    if by_hand:
+        return Line("mcp", "warning", f"claude not found in PATH; run: {'; '.join(by_hand)}")
+    return Line("mcp", "ok")
 
 
 def skill_link_path(lay: Layout) -> Path:

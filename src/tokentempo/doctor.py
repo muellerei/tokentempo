@@ -124,21 +124,17 @@ def check_permission(ctx: Context) -> Dict[str, Any]:
 
 def _mcp_scope(ctx: Context) -> Optional[str]:
     """'user' or 'project' if ``mcpServers.tokentempo`` exists; nothing else of the file is kept."""
-    candidates = [ctx.home / ".claude.json"]
-    if ctx.claude_dir != ctx.home / ".claude":
-        candidates.insert(0, ctx.claude_dir / ".claude.json")
-    for candidate in candidates:
-        data = read_json(candidate, default=None)
-        if not isinstance(data, dict):
-            continue
-        servers = data.get("mcpServers")
+    data = read_json(paths.claude_json_file(ctx.claude_dir, ctx.home), default=None)
+    if not isinstance(data, dict):
+        return None
+    servers = data.get("mcpServers")
+    if isinstance(servers, dict) and "tokentempo" in servers:
+        return "user"
+    projects = data.get("projects")
+    for project in projects.values() if isinstance(projects, dict) else []:
+        servers = project.get("mcpServers") if isinstance(project, dict) else None
         if isinstance(servers, dict) and "tokentempo" in servers:
-            return "user"
-        projects = data.get("projects")
-        for project in projects.values() if isinstance(projects, dict) else []:
-            servers = project.get("mcpServers") if isinstance(project, dict) else None
-            if isinstance(servers, dict) and "tokentempo" in servers:
-                return "project"
+            return "project"
     return None
 
 

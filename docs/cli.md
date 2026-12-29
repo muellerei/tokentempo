@@ -742,6 +742,7 @@ The app, launchd and other terminals see `CLAUDE_CONFIG_DIR` not at all or with 
 
 - **Which folder:** the noted one, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. That holds for collecting, `costs`, `json`, the MCP server, `doctor` and `teardown`. The [guard](#guard-guard-for-subagents) keeps to the variable of its own session.
 - **`setup`** itself takes the variable first, then the noted folder, so it can change it. A run without the variable keeps the noted folder and writes its entries there. To go back to the default: `CLAUDE_CONFIG_DIR=~/.claude tokentempo setup`. A change removes `costs-cache.json`.
+- **The MCP entry:** with `CLAUDE_CONFIG_DIR` set, even to `~/.claude`, Claude Code reads only `.claude.json` inside that folder, without it only `~/.claude.json`. `setup --mcp` and `doctor` use the one file your sessions read: the one in the folder if it is not `~/.claude`, or if the variable of the running command names `~/.claude` and `~/.claude/.claude.json` exists; else the one in the home. `teardown` removes the entry of `setup` from both files.
 - **Session logs** are read from `projects` in this folder and, as before, in `~/.claude` and `~/.config/claude`. A folder that the last successful run did not read has all logs read again, by the next run without a time limit.
 - **Out of reach:** while the noted folder, or its `projects`, cannot be listed (missing, or macOS refuses a background process an external drive), collecting reads and writes nothing and the mark of the last success stays.
 
@@ -756,7 +757,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 |---|---|---|---|
 | `hook` | `hooks.PreToolUse` in `settings.json` has an entry with the matcher `Agent` that calls `tokentempo guard` with the path of the installed program (a matcher `*` does not count) | `settings.json` missing or unreadable, hook entered but program missing or not executable | no such hook (the guard is optional), hook calls another path |
 | `permission` | `permissions.allow` contains `budget --json` of the program | | missing |
-| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (scope `user` or `project`) | | not registered |
+| `mcp` | `mcpServers.tokentempo` in the `.claude.json` your sessions read (scope `user` or `project`, see [Claude Code's folder](#claude-codes-folder)) | | not registered |
 | `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |
 | `budget` | `budget.json` present and fresh (`stale_after_minutes`) | | missing or stale |
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
@@ -769,7 +770,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 | `config_dir` | [Claude Code's folder](#claude-codes-folder): the noted one can be listed, and `CLAUDE_CONFIG_DIR` of this session names the same (compared as resolved paths) | | `unreachable` (the noted folder or its `projects` cannot be listed), `differs` (the variable names another folder), `unrecorded` (the variable is set and nothing is noted) |
 
-`~/.claude` and `~/.claude.json` stand for the files in [Claude Code's folder](#claude-codes-folder). The warning for the log means: A newly entered
+`~/.claude` stands for [Claude Code's folder](#claude-codes-folder). The warning for the log means: A newly entered
 hook takes effect only in newly started Claude Code sessions; a session that ran before starts subagents without the guard.
 
 ## `guard`: guard for subagents

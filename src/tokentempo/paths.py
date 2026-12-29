@@ -53,6 +53,24 @@ def claude_dir(home: Optional[Path] = None) -> Path:
             or (home if home is not None else Path.home()) / ".claude")
 
 
+def needs_variable(folder: Path, home: Path) -> bool:
+    """Whether Claude Code reaches ``folder`` only with CLAUDE_CONFIG_DIR set to it.
+
+    For the default folder the variable moves ``.claude.json`` from the home into the folder. That file together with
+    the variable shows that the sessions run with it; the variable alone is also the way back to the default.
+    """
+    default = home / ".claude"
+    return folder != default or (env_claude_dir() == default and (default / ".claude.json").is_file())
+
+
+def claude_json_file(folder: Path, home: Path) -> Path:
+    """The one file with the servers of ``claude mcp --scope user`` that the sessions of ``folder`` read.
+
+    With CLAUDE_CONFIG_DIR ``claude`` does not look into the home, without it not into the folder.
+    """
+    return (folder if needs_variable(folder, home) else home) / ".claude.json"
+
+
 def _list(folder: Path) -> None:
     with os.scandir(folder) as entries:
         next(entries, None)

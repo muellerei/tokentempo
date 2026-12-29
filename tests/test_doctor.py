@@ -448,6 +448,30 @@ class McpTests(DoctorTestCase):
                           "projects": {FOREIGN: {"history": [FOREIGN]}}, "oauthAccount": FOREIGN})
         self.assertNotIn(FOREIGN, json.dumps(doctor.run(home=self.home, now=self.now, config=Config())))
 
+    def test_the_file_in_the_default_folder_counts_first_only_next_to_the_variable(self) -> None:
+        self.claude_json({"projects": {"/a": {"mcpServers": {"tokentempo": {}}}}})
+        (self.claude / ".claude.json").write_text(json.dumps({"mcpServers": {"tokentempo": {}}}), encoding="utf-8")
+        self.assertEqual(self.check("mcp")["detail"]["scope"], "project")
+        for value in (str(self.claude), f"{self.claude}/"):
+            with self.subTest(value=value):
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+                self.assertEqual(self.check("mcp")["detail"]["scope"], "user")
+
+    def test_the_variable_alone_for_the_default_folder_leaves_the_file_in_the_home(self) -> None:
+        self.claude_json({"mcpServers": {"tokentempo": {}}})
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        self.assertEqual(self.check("mcp")["status"], "ok")
+
+    def test_an_entry_only_in_the_file_the_sessions_do_not_read_is_missing(self) -> None:
+        (self.claude / ".claude.json").write_text("{}", encoding="utf-8")
+        other = self.home / "other"
+        for entry in ({"mcpServers": {"tokentempo": {}}}, {"projects": {"/a": {"mcpServers": {"tokentempo": {}}}}}):
+            self.claude_json(entry)
+            for folder in (self.claude, other):
+                with self.subTest(entry=list(entry), folder=folder.name):
+                    os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+                    self.assertEqual(self.check("mcp")["status"], "warning")
+
 
 class GuardAndBudgetTests(DoctorTestCase):
     def test_guard_switch(self) -> None:

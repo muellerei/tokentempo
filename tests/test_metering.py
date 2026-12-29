@@ -7,7 +7,7 @@ import unittest
 from helpers import WEEK
 
 from tokentempo import metering
-from tokentempo.forecast import WeekHistory
+from tokentempo.forecast import WeekHistory, measured_weeks
 
 RESET = 1_800_000_000      # a full hour
 START = RESET - WEEK       # start of the week to convert from and to
@@ -48,6 +48,14 @@ class FirstValueTests(unittest.TestCase):
         self.assertAlmostEqual(self._converted(84, 42, log, 84), 45.0 * 168 / 147)
 
 
+    def test_a_log_that_misses_some_of_these_hours_does_not_say_how_they_were_spread(self) -> None:
+        late = {"start_hour": START // 3600 + 20, "values": [1.0] * 148}      # begins after the period
+        ended = {"start_hour": START // 3600, "values": [1.0] * 20}           # ends with the period
+        for log in (late, ended):
+            with self.subTest(start_hour=log["start_hour"]):
+                self.assertAlmostEqual(self._converted(40, 20, log), 60.0)
+
+
 class ResetTimeTests(unittest.TestCase):
     def test_a_reset_one_second_before_the_hour_gives_the_same_values(self) -> None:
         hourly = [min(h, 100) * 0.5 for h in range(169)]
@@ -62,6 +70,31 @@ class ResetTimeTests(unittest.TestCase):
         # 0.5 per hour as reported, twice that for the 50 hours at half rate
         self.assertAlmostEqual(results[0][99], 99 * 0.5 + 50 * 0.5)
         self.assertEqual(results[0][100:], [0.0] * 69)
+
+
+class NormalTariffTests(unittest.TestCase):
+    def test_the_last_stop_counts_as_reported_and_in_the_normal_tariff(self) -> None:
+        # at the limit from hour 50, reset to 0 in hour 80, at the limit again from hour 130
+        level = [min(100.0, 2.0 * h) if h < 80 else min(100.0, 2.0 * (h - 80)) for h in range(169)]
+        samples = [(START + h * 3600, level[h], RESET) for h in range(1, 169)]
+        reported = measured_weeks(samples, RESET)
+        self.assertEqual(reported[0].stop_idx, 130)
+        elsewhere = _half(START + 9 * WEEK, 0, 168)
+        self.assertEqual(metering.in_normal(reported, None, elsewhere)[0].stop_idx, 130)
+
+    def test_a_week_beyond_the_limit_stays_at_it_in_every_hour(self) -> None:
+        # 75 points reported at half rate are 150 in the normal tariff, before and after a reset to 0
+        level = [min(h, 100) * 0.75 for h in range(101)] + [0.0] + [h * 1.0 for h in range(1, 68)]
+        week = metering.in_normal([WeekHistory(RESET, level)], None, _half(START, 0, 168))[0]
+        self.assertEqual(week.hourly[99], 100.0)
+        self.assertEqual(max(week.hourly), 100.0)
+        self.assertEqual((week.hourly[101], week.stop_idx), (0.0, 151))
+
+    def test_an_hour_beyond_the_limit_is_held_at_it_even_if_the_week_ended_below(self) -> None:
+        level = [0.8 * h for h in range(101)] + [0.1 * h for h in range(68)]   # 160 at hour 100, then a reset
+        week = metering.in_normal([WeekHistory(RESET, level)], None, _half(START, 0, 168))[0]
+        self.assertEqual((max(week.hourly), week.stop_idx), (100.0, None))
+        self.assertAlmostEqual(week.end_value, 13.4)
 
 
 if __name__ == "__main__":

@@ -143,6 +143,17 @@ statusline command the statusline computes the forecast itself (`menu_title` →
 | `forecast_week`, worst case synthetic (10 finished measured weeks, 18 weeks of log, `benchmark.json` present) | 1.98 ms | 3.45 ms |
 | `build_forecasts` including reading `benchmark.json` and the samples, worst case | 3.33 ms | 5.32 ms |
 
+**Statusline: weeks at the limit and announced periods** (29 Dec 2026, medians, other programs were running). Same
+synthetic worst case, the first three rows with the core before and after the change in turn, 150 calls each; the
+last row over 100 calls with a period in the list.
+
+| Measurement | Python 3.11.8 | Python 3.9.6 |
+|---|---|---|
+| `forecast_week` without a period or a week at the limit | 2.60 ms (before 2.61 ms) | 4.26 ms (before 4.16 ms) |
+| `forecast_week`, one announced period | 3.75 ms | 5.66 ms |
+| `forecast_week`, all ten earlier weeks at the limit | 3.61 ms (before 2.61 ms) | 5.41 ms (before 4.07 ms) |
+| `build_forecasts` including reading `benchmark.json` and the samples, one announced period | 5.49 ms | 9.16 ms |
+
 More than 10 weeks do not occur: The forecast reads samples of the last 70 days. The benchmark itself never runs in
 the statusline, only once a day in `collect`.
 

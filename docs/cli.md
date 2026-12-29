@@ -87,10 +87,10 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.daily_budget`, `five.daily_budget` | number or `null` | percentage points per remaining day until the limit is reached; `week` only |
 | `week.pace_24h`, `five.pace_24h` | number or `null` | usage of the last 24 hours in percentage points; `week` only |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | number or `null` | mean usage per 24 hours since the start of the window; `week` only, from one hour of window time |
-| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; can be above 100, because a week that hit the limit is [continued](forecast.md#weeks-at-the-limit) beyond it; `null` without earlier weeks; `week` only; in the tariff of the running week |
+| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; in the tariff of the running week; can be above 100, because a week that hit the limit is [continued](forecast.md#weeks-at-the-limit) beyond it and a normal week can count more than 100 after an [announced period](forecast.md#announced-periods) at half rate ended; `null` without earlier weeks; `week` only |
 | `week.typical_weeks`, `five.typical_weeks` | whole number or `null` | over how many weeks `typical_now` is the mean (the last weeks the blend uses, at most `MAX_BLEND_WEEKS`); the app names it on the tile "Usual at this time"; `null` without `typical_now`; `week` only |
 | `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history, or from before its measurement began, or from after it hit the limit); the display then puts "~" before the number; without `typical_now` `false` |
-| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour and was below 100 % then; for a week that ended at 100 % a forecast above it counts as a hit; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
+| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour and was below 100 % then; for a week that ended at 100 % a forecast above it counts as a hit; the points are those of the [normal tariff](forecast.md#figures-in-the-normal-tariff); `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
 | `week.weeks_of_history`, `five.weeks_of_history` | number | number of finished, fully observed [measured weeks](../GLOSSARY.md#measured-week) (weeks begun mid-week feed into `confidence`, `measured_days` and `accuracy` but are not counted here) |
 | `week.confidence`, `five.confidence` | number | the [confidence](../GLOSSARY.md#confidence) from 0 to 1; the display does not name it, it only controls the budget decision (the band width does not depend on it) |
 | `week.measured_days`, `five.measured_days` | number | measured days the forecast learns from: sum of the own measured hours of all past weeks in the profile (from the first measured value, a full week 7.0) divided by 24, one decimal; the current week does not count; `five` always 0 |
@@ -182,7 +182,7 @@ With data:
 | `reset_at` | reset of the window (Unix seconds) |
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
-| `accuracy` | mean error of the blend (backtest) in percentage points, only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
+| `accuracy` | mean error of the blend (backtest) in percentage points of the [normal tariff](forecast.md#figures-in-the-normal-tariff), only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
 | `limit_at` | expected time of the limit (Unix seconds, estimate, source like `limit_at` in `json`); `null` for `early`, for `limited` (limit already reached) and if it would lie after `reset_at` |
 
 `budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`)
@@ -377,7 +377,8 @@ is in the skill `skills/tokentempo/SKILL.md`, a short version is sent by the ser
 | `source` | missing for own measurements; `"logs"` if the rhythm is estimated from the session logs |
 | `own_days` | only with `source: "logs"`: calendar days of own measurement so far (0 without any); the estimate gives way once they reach 14 |
 
-Without `source` a cell is the mean rise of the weekly usage in percentage points in that hour (rounded to two decimals), averaged
+Without `source` a cell is the mean rise of the weekly usage in percentage points in that hour (rounded to two decimals), in the
+[normal tariff](forecast.md#figures-in-the-normal-tariff) (a rise in an announced period is divided by its factor), averaged
 per week over the stored measurements (up to 70 days). This source applies as soon as it covers 14 days;
 before that tokentempo takes the estimate from the logs, if there is one. With `source: "logs"` a
 cell is the summed activity of that hour in relative units (whole number). Then only cells can be compared with each other,
@@ -447,6 +448,7 @@ start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#
 time limit, under a second on real data. The collector writes the same object once a day to
 `benchmark.json` in the data folder, numbers only. New fields are optional, a reader ignores the unknown.
 Errors and counts treat 100 % as a lower bound and leave out hours already at 100 % ([forecast.md](forecast.md#benchmark-how-well-would-each-rule-have-hit)).
+The same holds for the end of a week that stopped. All errors are in the [normal tariff](forecast.md#figures-in-the-normal-tariff).
 
 | Field | Meaning |
 |---|---|
@@ -457,7 +459,7 @@ Errors and counts treat 100 % as a lower bound and leave out hours already at 10
 | `coverage_by_day` | 7 values for start day 0 to 6: share of the cases whose measured value was below the upper edge; `null` without cases |
 | `skipped` | cases without comparison weeks (blend not computable) |
 | `hint` | `null` or `{beta, gain, weeks}`: another β lowers the mean error at the week end over at least 4 measured weeks by more than 2 points |
-| `jump_share` | `total` and `by_week`: share of the usage that came in jumps of at least 2 points between two measurements (upper estimate for usage outside Claude Code) |
+| `jump_share` | `total` and `by_week`: share of the usage that came in jumps of at least 2 points between two measurements (upper estimate for usage outside Claude Code), counting only hours in the [normal tariff](forecast.md#figures-in-the-normal-tariff); a week without such usage is missing in `by_week`, and `total` is `null` if there is none at all, also without a finished week (the table then shows `-`) |
 | `first_day_by_hour` | 24 entries for hour 1 to 24 of the week: `h`, `e` (mean error of the forecast in percent of the end value, `null` without a value), `n` (weeks with a value), `of` (scored weeks); the value of a week is the blend with a floor as in the forecast (without usage no value); the share value applies only without comparable weeks and from 10 % of the week's time (from hour 17). The forecast does not read the field |
 
 ```json

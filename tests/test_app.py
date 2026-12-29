@@ -9,7 +9,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, guardstats, paths, sessionlogs
+from tokentempo import app, costs, guardstats, metering, paths, sessionlogs
 from tokentempo.config import Config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -234,6 +234,14 @@ class BenchRunTests(TempHomeTestCase):
         self.assertEqual(len(calls), 1)
         self.assertTrue(paths.benchmark_file().exists())
         self.assertEqual(self.state()["bench_day"], time.strftime("%Y-%m-%d", time.localtime(self.NOW)))
+
+    def test_the_daily_run_and_the_command_get_the_announced_periods(self) -> None:
+        periods = (metering.Period(int(self.NOW) // 3600 * 3600, int(self.NOW) // 3600 * 3600 + 3600, 0.5),)
+        with mock.patch.object(metering, "ANNOUNCED", periods), \
+             mock.patch.object(app.benchmark, "run", return_value={"bench_version": 1}) as bench:
+            app._run_bench({}, self.NOW, clock=self.Clock(0, 1))
+            app.benchmark_data(self.NOW)
+        self.assertEqual([call.args[3:] for call in bench.call_args_list], [(periods,), (periods,)])
 
     def test_the_collector_writes_benchmark_json_in_the_data_folder(self) -> None:
         app._run_bench({}, self.NOW, clock=self.Clock(0, 1), run=lambda *a: {"bench_version": 1})

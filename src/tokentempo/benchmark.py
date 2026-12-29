@@ -12,6 +12,7 @@ import math
 import statistics
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
+from . import metering
 from .forecast import (BLEND_BETA, EARLY_ELAPSED_PCT, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, WeekHistory,
                        blend, cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks,
                        miss, mix_error, open_at, recent_levels, same_window, upper_edge)
@@ -154,13 +155,13 @@ def _score_measured_weeks(history: KnownPast, sink: _Sink) -> Dict[float, List[f
         predictions = _case_predictions(history, i, used, h, past)
         for name, point in predictions.items():
             if point is not None:
-                sink.add(name, week.resets_at, h, miss(point, end) / end * 100)
+                sink.add(name, week.resets_at, h, miss(point, end, week.stop_idx is not None) / end * 100)
         if predictions["blend"] is not None:
             points = week_points.setdefault(i, {beta: [] for beta in point_errors})
             for beta in points:
                 point = blend(used, past, h, beta)
                 if point is not None:
-                    points[beta].append(miss(point, end))
+                    points[beta].append(miss(point, end, week.stop_idx is not None))
     for i in sorted(week_points):
         if week_points[i][BLEND_BETA]:
             for beta, errors in week_points[i].items():
@@ -196,7 +197,8 @@ def _first_day_by_hour(log_weeks: Sequence[Tuple[int, List[float]]], history: Kn
         weeks[h] += 1
         point = _first_day_value(week.hourly[h], past, h)
         if point is not None:
-            errors[h].append(miss(point, week.end_value) / week.end_value * 100)
+            error = miss(point, week.end_value, week.stop_idx is not None)
+            errors[h].append(error / week.end_value * 100)
     return [{"h": h, "e": round(_mean(errors[h]), 3) if errors[h] else None, "n": len(errors[h]), "of": weeks[h]}
             for h in hours]
 
@@ -241,7 +243,8 @@ def _cases_by_distance(week: WeekHistory, last_h: int, levels_at: Levels) -> Tup
             share_value = None
             if share_start is not None and share_target is not None and share_start >= MIN_SHARE:
                 share_value = used * share_target / share_start
-            cases.append(Case(resets_at, s // 24, math.ceil((t - s) / 24), miss(point, actual), point, actual,
+            stopped = week.stop_idx is not None and t >= week.stop_idx
+            cases.append(Case(resets_at, s // 24, math.ceil((t - s) / 24), miss(point, actual, stopped), point, actual,
                               share_value))
     return cases, skipped
 
@@ -287,23 +290,39 @@ def coverage_by_day(cases: Sequence[Case]) -> List[Optional[float]]:
     return [round(sum(per_day[d]) / len(per_day[d]), 3) if d in per_day else None for d in range(7)]
 
 
-def jump_share(samples: Sequence[Sample], now: float) -> Dict[str, object]:
+def jump_share(samples: Sequence[Sample], now: float,
+               periods: Sequence[metering.Period] = ()) -> Dict[str, object]:
     """Share of the week's use that arrived in jumps of two points or more between two samples.
 
     Upper estimate: a long run with many subagents or a change of source can look like a jump.
+
+    Only hours in the normal tariff count. Converting would not work: at half rate every step of one whole
+    point would become a jump of two.
     """
+    def normal(hour: int, reading: Sample) -> bool:
+        """Whether every hour from epoch hour `hour` up to the reading ran at the normal rate."""
+        last = int((reading[0] - 1) // 3600)
+        return all(tariff == 1.0 for tariff in metering.tariffs(periods, hour, last - hour + 1))
+
     by_week: Dict[str, float] = {}
     jumps_total = used_total = 0.0
     for group in finished_groups(samples, now):
         ordered = sorted(group)
-        used = max(s[1] for s in ordered)
+        pairs = list(zip(ordered, ordered[1:]))
+        rises = [b[1] - a[1] for a, b in pairs if normal(int(a[0] // 3600), b)]
+        week_start = metering.first_hour(ordered[0][2] - WEEK_HOURS * 3600)
+        first_counts = normal(week_start, ordered[0])   # the first reading holds every hour before it
+        if first_counts and len(rises) == len(pairs):
+            used = max(s[1] for s in ordered)
+        else:       # the maximum also holds the hours that do not count
+            used = sum(rise for rise in rises if rise > 0) + (ordered[0][1] if first_counts else 0.0)
         if used <= 0:
             continue
-        jumps = sum(b[1] - a[1] for a, b in zip(ordered, ordered[1:]) if b[1] - a[1] >= JUMP_POINTS)
+        jumps = sum(rise for rise in rises if rise >= JUMP_POINTS)
         by_week[str(max(s[2] for s in group))] = round(jumps / used, 3)
         jumps_total += jumps
         used_total += used
-    return {"total": round(jumps_total / used_total, 3) if used_total > 0 else 0.0, "by_week": by_week}
+    return {"total": round(jumps_total / used_total, 3) if used_total > 0 else None, "by_week": by_week}
 
 
 def _current_window(samples: Sequence[Sample], now: float) -> Tuple[Optional[int], List[Sample]]:
@@ -318,8 +337,10 @@ def _current_window(samples: Sequence[Sample], now: float) -> Tuple[Optional[int
     return latest, []
 
 
-def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: float) -> Dict[str, object]:
-    measured = measured_weeks(samples, now)
+def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: float,
+        periods: Sequence[metering.Period] = ()) -> Dict[str, object]:
+    # Every week, the running one too, is scored in the normal tariff: the errors then do not depend on a period.
+    measured = metering.in_normal(measured_weeks(samples, now), log_hours, periods)
     history = KnownPast(measured, log_hours)
     reset, current_samples = _current_window(samples, now)
     current_start = reset - WEEK_HOURS * 3600 if reset is not None else None
@@ -340,12 +361,13 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
         skipped += missed
     if reset is not None and current_start is not None and current_samples:
         now_h = max(0.0, min(float(WEEK_HOURS), (now - current_start) / 3600))
-        hourly = hourly_series(current_samples, current_start, int(math.floor(now_h)))
-        first_idx = first_measured_idx(current_samples, current_start)
+        reported = WeekHistory(reset, hourly_series(current_samples, current_start, int(math.floor(now_h))),
+                               first_measured_idx(current_samples, current_start))
+        current = metering.in_normal([reported], log_hours, periods)[0]
         n = len(measured)
-        if len(hourly) > first_idx + 1:
-            found, missed = _cases_by_distance(WeekHistory(reset, hourly, first_idx), len(hourly) - 1,
-                                               lambda s: history.levels(n, current_start, hourly, s))
+        if len(current.hourly) > current.first_idx + 1:
+            found, missed = _cases_by_distance(current, len(current.hourly) - 1,
+                                               lambda s: history.levels(n, current_start, current.hourly, s))
             cases += found
             skipped += missed
 
@@ -358,7 +380,7 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
     return {"bench_version": BENCH_VERSION, "generated_at": int(now),
             "by_distance": _distance_table(cases), "candidates": candidates,
             "coverage_by_day": coverage_by_day(cases), "skipped": skipped, "hint": _hint(point_errors),
-            "jump_share": jump_share(samples, now), "first_day_by_hour": _first_day_by_hour(log_weeks, history)}
+            "jump_share": jump_share(samples, now, periods), "first_day_by_hour": _first_day_by_hour(log_weeks, history)}
 
 
 def format_table(data: Dict[str, object], t: Translator) -> str:
@@ -389,7 +411,8 @@ def format_table(data: Dict[str, object], t: Translator) -> str:
     hint = data["hint"]
     lines.append(t("bench.hint", beta=t.number(hint["beta"], 1), gain=t.number(hint["gain"], 1))  # type: ignore[index]
                  if hint else t("bench.hint.none"))
-    lines.append(t("bench.jump", share=t.pct(data["jump_share"]["total"] * 100)))  # type: ignore[index]
+    jumps = data["jump_share"]["total"]  # type: ignore[index]
+    lines.append(t("bench.jump", share=t.pct(jumps * 100) if jumps is not None else "-"))
     if data["skipped"]:
         lines.append(t("bench.skipped", n=data["skipped"]))
     return "\n".join(lines)

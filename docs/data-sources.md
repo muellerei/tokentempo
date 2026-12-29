@@ -90,7 +90,8 @@ comes from the measured hours of finished weeks, from the current week only with
 
 The session logs see only Claude Code, the limit also counts claude.ai and the desktop app. The benchmark
 therefore reports `jump_share` (the [jump share](../GLOSSARY.md#jump-share)), an upper estimate of the usage outside Claude Code. A long turn with many subagents or a switch
-between cache and statusline can also count as a jump. There is no table of observation periods, because
+between cache and statusline can also count as a jump. Hours of an [announced period](../GLOSSARY.md#announced-period)
+are left out, and without any other usage there is no share (`null`). There is no table of observation periods, because
 every pause ends with a small increase. The last value of a week counts as its week end, even if it came long before
 the reset (a value is stored only on a change, a gap means "no change seen").
 

@@ -6,7 +6,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Added
 
-- tokentempo knows announced usage periods, the first one Anthropic's holiday promotion at half rate from 2026-12-21 to 2027-01-04. Earlier weeks are converted hour by hour to the rate of the running week, including the known rate of its remaining hours, so the forecast holds during a period and after it. Past weeks are still shown as Claude reported them. Levels, `accuracy` and the guard can change because of this, which is intended. [ADR 0029](docs/adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)
+- tokentempo knows announced usage periods, the first one Anthropic's holiday promotion at half rate from 2026-12-21 to 2027-01-04. Earlier weeks are converted hour by hour to the rate of the running week, including the known rate of its remaining hours, so the forecast holds during a period and after it. Past weeks are still shown as Claude reported them. `accuracy`, the benchmark, `jump_share` and the rhythm from measurements are computed at the normal rate, so a period does not move them; `jump_share.total` is now `null` where there is nothing to count. Levels, `accuracy` and the guard can change because of this, which is intended. [ADR 0029](docs/adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)
 
 ### Fixed
 

@@ -7,9 +7,13 @@ else 1.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Dict, List, NamedTuple, Optional, Protocol, Sequence, Tuple, TypeVar
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Sequence, Tuple
+
+if TYPE_CHECKING:
+    from .forecast import WeekHistory
 
 WEEK_HOURS = 168
+OVER_THRESHOLD = 100.0  # percent: the limit
 
 
 class Period(NamedTuple):
@@ -23,14 +27,6 @@ ANNOUNCED = (
     # https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion
     Period(start=1797879600, end=1799020800, factor=0.5),   # 2026-12-21 19:00 to 2027-01-04 00:00 UTC
 )
-
-
-class Week(Protocol):
-    resets_at: int
-    hourly: List[float]     # cumulative percent per hour index 0..168
-
-
-AnyWeek = TypeVar("AnyWeek", bound=Week)
 
 
 def first_hour(start: int) -> int:
@@ -51,12 +47,28 @@ def tariff_at(now: float, periods: Sequence[Period]) -> float:
     return tariffs(periods, int(now // 3600), 1)[0]
 
 
+def rest_rate(start: int, now_h: float, periods: Sequence[Period]) -> float:
+    """What one normal point of the hours after `now_h` counts in the week at `start`: their mean tariff."""
+    rest = tariffs(periods, first_hour(start), WEEK_HOURS)[min(int(now_h), WEEK_HOURS - 1):]
+    return sum(rest) / len(rest)
+
+
 def even_week(start: int, periods: Sequence[Period]) -> List[float]:
     """An even week that just reaches 100 % at its end, in the tariff of the week at `start` (169 values)."""
     heights = [0.0]
     for tariff in tariffs(periods, first_hour(start), WEEK_HOURS):
         heights.append(heights[-1] + tariff)
     return [100.0 * height / heights[-1] for height in heights]
+
+
+def stop_hour(hourly: Sequence[float]) -> Optional[int]:
+    """First hour index from which a week stayed at the limit until its end; None if it did not end there."""
+    if hourly[-1] < OVER_THRESHOLD:
+        return None
+    stop = len(hourly) - 1
+    while stop and hourly[stop - 1] >= OVER_THRESHOLD:
+        stop -= 1
+    return stop
 
 
 def as_reported(log_hours: Optional[Dict[str, object]],
@@ -69,8 +81,8 @@ def as_reported(log_hours: Optional[Dict[str, object]],
     return {**log_hours, "values": [v * t for v, t in zip(values, own)]}
 
 
-def _converted(week: AnyWeek, own: List[float], target: List[float], base: int,
-               values: Sequence[float]) -> AnyWeek:
+def _converted(week: WeekHistory, own: List[float], target: List[float], base: int,
+               values: Sequence[float]) -> WeekHistory:
     begin = first_hour(week.resets_at) - WEEK_HOURS
     old = week.hourly
     first = next((h for h, value in enumerate(old) if value > 0), 0)
@@ -78,8 +90,9 @@ def _converted(week: AnyWeek, own: List[float], target: List[float], base: int,
     for h in range(1, len(old)):
         gain = old[h] - old[h - 1]
         if h == first:      # the first value holds the hours before it, measured or not
-            activity = [values[begin - base + i] if 0 <= begin - base + i < len(values) else 0.0
-                        for i in range(h)]
+            offset = begin - base
+            # A log that misses some of these hours does not say how the usage was spread over them.
+            activity = list(values[offset:offset + h]) if 0 <= offset <= len(values) - h else []
             if sum(activity) <= 0:
                 activity = [1.0] * h
             wanted = sum(a * t for a, t in zip(activity, target))
@@ -92,18 +105,20 @@ def _converted(week: AnyWeek, own: List[float], target: List[float], base: int,
     return replace(week, hourly=new)
 
 
-def in_tariff_of(start: int, weeks: Sequence[AnyWeek], log_hours: Optional[Dict[str, object]],
-                 periods: Sequence[Period]) -> Tuple[List[AnyWeek], Optional[Dict[str, object]], int]:
+def in_tariff_of(start: int, weeks: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]],
+                 periods: Sequence[Period], target: Optional[Sequence[float]] = None
+                 ) -> Tuple[List[WeekHistory], Optional[Dict[str, object]], int]:
     """(weeks, log hours, converted weeks) as if every past hour had had the tariff of the week at `start`.
 
     The second value weights every log hour with the tariff of its hour of the week in that week.
+    `target` gives the 168 tariffs to convert to instead of those of the week at `start`.
     """
     if not periods:
         return list(weeks), log_hours, 0
-    target = tariffs(periods, first_hour(start), WEEK_HOURS)
+    target = list(target) if target is not None else tariffs(periods, first_hour(start), WEEK_HOURS)
     base = int(log_hours.get("start_hour", 0)) if log_hours else 0
     values: Sequence[float] = (log_hours.get("values") or []) if log_hours else []  # type: ignore[assignment]
-    result: List[AnyWeek] = []
+    result: List[WeekHistory] = []
     repriced = 0
     for week in weeks:
         own = tariffs(periods, first_hour(week.resets_at) - WEEK_HOURS, WEEK_HOURS)
@@ -118,3 +133,21 @@ def in_tariff_of(start: int, weeks: Sequence[AnyWeek], log_hours: Optional[Dict[
         log_hours = {**log_hours, "values": [v * target[(shift + i) % WEEK_HOURS]  # type: ignore[dict-item]
                                              for i, v in enumerate(values)]}
     return result, log_hours, repriced
+
+
+def in_normal(weeks: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]],
+              periods: Sequence[Period]) -> List[WeekHistory]:
+    """The weeks as Claude would have reported them without any period.
+
+    No hour would have been reported beyond the limit, so each is held at it.
+    """
+    if not periods:
+        return list(weeks)
+    converted, _, _ = in_tariff_of(0, weeks, log_hours, periods, [1.0] * WEEK_HOURS)
+    result: List[WeekHistory] = []
+    for week in converted:
+        hourly = [min(OVER_THRESHOLD, value) for value in week.hourly]
+        stop = stop_hour(hourly)
+        # A week that stopped at the reported 100 % can stand lower here (factor above 1), it stopped all the same.
+        result.append(replace(week, hourly=hourly, stop_idx=week.stop_idx if stop is None else stop))
+    return result

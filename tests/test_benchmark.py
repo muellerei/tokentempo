@@ -14,7 +14,7 @@ from helpers import TempHomeTestCase, WEEK, shaped_week
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import benchmark  # noqa: E402
+from tokentempo import benchmark, metering  # noqa: E402
 from tokentempo.forecast import MIN_WEEKS_STAGE2, blend, KnownPast, WeekHistory, measured_weeks  # noqa: E402
 from tokentempo.benchmark import (BENCH_VERSION, CANDIDATES, Case, _case_predictions, _cases_by_distance, _distance_table, _first_day_value, _hint, case_hits,  # noqa: E402
                                    coverage_by_day, format_table, jump_share, run)
@@ -74,7 +74,7 @@ class BenchResultTests(unittest.TestCase):
         self.assertEqual(result["by_distance"], {})
         self.assertEqual(result["coverage_by_day"], [None] * 7)
         self.assertIsNone(result["hint"])
-        self.assertEqual(result["jump_share"], {"total": 0.0, "by_week": {}})
+        self.assertEqual(result["jump_share"], {"total": None, "by_week": {}})
 
     def test_measured_weeks_are_scored_and_count_in_place_of_their_log_form(self) -> None:
         weeks = [(RESET - 3 * WEEK, 60, 1.0), (RESET - 2 * WEEK, 90, 1.3), (RESET - WEEK, 70, 0.8)]
@@ -213,6 +213,36 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(len(cases), len(range(12, 169, 6)))
 
 
+class StoppedBelowLimitTests(unittest.TestCase):
+    """A week in which usage counted double stopped at 50 points of the normal tariff."""
+
+    FIRST = RESET - 3 * WEEK
+
+    def _history(self) -> KnownPast:
+        samples = [s for n in (2, 1) for s in shaped_week(self.FIRST - n * WEEK, 80)]
+        samples += [(self.FIRST - WEEK + h * 3600, min(100.0, float(h)), self.FIRST) for h in range(1, 169)]
+        twice = (metering.Period(self.FIRST - WEEK, self.FIRST, 2.0),)
+        return KnownPast(metering.in_normal(measured_weeks(samples, RESET), None, twice), None)
+
+    def test_a_forecast_beyond_the_stop_is_a_hit_in_candidates_hint_and_first_day(self) -> None:
+        history = self._history()
+        sink = benchmark._Sink()
+        points = benchmark._score_measured_weeks(history, sink)
+        self.assertEqual(sink.by_week("blend"), {str(self.FIRST): 0.0})
+        self.assertEqual(points[0.5], [0.0])
+        day = benchmark._first_day_by_hour([], history)
+        self.assertEqual((day[-1]["e"], day[-1]["n"]), (0.0, 1))
+
+    def test_cases_up_to_the_stop_count_their_error_and_later_ones_only_what_fell_short(self) -> None:
+        history = self._history()
+        week = history.measured[2]
+        cases, _ = _cases_by_distance(week, 168, lambda s: history.levels(2, self.FIRST - WEEK, week.hourly, s))
+        stopped = [c for c in cases if c.actual == 50.0]
+        self.assertTrue(any(c.point > 50.0 for c in stopped))
+        self.assertEqual({c.error for c in stopped if c.point >= 50.0}, {0.0})
+        self.assertTrue(all(c.day * 24 < 100 for c in cases))     # no forecast from an hour after the stop
+
+
 class CandidateLeakageTests(unittest.TestCase):
     """Every candidate's prediction for a case is blind to the target week after the start hour."""
 
@@ -337,6 +367,77 @@ class JumpTests(unittest.TestCase):
 
     def test_the_running_week_is_left_out(self) -> None:
         self.assertEqual(jump_share(self.week([0, 5, 10], reset=RESET + WEEK), RESET)["by_week"], {})
+
+
+class JumpPeriodTests(unittest.TestCase):
+    """Four equal weeks of one point every four hours, four points at 08:00 each day, read in whole points."""
+
+    FIRST = RESET - 4 * WEEK
+
+    def _samples(self, rate) -> list:
+        samples = []
+        for n in range(4):
+            used = 0.0
+            for h in range(0, 168, 4):
+                used += (4 if h % 24 == 8 else 1) * rate(n * 168 + h)
+                samples.append((self.FIRST + n * WEEK + (h + 1) * 3600, float(int(used)),
+                                self.FIRST + (n + 1) * WEEK))
+        return samples
+
+    def _half(self, from_h: int, to_h: int) -> tuple:
+        return (metering.Period(self.FIRST + from_h * 3600, self.FIRST + to_h * 3600, 0.5),)
+
+    def test_only_hours_in_the_normal_tariff_count(self) -> None:
+        plain = jump_share(self._samples(lambda h: 1.0), RESET)
+        promoted = jump_share(self._samples(lambda h: 0.5 if 2 * 168 <= h < 3 * 168 + 84 else 1.0), RESET,
+                              self._half(2 * 168, 3 * 168 + 84))
+        self.assertEqual((plain["total"], promoted["total"]), (0.444, 0.439))
+        self.assertEqual(list(promoted["by_week"]),
+                         [str(self.FIRST + n * WEEK) for n in (1, 2, 4)])
+
+    def test_without_an_hour_in_the_normal_tariff_there_is_no_share(self) -> None:
+        half = jump_share(self._samples(lambda h: 0.5), RESET, self._half(0, 4 * 168))
+        self.assertEqual(half, {"total": None, "by_week": {}})
+
+    def _share(self, readings: list, from_h: int, to_h: int):
+        samples = [(self.FIRST + h * 3600, used, self.FIRST + WEEK) for h, used in readings]
+        return jump_share(samples, RESET, self._half(from_h, to_h))["total"]
+
+    def test_after_a_reset_only_the_rises_at_the_normal_rate_count(self) -> None:
+        # 40 points inside the period, a reset to 0, then 42 or 30 points in one jump and 10 in single steps
+        for jump in (42.0, 30.0):
+            with self.subTest(jump=jump):
+                inside = [(h, float(h)) for h in range(1, 41)]
+                after = [(50, 0.0), (51, jump)] + [(51 + n, jump + n) for n in range(1, 11)]
+                self.assertEqual(self._share(inside + after, 0, 45), round(jump / (jump + 10), 3))
+
+    def test_a_reset_at_the_normal_rate_takes_nothing_from_the_usage(self) -> None:
+        # rises of 1, 40, 6 and 1 around the drop from 41 to 0; the last reading lies inside the period
+        readings = [(1, 1.0), (2, 41.0), (3, 0.0), (4, 6.0), (5, 7.0), (12, 9.0)]
+        self.assertEqual(self._share(readings, 10, 20), round(46 / 48, 3))
+
+    def test_a_week_without_a_period_is_measured_against_its_highest_reading(self) -> None:
+        readings = [(h, float(h)) for h in range(1, 11)] + [(11, 0.0), (12, 5.0)]
+        self.assertEqual(self._share(readings, 200, 210), 0.5)
+
+    def test_a_rise_that_holds_an_hour_of_a_period_does_not_count(self) -> None:
+        # the first reading holds every hour since the week began, 48 of them inside the period
+        self.assertEqual(self._share([(60, 20.0), (61, 30.0), (62, 31.0)], 0, 48), round(10 / 11, 3))
+        # nothing was read during the period, so the rise from 1 to 21 holds it whole
+        self.assertEqual(self._share([(1, 1.0), (20, 21.0), (21, 24.0), (22, 25.0)], 5, 9), 0.6)
+
+    def test_a_reading_on_the_hour_a_period_begins_or_ends_belongs_to_the_hour_before(self) -> None:
+        # 1 + 3 points up to hour 4, 2 inside, 4 after it: seven of eight normal points came in jumps
+        self.assertEqual(self._share([(1, 1.0), (4, 4.0), (8, 6.0), (12, 10.0)], 4, 8), 0.875)
+
+    def test_fractions_inside_a_period_leave_no_usage(self) -> None:
+        samples = [(self.FIRST + (n + 1) * 3600, 0.1 * (n + 1), self.FIRST + WEEK) for n in range(24)]
+        self.assertEqual(jump_share(samples, RESET, self._half(0, 168)), {"total": None, "by_week": {}})
+
+    def test_the_bench_passes_its_periods_on_and_the_table_shows_a_dash(self) -> None:
+        result = run(self._samples(lambda h: 0.5), None, RESET, self._half(0, 4 * 168))
+        self.assertIsNone(result["jump_share"]["total"])
+        self.assertIn("upper estimate): -", format_table(result, Translator("en")))
 
 
 class LabelTests(unittest.TestCase):

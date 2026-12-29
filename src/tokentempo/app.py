@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
-from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, paths
+from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
 from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
@@ -236,7 +236,7 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
-        result = (run or benchmark.run)(history, log_hours, now)
+        result = (run or benchmark.run)(history, log_hours, now, metering.ANNOUNCED)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
         write_json_atomic(paths.collector_state_file(), state)
@@ -600,7 +600,7 @@ def benchmark_data(now: Optional[float] = None) -> Dict[str, object]:
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return benchmark.run(history, log_hours, current)
+    return benchmark.run(history, log_hours, current, metering.ANNOUNCED)
 
 
 def benchmark_json(now: Optional[float] = None) -> str:

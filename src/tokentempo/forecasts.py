@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import metering, paths
 from .forecast import Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
@@ -39,12 +39,13 @@ def read_bench(now: float) -> Optional[Dict[str, object]]:
     return data
 
 
-def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[dict], now: float) -> Optional[dict]:
+def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[dict], now: float,
+                   periods: Sequence[metering.Period] = ()) -> Optional[dict]:
     """Own measured rhythm once it covers 14 days, before that the estimate from the session logs.
 
     The estimate carries `own_days`, the calendar days of own measurement so far (0 without any).
     """
-    own_rhythm = rhythm(history, now) if history else None
+    own_rhythm = rhythm(history, now, periods) if history else None
     if (own_rhythm is None or int(own_rhythm["days"]) < 14) and log_hours:
         own_days = int(own_rhythm["days"]) if own_rhythm else 0
         from_logs = rhythm_from_logs(log_hours)
@@ -56,7 +57,7 @@ def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[di
 def current_rhythm(now: float) -> Optional[dict]:
     """Weekly rhythm (heatmap data) without needing a snapshot."""
     history, log_hours = rhythm_inputs(now)
-    return _choose_rhythm(history, log_hours, now)
+    return _choose_rhythm(history, log_hours, now, metering.ANNOUNCED)
 
 
 def build_forecasts(snapshot: Snapshot, now: float) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
@@ -65,4 +66,4 @@ def build_forecasts(snapshot: Snapshot, now: float) -> Tuple[Optional[Forecast],
     week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now), metering.ANNOUNCED)
             if SEVEN_DAY in active else None)
     five = forecast_linear(active[FIVE_HOUR], now) if FIVE_HOUR in active else None
-    return week, five, _choose_rhythm(history, log_hours, now)
+    return week, five, _choose_rhythm(history, log_hours, now, metering.ANNOUNCED)

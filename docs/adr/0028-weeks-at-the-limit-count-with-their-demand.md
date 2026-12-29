@@ -1,6 +1,6 @@
 # Weeks at the limit count with their demand
 
-A measured week that stood at 100 % until its reset is continued from the hour it got there, with the same damped [blend](../../GLOSSARY.md#blend) as the running week, taken from the recent weeks that did not end at the limit. An even week to 100 % stands in when there is none. `past_weeks`, the end value, the profile, the fair pace and `k` keep the reported values, `k` counting a [stopped week](../../GLOSSARY.md#stopped-week) only up to the stop.
+A measured week that stood at 100 % until its reset is continued from the hour it got there, with the same damped [blend](../../GLOSSARY.md#blend) as the running week, taken from the recent weeks that did not end at the limit. An even week to 100 % stands in when there is none. `past_weeks`, the end value, the profile, the fair pace and `k` keep the reported values, `k` counting a [stopped week](../../GLOSSARY.md#stopped-week) only up to the stop. Around an announced period these read converted values ([ADR 0029](0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)).
 
 A week at the limit does not say that nothing more was needed. Someone who often hits the limit therefore got forecasts that were too low.
 

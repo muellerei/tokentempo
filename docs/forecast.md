@@ -38,7 +38,8 @@ the part it measured, and its final value is its last measurement:
   of the profile. A week the limit stopped goes on beyond the stop (section "Weeks at the limit").
 - **[Accuracy](../GLOSSARY.md#accuracy) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
   final value and with the heights and the `k` of the weeks before it. Exception: a week already at 100 % at
-  mid-week is not checked, and for a week that ended at 100 % any forecast above 100 % counts as a hit.
+  mid-week is not checked, and for a week that ended at 100 % any forecast above 100 % counts as a hit. It is
+  measured in the normal tariff (section "Figures in the normal tariff").
 
 Only `weeks_of_history` still counts the fully observed weeks alone. The percentage of confidence is internal
 and appears nowhere. What the display shows from when, counted in weeks that measured the respective hour:
@@ -124,8 +125,9 @@ same damped computation as the running week:
 - **No cap:** After an early limit the continued week can reach several hundred percent (a stop at hour 20 next to
   quiet weeks up to 60 %: 535 %). The forecast of the running week stays usable.
 - **Unchanged by this rule:** `past_weeks`, the end value, the profile, the fair pace and `k` do not see the
-  continuation. `k` counts a stopped week only up to the stop, because activity after it brought no percent. The stop
-  is always read from the reported 100 %, never from a converted value.
+  continuation. `k` counts a stopped week only up to the stop, because activity after it brought no percent. The
+  forecast reads the stop from the reported 100 %, never from a converted value. The figures that are measured in the
+  normal tariff also stop a week that goes beyond 100 % there (section "Figures in the normal tariff").
 - **Known limit:** A [log week](../GLOSSARY.md#log-week) that reached the limit cannot be recognized, it stays as it
   is.
 
@@ -148,7 +150,7 @@ Before the forecast reads the past, every earlier week is converted to the tarif
 - **Known end:** The running week's tariff includes its remaining hours. A period that ends on Thursday already counts
   on Monday.
 - **First value:** The first value of a week holds all hours before it, measured or not. It is converted by the log
-  activity of those hours, without logs as if every hour had the same.
+  activity of those hours. Without logs that cover all of them, every hour counts the same.
 - **Fall:** Where a week falls (a reset in mid-week), the converted value falls in the same proportion, and 0 stays 0.
 - **`k`** is read from the converted log series, so it stays the percent per activity at the normal rate. Weeks known
   only from the logs get the running week's tariff from the same series.
@@ -161,6 +163,30 @@ Before the forecast reads the past, every earlier week is converted to the tarif
   limit.
 
 Why the weeks are converted this way is in [ADR 0029](adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md).
+
+### Figures in the normal tariff
+
+The forecast uses the tariff of the running week. The figures that say how good it is, and those that compare your
+own hours with each other, use the normal tariff. Otherwise they would change just because a period ran. One point of
+error is then always one point at the normal rate, so the limit `agent_max_accuracy_error` and figures from different
+months stay comparable.
+
+- **Accuracy and benchmark:** every week, the running one too, is converted once to the normal tariff and the log
+  series is read without any tariff. Then they compute as before. All periods of the list count, also for weeks
+  before tokentempo knew them, because the figures measure the method, not whether an update arrived in time.
+- **A week beyond 100 %** in the normal tariff would have stopped there: every hour above is held at 100, and the
+  [stopped week](../GLOSSARY.md#stopped-week) begins at the hour from which it stays there to its end. The forecast
+  itself does not cap, because it needs the demand beyond 100 %.
+- **A week that stopped below 100 %** in the normal tariff (usage counted more than normal) is only a lower bound, as
+  100 % is: a forecast above it counts as a hit, and nothing is checked from the hours after the stop.
+- **Jumps** count only hours in the normal tariff (section "Benchmark"), they are not converted.
+- **Rhythm from measurements:** every increase is divided by the tariff of the hour it happened in, otherwise the
+  hours of a period at half rate would look half as busy. The rhythm from the session logs counts tokens and needs
+  nothing.
+- **Pace of the last 24 hours:** `pace_ratio` is the usage of the last 24 hours divided by the mean per 24 hours of
+  this week, both in the normal tariff and not capped. Without it, the same work after the end of a period at half rate
+  looks faster than the week's average. There is none in the first 24 hours of a week or without usage.
+  `pace_24h`, `pace_avg_24h` and `daily_budget` stay the points Claude reported.
 
 ## Band: width by days until the reset
 
@@ -177,7 +203,10 @@ measured day the measured error of the benchmark (`by_distance`) mixes in:
 
 `e(h) = (n · e_measured + 7 · table(7 − h) · point) / (n + 7)`
 
-`n` counts start days with this distance, `e_measured` is their mean error in points. The weight 7 for the
+`n` counts start days with this distance, `e_measured` is their mean error in points. The benchmark measures it in
+the normal tariff, so around an [announced period](../GLOSSARY.md#announced-period) it first counts with the mean
+tariff of the hours still to come (a period at half rate that ends at hour 84 makes it 0.75 at hour 0 and 1 from
+hour 84 on). The table is a share of `point` and is in the right tariff already. The weight 7 for the
 table is set, not measured. Without a valid benchmark file the table alone applies. The confidence
 (`confidence`) no longer enters the width.
 
@@ -188,12 +217,12 @@ without looking ahead: A case sees only data up to its start point. `k` comes fr
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
 the target week. A measured week is not checked from an hour at which 100 % were used, and a value of 100 % is
 only a lower bound: a forecast above it counts as a hit (`miss`). Log weeks count activity, not percent, so they keep
-the plain difference. The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
+the plain difference. All errors are points of the normal tariff (section "Figures in the normal tariff"). The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
 table.
 
 - **Fixed candidates:** blend (β 0.5), share (β 1), amount (β 0), linear, end value of the previous week and mean of earlier
   end values (the mean takes a [stopped week](../GLOSSARY.md#stopped-week) with its continued end, the previous week
-  its reported one). New candidates come only through a spec. The error is relative to the end value, at hours 24 to
+  its end without the continuation). New candidates come only through a spec. The error is relative to the end value, at hours 24 to
   156 in steps of 6 hours, per day of the week and per week.
 - **First day by hour:** The forecast already appears in the first hours of the week (blend, otherwise
   share value). The benchmark computes its error individually for hours 1 to 24, over the same weeks
@@ -208,7 +237,8 @@ table.
   weeks by more than 2 points, it appears in the result. β stays fixed; the hint changes no computation.
 - **Jumps (`jump_share`):** sum of the increases of at least 2 points between two measurements of the same window
   divided by the usage of the week. Upper estimate for usage outside Claude Code (see
-  [data-sources.md](data-sources.md)).
+  [data-sources.md](data-sources.md)). Only hours in the normal tariff count, in the jumps and in the usage: at half
+  rate every step of one whole point would become a jump of two. A week wholly inside a period does not appear.
 - **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches and `generated_at` is at most
   48 hours ago. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.

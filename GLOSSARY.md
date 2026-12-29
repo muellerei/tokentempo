@@ -92,7 +92,7 @@ _Avoid_: proportion
 The benchmark candidate that adds the typical rest to the usage so far and ignores how this week runs (the blend with beta 0).
 
 <a id="typical-level"></a>**typical level**:
-The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that the value of a week behind it is estimated at that hour (before its measurement began, or after it hit the limit, see **stopped week**), `typical_weeks` over how many weeks it is the mean. After a stopped week the level can exceed 100.
+The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that the value of a week behind it is estimated at that hour (before its measurement began, or after it hit the limit, see **stopped week**), `typical_weeks` over how many weeks it is the mean. After a stopped week or around an **announced period** the level can exceed 100.
 _Avoid_: usual, typical share
 
 <a id="fair-pace"></a>**fair pace**:
@@ -103,7 +103,7 @@ _Avoid_: plan, target, plan to 100 %
 The estimated time the forecast curve reaches 100 % before the reset (`limit_at`), `null` if it does not.
 
 <a id="rhythm"></a>**rhythm**:
-How a week's usage is spread over weekday and hour: a 7 by 24 matrix (`rhythm`), Monday first, local hours. From measured weeks it holds points of the limit per hour; with `source` `logs` it is estimated from session-log activity and only cells within it can be compared.
+How a week's usage is spread over weekday and hour: a 7 by 24 matrix (`rhythm`), Monday first, local hours. From measured weeks it holds points of the limit per hour; with `source` `logs` it is estimated from session-log activity and only cells within it can be compared. Measured points are those of the normal rate (see **announced period**).
 _Avoid_: heat map (that is its picture), profile (the cumulative curve built from the same weeks)
 
 <a id="profile"></a>**profile**:
@@ -124,7 +124,7 @@ A past week without measurement, rebuilt from session logs (`log_weeks`): activi
 _Avoid_: estimated week (the list name only)
 
 <a id="stopped-week"></a>**stopped week**:
-A measured week that stood at 100 % from some hour to its end (`stop_idx`); after a reset in mid-week the last such stretch counts. What it would have used after the stop is unknown, so the typical level and the **blend** continue it from there like a forecast made at that hour. Its end in `past_weeks` stays the reported 100 %.
+A measured week that stood at 100 % from some hour to its end (`stop_idx`); after a reset in mid-week the last such stretch counts. What it would have used after the stop is unknown, so the typical level and the **blend** continue it from there like a forecast made at that hour. Its end in `past_weeks` stays the reported 100 %. In the figures measured at the normal rate, a week that goes beyond 100 % there also counts as stopped, and one that stopped at the reported 100 % can stand below 100.
 _Avoid_: full week, capped week
 
 <a id="announced-period"></a>**announced period**:
@@ -144,7 +144,7 @@ How much evidence the learned rhythm rests on, from 0 to 1: `evidence / (evidenc
 _Avoid_: trust, certainty, probability
 
 <a id="accuracy"></a>**accuracy**:
-The mean absolute error, in points, of the blend made at mid-week, checked against the real ends of earlier measured weeks (`accuracy`). A week that ended at 100 % counts any forecast above 100 % as a hit, and a week already at 100 % at mid-week is not checked. It is `null` until `MIN_BACKTEST_ERRORS` (3) weeks can be checked; the first two measured weeks are never checked, so this takes at least five. It gates **upgrade_allowed**.
+The mean absolute error, in points, of the blend made at mid-week, checked against the real ends of earlier measured weeks (`accuracy`). A week that ended at 100 % counts any forecast above 100 % as a hit, and a week already at 100 % at mid-week is not checked. It is measured at the normal rate of the **announced periods**, so a period does not move it. It is `null` until `MIN_BACKTEST_ERRORS` (3) weeks can be checked; the first two measured weeks are never checked, so this takes at least five. It gates **upgrade_allowed**.
 _Avoid_: backtest error, hit rate
 
 <a id="stage"></a>**stage**:
@@ -152,11 +152,11 @@ How well the week forecast is grounded (`stage`): 1 without learned data, 2 with
 _Avoid_: phase, maturity
 
 <a id="benchmark"></a>**benchmark**:
-The daily replay of every forecast rule on your own weeks, each case seeing only data up to its start (`benchmark`, `benchmark.json`, version `BENCH_VERSION`). It never changes the forecast rule; it supplies the measured error for the **band**, and reports a better beta only as a hint. The candidates are `blend`, `share`, `amount`, `linear`, `previous_end` and `mean_end`.
+The daily replay of every forecast rule on your own weeks, each case seeing only data up to its start (`benchmark`, `benchmark.json`, version `BENCH_VERSION`). It never changes the forecast rule; it supplies the measured error for the **band**, and reports a better beta only as a hint. It scores every week at the normal rate (see **announced period**). The candidates are `blend`, `share`, `amount`, `linear`, `previous_end` and `mean_end`.
 _Avoid_: bench, backtest, test bench
 
 <a id="jump-share"></a>**jump share**:
-The share of a week's usage that came in jumps of at least 2 points between two measurements of the same window (`jump_share`). An upper estimate of usage outside Claude Code, which the session logs do not see.
+The share of a week's usage that came in jumps of at least 2 points between two measurements of the same window (`jump_share`). An upper estimate of usage outside Claude Code, which the session logs do not see. Only hours at the normal rate count (see **announced period**).
 _Avoid_: outside usage
 
 ## Budget for agents

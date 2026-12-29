@@ -1,6 +1,6 @@
 # How well the forecast hits: nine real weeks
 
-A case study on one user's data, as of December 2026 (core 0.3.1): nine weeks, three of them [measured](../GLOSSARY.md#measured-week) through the statusline and six rebuilt from the session logs ([log weeks](../GLOSSARY.md#log-week)). That is a small sample. The numbers show how the forecast behaves; they are no promise for your weeks. Your own numbers: `tokentempo benchmark` (see [below](#check-your-own-weeks)).
+A case study on one user's data, as of December 2026 (core 0.3.1): nine weeks, three of them [measured](../GLOSSARY.md#measured-week) through the statusline and six rebuilt from the session logs ([log weeks](../GLOSSARY.md#log-week)). That is a small sample. The numbers show how the forecast behaves; they are no promise for your weeks. All nine weeks ended before the first [announced period](../GLOSSARY.md#announced-period) and no measured week reached the limit, so the numbers still hold with the later handling of both. Your own numbers: `tokentempo benchmark` (see [below](#check-your-own-weeks)).
 
 ## How it was measured
 

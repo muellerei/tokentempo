@@ -8,6 +8,8 @@ Only the two inputs change, the weeks and the log series. The profile, the blend
 
 ## Considered Options
 
+**Measuring accuracy and benchmark in the tariff of each week** was rejected: in simulations `accuracy` came out 6 to 9 % too low, which would have allowed upgrading too easily. **Converting only the finished error** was rejected too: it stayed 14 to 15 % off. Both leave the period in the figures, so accuracy, benchmark, jump share, rhythm and the pace ratio are computed wholly in the normal tariff. A week beyond 100 % there is held at 100 %.
+
 **Converting everything to normal percent and the result back** was rejected: it was equally accurate (at most 3 percentage points apart in every situation), but the forecast, band, curves, fair pace, the usual level and the limit time would each have to be converted back.
 
 **Converting only earlier weeks, without the known end** was rejected: before the end of a period it was worse than doing nothing.
@@ -20,4 +22,4 @@ Only the two inputs change, the weeks and the log series. The profile, the blend
 
 ## Consequences
 
-A new period needs a release, and only periods that apply to every model and plan without a break belong in the list. While a period runs and usage is very high, the forecast can miss by up to 2 points more than without the conversion, as long as weeks known only from the session logs count. [ADR 0028](0028-weeks-at-the-limit-count-with-their-demand.md) has the profile, the fair pace and `k` keep the reported values; around a period they read converted ones instead. The stop of a week is still read from the reported 100 %.
+A new period needs a release, and only periods that apply to every model and plan without a break belong in the list. While a period runs and usage is very high, the forecast can miss by up to 2 points more than without the conversion, as long as weeks known only from the session logs count. The profile, the fair pace and `k`, which keep the reported values of a week at the limit ([ADR 0028](0028-weeks-at-the-limit-count-with-their-demand.md)), read converted ones around a period. For the forecast, the stop of a week is still read from the reported 100 %; the figures in the normal tariff read it there.

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime
+from unittest import mock
 
-from helpers import DAY, shaped_week  # noqa: F401  (puts src on the path)
+from helpers import DAY, TempHomeTestCase, WEEK
 
+from tokentempo import forecasts, metering
+from tokentempo.forecast import rhythm
 from tokentempo.forecasts import _choose_rhythm
+from tokentempo.model import Snapshot, Window
 
 NOW = datetime(2026, 12, 9, 14, 30).timestamp()  # a Wednesday, local time
 LOGS = {"start_hour": int(NOW // 3600) - 48, "values": [1.0] * 48}
@@ -37,6 +41,37 @@ class OwnDaysTests(unittest.TestCase):
 
     def test_own_measurement_below_14_days_without_logs_has_no_own_days(self) -> None:
         self.assertNotIn("own_days", _choose_rhythm(own_samples(3), None, NOW))
+
+
+class AnnouncedPeriodTests(TempHomeTestCase):
+    """A week with the same work in every hour, once with hours 40 to the end at half rate."""
+
+    RESETS_AT = int(NOW // 3600) * 3600
+    START = RESETS_AT - WEEK
+    HALF = (metering.Period(START + 40 * 3600, RESETS_AT, 0.5),)
+
+    def _samples(self, periods: tuple) -> list:
+        samples, used = [], 0.0
+        for h in range(168):
+            used += 1.0 * metering.tariff_at(self.START + h * 3600, periods)    # half of it still gets stored
+            samples.append((self.START + (h + 1) * 3600, used, self.RESETS_AT))
+        return samples
+
+    def _record(self, samples: list) -> None:
+        for ts, used, resets_at in samples:
+            forecasts.store().record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, resets_at)}))
+
+    def test_a_measured_gain_counts_in_the_tariff_of_its_hour(self) -> None:
+        plain = rhythm(self._samples(()), self.RESETS_AT)
+        self.assertEqual(rhythm(self._samples(self.HALF), self.RESETS_AT, self.HALF), plain)
+
+    def test_both_ways_to_the_rhythm_use_the_announced_periods(self) -> None:
+        plain = rhythm(self._samples(()), self.RESETS_AT)
+        self._record(self._samples(self.HALF))
+        with mock.patch.object(metering, "ANNOUNCED", self.HALF):
+            self.assertEqual(forecasts.current_rhythm(self.RESETS_AT), plain)
+            snapshot = Snapshot(self.RESETS_AT, "statusline", {})
+            self.assertEqual(forecasts.build_forecasts(snapshot, self.RESETS_AT)[2], plain)
 
 
 if __name__ == "__main__":

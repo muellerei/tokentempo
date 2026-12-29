@@ -763,16 +763,18 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     parts.push(`<section class="foot"><span>${txt("app.footer.source", { source: src })}</span>${opts.live ? `<span>${txt("app.footer.queried", { time: queried })}</span><button type="button" id="refreshBtn">${txt("app.refresh_button")}</button>` : ""}</section>`);
     if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
     view.innerHTML = parts.join("");
-    // The switch redraws from the data in hand; it asks the core for nothing.
+    // The switch redraws from the data in hand; it asks the core for nothing. In the app that is the last
+    // fast read, in the preview the sample this drawing came from.
+    const again = () => (opts.live ? redraw() : render(data, opts));
     for (const [id, view] of [["weekCurrentBtn", "current"], ["weekPreviousBtn", "previous"]]) {
       const b = $(id);
-      if (b) b.onclick = () => { weekView = view; render(data, opts); };
+      if (b) b.onclick = () => { weekView = view; again(); };
     }
     const fold = $("percentBtn");
     if (fold) fold.onclick = e => {
       settings.showPercent = settings.showPercent !== true;
       saveSettings();
-      render(data, opts);
+      again();
       // The redraw replaced the button. Only a key press (detail 0) gets its focus back: after a mouse
       // click WebKit would draw the focus ring around the heading.
       if (e.detail === 0) $("percentBtn").focus();
@@ -780,7 +782,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     // Opening or folding a list redraws from the data in hand as well.
     for (const key of ["own", "projects", "features", "roles"]) {
       const b = $(`${key}MoreBtn`);
-      if (b) b.onclick = () => { listOpen[key] = !listOpen[key]; render(data, opts); };
+      if (b) b.onclick = () => { listOpen[key] = !listOpen[key]; again(); };
     }
     const btn = $("refreshBtn");
     if (btn) btn.onclick = async () => {
@@ -805,6 +807,12 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       end.appendChild(gear);
       head.appendChild(end);
     }
+  }
+
+  // Draws the last fast read again, without reading: with its error banner, and never over the hint for a
+  // newer schema.
+  function redraw() {
+    if (lastData && !schemaNewer) render(lastData, { live: true, banner: readBanner });
   }
 
   // ---------------------------------------------------------------- settings
@@ -878,7 +886,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   async function afterTrayChange() {
     if (!lastData) return;
     await updateTray(lastData);
-    render(lastData, { live: true });
+    redraw();
     if ($("settingsDlg").open) fillSettings();
   }
 
@@ -1030,7 +1038,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         // shows current sums. Switching on reads at once.
         if (t.name === "showCosts" && !t.checked) { costsRead = null; costsError = ""; }
         if (t.name === "showCosts" && t.checked && lastData) await refresh(false);
-        else if (lastData) render(lastData, { live: true });
+        else redraw();
         return;
       }
       else if (t.name === "autostart") {
@@ -1068,7 +1076,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       fillSettings();
       return;
     }
-    await refresh(false);
+    // The costs hold no translated text: a running read of them stays valid.
+    await rereadNumbers();
     setAppMenu();
     fillSettings();
   }
@@ -1086,11 +1095,16 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   // A read that started before a change would be shared and show the old state.
-  async function rereadAfterChange() {
-    // The costs are not waited for: a running read of them is dropped when it ends, and read again.
-    costsOutdated = costsRunning;
+  async function rereadNumbers() {
     await inflight?.catch(() => {});
     await refresh(false);
+  }
+
+  // For a change that also alters the costs: they are not waited for, a running read of them is dropped
+  // when it ends, and read again.
+  async function rereadAfterChange() {
+    costsOutdated = costsRunning;
+    await rereadNumbers();
   }
 
   // Any difference counts, also a pre-release against its release: app and core come from one release.
@@ -1273,12 +1287,16 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       if (answer) costsRead = answer;
       costsError = error;
     }
-    if (!schemaNewer) render(lastData, { live: true, banner: readBanner });
+    redraw();
   }
 
   async function refresh(force) {
     try {
-      if (force) await core(["collect", "--force"]).catch(() => {});
+      if (force) {
+        await core(["collect", "--force"]).catch(() => {});
+        // A read that started before the collecting ended must not stand in for the one after it.
+        await inflight?.catch(() => {});
+      }
       const data = await readNumbers();
       fetchedAt = Date.now() / 1000;
       queriedAt = Date.now();
@@ -1309,7 +1327,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       await updateTray(lastData).catch(() => {});
       readBanner = lastData.snapshot ? txt("app.read_stale", { time: clock(lastData.snapshot.observed_at), error })
         : txt("app.read_failed", { error });
-      render(lastData, { live: true, banner: readBanner });
+      redraw();
     }
   }
 

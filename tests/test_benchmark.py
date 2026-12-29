@@ -508,6 +508,13 @@ class FirstDayTests(unittest.TestCase):
         self.assertRegex(text, r"\b1 h ±\d+,\d % \(3/3\)")
 
 
+class PeriodsFieldTests(unittest.TestCase):
+    def test_the_result_names_the_periods_it_was_computed_with(self) -> None:
+        half = metering.Period(3600, 7200, 0.5)
+        self.assertEqual(run([], None, WEEK)["periods"], [])
+        self.assertEqual(run([], None, WEEK, (half,))["periods"], [{"start": 3600, "end": 7200, "factor": 0.5}])
+
+
 class CommandTests(TempHomeTestCase):
     def test_command_prints_json_and_a_table(self) -> None:
         out = io.StringIO()

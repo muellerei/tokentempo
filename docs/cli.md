@@ -19,7 +19,7 @@ command shows its options with `--help`.
 | `costs --baseline [--force]` | by hand, once before the steering | starting state of the model shares (below) |
 | `costs --compare-baseline [--days N] [--json]` | by hand, agents via MCP | model shares now next to the baseline (below) |
 | `guard-stats [--days N] [--json]` | by hand, agents via MCP | look back at the guard: starts per decision, family and level (below) |
-| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day to `benchmark.json` |
+| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day, and after a change of the [announced periods](forecast.md#announced-periods), to `benchmark.json` |
 | `doctor [--json]` | by hand, after setting up | checks the setup per item with ok, warning or error (below) |
 | `mcp` | Claude Code (MCP registration) | read-only MCP server on stdio (below) |
 | `guard` | Claude Code (PreToolUse hook for `Agent`) | guard: hint or question when the budget is tight (below) |
@@ -202,8 +202,8 @@ With data:
 | `metering.periods[].phase` | `upcoming`, `running` or `ended` at the time of the computation; without new measurements `budget.json` is recomputed only every 5 minutes, so it can lag that long |
 | `limit_at` | expected time of the limit (Unix seconds, estimate, source like `limit_at` in `json`); `null` for `early`, for `limited` (limit already reached) and if it would lie after `reset_at` |
 
-`budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`)
-and the MCP tools `budget_status` and `reserve`, under a file lock and
+`budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`),
+`config announced_periods` when it changes the setting, and the MCP tools `budget_status` and `reserve`, under a file lock and
 atomically, only if `status`, `tightest`, one of the flags, `level`, `hint`, `used_pct`, `forecast_pct`
 (whole percent) or `metering` changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
 state has changed or the file is older than 5 minutes.
@@ -462,8 +462,9 @@ The [benchmark](../GLOSSARY.md#benchmark) recomputes on the measured weeks and t
 to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--json` a table
 (language by the setting `language`) with the error per candidate and forecast day, coverage of the upper edge per
 start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
-time limit, under a second on real data. The collector writes the same object once a day to
-`benchmark.json` in the data folder, numbers only. New fields are optional, a reader ignores the unknown.
+time limit, under a second on real data. The collector writes the same object once a day, and again when the list of
+[announced periods](forecast.md#announced-periods) in use changes, to `benchmark.json` in the data folder, numbers
+only. New fields are optional, a reader ignores the unknown.
 Errors and counts treat 100 % as a lower bound and leave out hours already at 100 % ([forecast.md](forecast.md#benchmark-how-well-would-each-rule-have-hit)).
 The same holds for the end of a week that stopped. All errors are in the [normal tariff](forecast.md#figures-in-the-normal-tariff).
 
@@ -471,6 +472,7 @@ The same holds for the end of a week that stopped. All errors are in the [normal
 |---|---|
 | `bench_version` | version of the case formation and error measure, 2; the forecast reads only this version |
 | `generated_at` | time of the computation (Unix seconds); the forecast discards files that are more than 48 hours old |
+| `periods` | the announced periods the computation used, a list of `{start, end, factor}` (Unix seconds); empty without any and with `announced_periods` off. The forecast reads the file only while they equal the ones in use, a missing field counts as empty |
 | `by_distance` | per distance `"1"` to `"7"` (whole days between start and target hour, only distances with cases): `e` mean error in points, `n` number of start days; `error_for_day` reads only these two fields, a missing distance means `n` = 0 |
 | `candidates` | per candidate `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 values, day 1 to 6 = hour ÷ 24, mean error in percent of the end value), `by_week` (reset time as text, mean error of the week) and for `blend`, `share`, `amount`, `linear` additionally `by_day_log` (log weeks only) |
 | `coverage_by_day` | 7 values for start day 0 to 6: share of the cases whose measured value was below the upper edge; `null` without cases |
@@ -484,11 +486,13 @@ The same holds for the end of a week that stopped. All errors are in the [normal
  "by_distance": {"1": {"e": 1.4, "n": 7}, "2": {"e": 2.9, "n": 6}},
  "candidates": {"blend": {"by_day": [41.0, 17.2], "by_week": {"1796230800": 6.1}}},
  "coverage_by_day": [0.83, 0.9], "skipped": 3, "hint": null,
- "jump_share": {"total": 0.0, "by_week": {"1796230800": 0.0}}}
+ "jump_share": {"total": 0.0, "by_week": {"1796230800": 0.0}},
+ "periods": [{"start": 1797879600, "end": 1799020800, "factor": 0.5}]}
 ```
 
-The example shortens the lists. The collector also writes `bench_day` (local day of the last attempt, set before the
-run), on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
+The example shortens the lists. The collector also writes `bench_day` (local day of the last attempt) and
+`bench_periods` (the periods of that attempt, same form as `periods`), both set before the run, and runs again as soon
+as one of them differs; on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
 discarded) to `collector.json`.
 
 ## `setup` and `teardown`: install and remove

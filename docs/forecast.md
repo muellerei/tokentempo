@@ -166,6 +166,9 @@ Before the forecast reads the past, every earlier week is converted to the tarif
 that touch the running week with their phase and how many measured weeks were converted
 ([fields](cli.md#week-and-five-fields-of-the-forecast)).
 
+`tokentempo config announced_periods off` switches all periods off, for example when one does not apply to your
+account: everything then computes as with an empty list ([settings](settings.md#in-the-core-tokentempo-config-key-value)).
+
 Why the weeks are converted this way is in [ADR 0029](adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md).
 
 ### Figures in the normal tariff
@@ -211,12 +214,14 @@ measured day the measured error of the benchmark (`by_distance`) mixes in:
 the normal tariff, so around an [announced period](../GLOSSARY.md#announced-period) it first counts with the mean
 tariff of the hours still to come (a period at half rate that ends at hour 84 makes it 0.75 at hour 0 and 1 from
 hour 84 on). The table is a share of `point` and is in the right tariff already. The weight 7 for the
-table is set, not measured. Without a valid benchmark file the table alone applies. The confidence
+table is set, not measured. A benchmark file is valid while it has the current `bench_version`, is at most 48 hours
+old and was computed with the announced periods in use. Without a valid file the table alone applies. The confidence
 (`confidence`) no longer enters the width.
 
 ## Benchmark: how well would each rule have hit
 
-Once a day the collector (`collect`) recomputes in the background how accurately each rule would have hit on your data,
+Once a day, and again when the list of announced periods in use changes, the collector (`collect`) recomputes in the
+background how accurately each rule would have hit on your data,
 without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
 the target week. A measured week is not checked from an hour at which 100 % were used, and a value of 100 % is
@@ -242,9 +247,10 @@ table.
 - **Jumps (`jump_share`):** sum of the increases of at least 2 points between two measurements of the same window
   divided by the usage of the week. Upper estimate for usage outside Claude Code (see
   [data-sources.md](data-sources.md)). Only hours in the normal tariff count, in the jumps and in the usage: at half
-  rate every step of one whole point would become a jump of two. A week wholly inside a period does not appear.
-- **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches and `generated_at` is at most
-  48 hours ago. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
+  rate every step of one whole point would become a jump of two. An increase that holds an hour of a period is left
+  out, also the first reading of a week, which holds every hour before it. A week wholly inside a period does not appear.
+- **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches, `generated_at` is at most
+  48 hours ago and `periods` equals the announced periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.
 
 ## Sentence under the bar

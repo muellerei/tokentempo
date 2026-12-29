@@ -52,6 +52,8 @@ class Config:
     agent_min_confidence: float = 0.5
     # Upgrades need a backtested accuracy of at most this many percentage points.
     agent_max_accuracy_error: float = 10.0
+    # Count Anthropic's announced usage periods; off when one does not apply to this account.
+    announced_periods: bool = True
     # Append a warning segment to the Claude Code statusline when the budget gets tight.
     statusline_warning: bool = True
 

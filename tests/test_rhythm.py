@@ -8,9 +8,11 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK
 
-from tokentempo import forecasts, metering
+from tokentempo import forecasts, metering, paths
+from tokentempo.config import Config
 from tokentempo.forecast import rhythm
 from tokentempo.forecasts import _choose_rhythm
+from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 
 NOW = datetime(2026, 12, 9, 14, 30).timestamp()  # a Wednesday, local time
@@ -72,6 +74,17 @@ class AnnouncedPeriodTests(TempHomeTestCase):
             self.assertEqual(forecasts.current_rhythm(self.RESETS_AT), plain)
             snapshot = Snapshot(self.RESETS_AT, "statusline", {})
             self.assertEqual(forecasts.build_forecasts(snapshot, self.RESETS_AT)[2], plain)
+
+    def test_switched_off_neither_way_reads_the_list(self) -> None:
+        self._record(self._samples(self.HALF))
+        unconverted = rhythm(self._samples(self.HALF), self.RESETS_AT)
+        snapshot = Snapshot(self.RESETS_AT, "statusline", {})
+        off = Config(announced_periods=False)
+        with mock.patch.object(metering, "ANNOUNCED", self.HALF):
+            self.assertEqual(forecasts.current_rhythm(self.RESETS_AT, off), unconverted)
+            self.assertEqual(forecasts.build_forecasts(snapshot, self.RESETS_AT, off)[2], unconverted)
+            write_json_atomic(paths.config_file(), {"announced_periods": False})    # without one: the file's
+            self.assertEqual(forecasts.current_rhythm(self.RESETS_AT), unconverted)
 
 
 if __name__ == "__main__":

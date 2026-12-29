@@ -128,7 +128,7 @@ A measured week that stood at 100 % from some hour to its end (`stop_idx`); afte
 _Avoid_: full week, capped week
 
 <a id="announced-period"></a>**announced period**:
-A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
+A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
 _Avoid_: promotion, discount window
 
 <a id="k"></a>**k**:
@@ -152,7 +152,7 @@ How well the week forecast is grounded (`stage`): 1 without learned data, 2 with
 _Avoid_: phase, maturity
 
 <a id="benchmark"></a>**benchmark**:
-The daily replay of every forecast rule on your own weeks, each case seeing only data up to its start (`benchmark`, `benchmark.json`, version `BENCH_VERSION`). It never changes the forecast rule; it supplies the measured error for the **band**, and reports a better beta only as a hint. It scores every week at the normal rate (see **announced period**). The candidates are `blend`, `share`, `amount`, `linear`, `previous_end` and `mean_end`.
+The daily replay of every forecast rule on your own weeks, each case seeing only data up to its start (`benchmark`, `benchmark.json`, version `BENCH_VERSION`). It never changes the forecast rule; it supplies the measured error for the **band**, and reports a better beta only as a hint. It scores every week at the normal rate (see **announced period**). It is computed once a day and again when the announced periods in use change, and its file counts only for the periods it was computed with. The candidates are `blend`, `share`, `amount`, `linear`, `previous_end` and `mean_end`.
 _Avoid_: bench, backtest, test bench
 
 <a id="jump-share"></a>**jump share**:

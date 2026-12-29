@@ -603,11 +603,11 @@ class AnnouncedPeriodTests(unittest.TestCase):
         self.assertAlmostEqual(_even_history(periods, 5, 72, known=()).point, 54.0, delta=1.0)
 
     def test_the_known_end_of_a_period_counts_before_it_is_reached(self) -> None:
-        periods = _half(-2 * 168, 84)
-        for hour in (60, 108):
+        periods = _half(-3 * 168, 84)
+        for hour, without_the_list in ((60, 34.0), (108, 38.0)):
             with self.subTest(hour=hour):
-                self.assertAlmostEqual(_even_history(periods, 4, hour).point, 45.0, delta=0.5)
-
+                self.assertAlmostEqual(_even_history(periods, 5, hour).point, 45.0, delta=0.5)
+                self.assertAlmostEqual(_even_history(periods, 5, hour, known=()).point, without_the_list, delta=1.0)
 
     def test_log_weeks_match_measured_weeks_and_the_past_is_shown_as_reported(self) -> None:
         periods = _half(-3 * 168, 168)
@@ -940,6 +940,17 @@ class BenchBandTests(TempHomeTestCase):
         self.assertIsNone(forecasts.read_bench(self.NOW))
         week = forecast_week(Window("seven_day", 40.0, RESET), [], RESET - WEEK / 2, None, None)
         self.assertIsNotNone(week.high)   # no file, no error: the table band
+
+    def test_a_file_counts_only_with_the_periods_in_use(self) -> None:
+        half = _half(0, 168)
+        listed = [{"start": half[0].start, "end": half[0].end, "factor": 0.5}]
+        self.write()                                             # no `periods`: an empty list
+        self.assertIsNotNone(forecasts.read_bench(self.NOW, ()))
+        self.assertIsNone(forecasts.read_bench(self.NOW, half))
+        self.write(periods=listed)
+        self.assertIsNotNone(forecasts.read_bench(self.NOW, half))
+        self.assertIsNone(forecasts.read_bench(self.NOW, ()))
+        self.assertIsNone(forecasts.read_bench(self.NOW, _half(0, 24)))
 
     def test_file_age_follows_generated_at_not_the_file_time(self) -> None:
         self.write(generated_at=self.NOW - 3 * 86400)

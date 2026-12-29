@@ -243,6 +243,29 @@ class BenchRunTests(TempHomeTestCase):
             app.benchmark_data(self.NOW)
         self.assertEqual([call.args[3:] for call in bench.call_args_list], [(periods,), (periods,)])
 
+    def test_a_changed_list_is_benched_again_the_same_day(self) -> None:
+        calls = []
+
+        def run(samples, log_hours, now, periods):
+            calls.append(periods)
+            return {"bench_version": 1}
+
+        def cancelled(*args):
+            raise SystemExit(1)
+
+        old = (metering.Period(3600, 7200, 0.5),)
+        new = old + (metering.Period(10800, 14400, 0.5),)
+        app._run_bench({}, self.NOW, clock=self.Clock(0, 1), run=run)     # state without `bench_periods`: empty
+        for periods, expected in (((), 1), (old, 2), (old, 2), (new, 3)):
+            with mock.patch.object(metering, "ANNOUNCED", periods):
+                app._run_bench(self.state(), self.NOW + 60, clock=self.Clock(0, 1), run=run)
+            self.assertEqual(len(calls), expected)
+        self.assertEqual(self.state()["bench_periods"],
+                         [{"start": 3600, "end": 7200, "factor": 0.5}, {"start": 10800, "end": 14400, "factor": 0.5}])
+        with self.assertRaises(SystemExit):     # like the day, the periods are written before the run
+            app._run_bench(self.state(), self.NOW + 120, clock=self.Clock(0), run=cancelled)
+        self.assertEqual(self.state()["bench_periods"], [])
+
     def test_the_collector_writes_benchmark_json_in_the_data_folder(self) -> None:
         app._run_bench({}, self.NOW, clock=self.Clock(0, 1), run=lambda *a: {"bench_version": 1})
         self.assertEqual(json.loads((paths.data_dir() / "benchmark.json").read_text()), {"bench_version": 1})
@@ -723,6 +746,108 @@ class MeteringFieldTests(TempHomeTestCase):
         for name, periods in (("empty list", ()), ("elsewhere", later)):
             with self.subTest(name):
                 self.assert_metering(30, periods, None)
+
+
+class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
+    """`config announced_periods off` gives everywhere what an empty list gives, at once."""
+
+    RESET = MeteringFieldTests.RESET
+    START = RESET - WEEK
+    NOW = START + 60 * 3600
+    PERIODS = (metering.Period(START - WEEK + 30 * 3600, START - WEEK + 70 * 3600, 0.5),
+               metering.Period(START + 40 * 3600, START + 100 * 3600, 0.5))
+
+    def setUp(self) -> None:
+        super().setUp()
+        store = Store(paths.database_file())
+        for n in (3, 2, 1):
+            for ts, used, reset in synthetic_week(self.RESET - n * WEEK, 60):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, reset)}))
+        app.save_snapshot(Snapshot(self.NOW, "statusline",
+                                   {"seven_day": Window("seven_day", 30, self.RESET)}), None)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def listed(self, periods: tuple):
+        return mock.patch.object(metering, "ANNOUNCED", periods)
+
+    def outputs(self) -> dict:
+        """What `json`, the statusline, budget.json, `benchmark` and the rhythm show, without hysteresis."""
+        if paths.budget_file().exists():
+            paths.budget_file().unlink()
+        data = json.loads(app.export_json(now=self.NOW, costs=False))
+        return {"json": data, "statusline": app.handle_statusline("", now=self.NOW),
+                "budget": json.loads(paths.budget_file().read_text()),
+                "benchmark": app.benchmark_data(self.NOW), "rhythm": app.rhythm_json(self.NOW)}
+
+    def test_off_is_an_empty_list_and_on_restores_the_old_state(self) -> None:
+        with self.listed(()):
+            empty = self.outputs()
+        with self.listed(self.PERIODS):
+            announced = self.outputs()
+            for name in announced:
+                self.assertNotEqual(announced[name], empty[name], name)
+            app._run_bench({}, self.NOW, clock=BenchRunTests.Clock(0, 1))
+            stored = json.loads(paths.benchmark_file().read_text())
+            stored["by_distance"] = {str(d): {"e": 40.0, "n": 700} for d in range(1, 8)}   # a band nobody misses
+            write_json_atomic(paths.benchmark_file(), stored)
+            with_bench = self.outputs()["json"]["week"]
+            self.assertNotEqual(with_bench["high"], announced["json"]["week"]["high"])
+
+            app.set_config("announced_periods", "off")
+            off = self.outputs()
+            for name in off:
+                self.assertEqual(off[name], empty[name], name)
+
+            state = json.loads(paths.collector_state_file().read_text())
+            app._run_bench(state, self.NOW + 60, clock=BenchRunTests.Clock(0, 1))
+            recomputed = json.loads(paths.benchmark_file().read_text())
+            self.assertEqual(recomputed["periods"], [])
+            self.assertEqual(recomputed["generated_at"], self.NOW + 60)
+            paths.benchmark_file().unlink()
+
+            app.set_config("announced_periods", "on")
+            self.assertEqual(self.outputs(), announced)
+
+    def test_a_config_handed_in_decides_like_the_file(self) -> None:
+        off = Config(announced_periods=False)
+
+        def outputs(config: Config) -> list:
+            if paths.budget_file().exists():
+                paths.budget_file().unlink()
+            week = json.loads(app.export_json(config, self.NOW, costs=False))["week"]
+            line = app.handle_statusline("", config, self.NOW)
+            budget_week = json.loads(paths.budget_file().read_text())["windows"]["week"]
+            paths.budget_file().unlink()
+            computed = json.loads(app.budget_json(config, self.NOW))     # without a file: budget.py computes
+            return [week, line, budget_week, computed, app.benchmark_data(self.NOW, config)]
+
+        with self.listed(()):
+            empty = outputs(Config())
+        with self.listed(self.PERIODS):
+            self.assertEqual(outputs(off), empty)
+            app.collect(config=off, now=self.NOW)
+            self.assertEqual(json.loads(paths.benchmark_file().read_text())["periods"], [])
+
+    def test_budget_json_is_new_right_after_the_switch(self) -> None:
+        # one hour without usage, a week back: the history counts as converted, no figure moves
+        sunday = self.START - WEEK + 6 * DAY
+        with self.listed((metering.Period(sunday, sunday + 3600, 0.5),)):
+            app.export_json(now=self.NOW, costs=False)
+            announced = json.loads(paths.budget_file().read_text())
+            week = announced["windows"]["week"]
+            self.assertEqual(week["metering"], {"factor": 1.0, "repriced_weeks": 1, "periods": []})
+            for switch, expected in (("off", None), ("on", week["metering"])):
+                with self.subTest(switch), mock.patch("time.time", return_value=self.NOW + 5):
+                    app.set_config("announced_periods", switch)
+                    written = json.loads(paths.budget_file().read_text())
+                    entry = written["windows"]["week"]
+                    self.assertEqual(entry["metering"], expected)
+                    self.assertEqual(written["written_at"], self.NOW + 5)
+                    for key in ("level", "hint", "used_pct"):
+                        self.assertEqual(entry[key], week[key])
+                    self.assertEqual(round(entry["forecast_pct"]), round(week["forecast_pct"]))
 
 
 class JsonContractTests(TempHomeTestCase):

@@ -9,12 +9,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths
 from .config import Config, load_config, parse_float, save_config
 from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
-from .forecasts import HISTORY_DAYS, build_forecasts, current_rhythm, rhythm_inputs, store
+from .forecasts import (HISTORY_DAYS, announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
+                        store)
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
@@ -212,31 +213,33 @@ BENCH_MAX_SECONDS = 5.0
 
 
 def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] = time.monotonic,
-               run: Optional[Callable[..., Dict[str, object]]] = None) -> None:
-    """Run the bench once a day and store its result; never raises (SystemExit aside).
+               run: Optional[Callable[..., Dict[str, object]]] = None, config: Optional[Config] = None) -> None:
+    """Run the bench once a day and after a change of the announced periods, and store its result;
+    never raises (SystemExit aside).
 
     The day is written before the run, so an attempt the app cancels after its time limit counts too
     and `collect --force` does not repeat it. The 5 seconds do not limit the run, they only discard a
     result that took longer.
     """
     try:
-        _bench_once(state, now, clock, run)
+        _bench_once(state, now, clock, run, announced_periods(config))
     except OSError:
         # The collector's own result is already stored; a full disk or missing permission only costs the bench.
         pass
 
 
 def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float],
-                run: Optional[Callable[..., Dict[str, object]]]) -> None:
+                run: Optional[Callable[..., Dict[str, object]]], periods: Sequence[metering.Period]) -> None:
     today = time.strftime("%Y-%m-%d", time.localtime(now))
-    if state.get("bench_day") == today:
+    used = benchmark.listed(periods)
+    if state.get("bench_day") == today and state.get("bench_periods", []) == used:
         return
-    state["bench_day"] = today
+    state.update(bench_day=today, bench_periods=used)
     write_json_atomic(paths.collector_state_file(), state)
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
-        result = (run or benchmark.run)(history, log_hours, now, metering.ANNOUNCED)
+        result = (run or benchmark.run)(history, log_hours, now, periods)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
         write_json_atomic(paths.collector_state_file(), state)
@@ -276,7 +279,7 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
                      last_run=current, last_outcome=outcome)
         write_json_atomic(paths.collector_state_file(), state)
         _update_budget(load_snapshot(), current, config)
-        _run_bench(state, current)
+        _run_bench(state, current, config=config)
         return outcome
 
     try:
@@ -377,7 +380,7 @@ def age_shown_after(config: Config) -> int:
 
 
 def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float) -> str:
-    week, five, _ = build_forecasts(snapshot, now)
+    week, five, _ = build_forecasts(snapshot, now, config)
     if week is None and five is None:
         return t("no_data_short")
     main = week or five
@@ -568,7 +571,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
         result["snapshot"] = {"observed_at": snapshot.observed_at, "source": snapshot.source, "plan": snapshot.plan,
                               "age_seconds": int(current - snapshot.observed_at),
                               "age_shown_after": age_shown_after(config)}
-        week, five, rhythm_data = build_forecasts(snapshot, current)
+        week, five, rhythm_data = build_forecasts(snapshot, current, config)
         _update_budget(snapshot, current, config, forecasts=(week, five))
         if week:
             w = snapshot.windows[SEVEN_DAY]
@@ -598,11 +601,11 @@ def rhythm_json(now: Optional[float] = None) -> str:
     return json.dumps(_rhythm_output(current_rhythm(now if now is not None else time.time())), ensure_ascii=False)
 
 
-def benchmark_data(now: Optional[float] = None) -> Dict[str, object]:
+def benchmark_data(now: Optional[float] = None, config: Optional[Config] = None) -> Dict[str, object]:
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return benchmark.run(history, log_hours, current, metering.ANNOUNCED)
+    return benchmark.run(history, log_hours, current, announced_periods(config))
 
 
 def benchmark_json(now: Optional[float] = None) -> str:
@@ -610,7 +613,8 @@ def benchmark_json(now: Optional[float] = None) -> str:
 
 
 def benchmark_text(now: Optional[float] = None, config: Optional[Config] = None) -> str:
-    return benchmark.format_table(benchmark_data(now), Translator(detect_language((config or load_config()).language)))
+    config = config or load_config()
+    return benchmark.format_table(benchmark_data(now, config), Translator(detect_language(config.language)))
 
 
 def guard_stats_json(days: object = guardstats.DEFAULT_DAYS, now: Optional[float] = None) -> str:
@@ -772,7 +776,7 @@ def reserve(reserve_pct: object = None, like: Optional[str] = None, project: Opt
 
     if result["status"] != "ok":
         return stop("unknown")
-    week = build_forecasts(snapshot, current)[0] if snapshot else None
+    week = build_forecasts(snapshot, current, config)[0] if snapshot else None
     typical = budget.typical_week(read_json(paths.session_history_file()), snapshot, week, current)
     if typical is None:
         return stop("no_calibration")
@@ -856,4 +860,7 @@ def set_config(key: str, value: str) -> str:
     else:
         setattr(config, key, value)
     save_config(config)
+    if key == "announced_periods" and config.announced_periods != current:
+        # The bench file of the other list is dropped on reading; budget.json would stand for up to 5 minutes.
+        _update_budget(load_snapshot(), time.time(), config)
     return f"{key} = {getattr(config, key)}"

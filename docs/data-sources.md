@@ -67,7 +67,7 @@ Every Claude Code session reports the values from its own last answer. A session
 - `io.github.muellerei.tokentempo.collector`, every 15 minutes, with its own pause on errors (doubled up to 240 min).
 - Reads the caches first (rank 2). Queries nothing on the network if the statusline or the cache is fresh (< 30 min) or the Mac has been unused for more than 30 minutes.
 - Starts the [cold start](../GLOSSARY.md#cold-start) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
-- Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, after every run except "waiting". An error or a run of over 5 seconds does not hold up the collector.
+- Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, and again when the list of [announced periods](forecast.md#announced-periods) in use changes (an update or the setting `announced_periods`), after every run except "waiting". The file counts only for the list it was computed with. An error or a run of over 5 seconds does not hold up the collector.
 
 ## Costs per feature and role (`costs`)
 

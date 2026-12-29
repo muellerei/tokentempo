@@ -337,6 +337,11 @@ def _current_window(samples: Sequence[Sample], now: float) -> Tuple[Optional[int
     return latest, []
 
 
+def listed(periods: Sequence[metering.Period]) -> List[Dict[str, object]]:
+    """Periods as the bench result and the collector state keep them."""
+    return [period._asdict() for period in periods]
+
+
 def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: float,
         periods: Sequence[metering.Period] = ()) -> Dict[str, object]:
     # Every week, the running one too, is scored in the normal tariff: the errors then do not depend on a period.
@@ -380,7 +385,8 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
     return {"bench_version": BENCH_VERSION, "generated_at": int(now),
             "by_distance": _distance_table(cases), "candidates": candidates,
             "coverage_by_day": coverage_by_day(cases), "skipped": skipped, "hint": _hint(point_errors),
-            "jump_share": jump_share(samples, now, periods), "first_day_by_hour": _first_day_by_hour(log_weeks, history)}
+            "jump_share": jump_share(samples, now, periods), "first_day_by_hour": _first_day_by_hour(log_weeks, history),
+            "periods": listed(periods)}
 
 
 def format_table(data: Dict[str, object], t: Translator) -> str:

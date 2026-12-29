@@ -90,8 +90,8 @@ logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token cou
 ### Forecast
 
 `forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
-common place for all outputs. `benchmark.py` recomputes once a day in the collector how accurately each rule
-would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
+common place for all outputs. `benchmark.py` recomputes once a day in the collector, and after a change of the
+announced periods, how accurately each rule would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
 
 ### Displays
 
@@ -195,7 +195,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
-| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_error`, `bench_slow` of the benchmark run |
+| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
 | `pending_drop.json` | unconfirmed big drops (possible early reset) |

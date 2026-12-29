@@ -195,7 +195,7 @@ def update_budget(snapshot: Optional[Snapshot], now: float, config: Config, chan
         if previous is not None and recent and not changed:
             return previous
         if snapshot is not None and forecasts is None:
-            week, five, _ = build_forecasts(snapshot, now)
+            week, five, _ = build_forecasts(snapshot, now, config)
         else:
             week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
         result = compute_budget(snapshot, week, five, previous, config, now)

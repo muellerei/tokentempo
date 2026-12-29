@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import metering, paths
+from .config import Config, load_config
 from .forecast import Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
 from .jsonio import read_json
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
-from .benchmark import BENCH_VERSION
+from .benchmark import BENCH_VERSION, listed
 from .store import Store
 
 HISTORY_DAYS = 70
@@ -26,10 +27,13 @@ def rhythm_inputs(now: float) -> Tuple[List[Tuple[int, float, int]], Optional[di
     return history, log_hours if isinstance(log_hours, dict) else None
 
 
-def read_bench(now: float) -> Optional[Dict[str, object]]:
-    """The daily bench result, or None when it is missing, unreadable, of another version or older than 48 hours."""
+def read_bench(now: float, periods: Sequence[metering.Period] = ()) -> Optional[Dict[str, object]]:
+    """The daily bench result, or None when it is missing, unreadable, of another version, older than 48 hours
+    or computed with other announced periods."""
     data = read_json(paths.benchmark_file())
     if not isinstance(data, dict) or data.get("bench_version") != BENCH_VERSION:
+        return None
+    if data.get("periods", []) != listed(periods):
         return None
     generated_at = data.get("generated_at")
     if isinstance(generated_at, bool) or not isinstance(generated_at, (int, float)):
@@ -54,16 +58,23 @@ def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[di
     return own_rhythm
 
 
-def current_rhythm(now: float) -> Optional[dict]:
+def announced_periods(config: Optional[Config] = None) -> Sequence[metering.Period]:
+    """The announced periods that count: the shipped list, or none when the setting switches them off."""
+    return metering.ANNOUNCED if (config or load_config()).announced_periods else ()
+
+
+def current_rhythm(now: float, config: Optional[Config] = None) -> Optional[dict]:
     """Weekly rhythm (heatmap data) without needing a snapshot."""
     history, log_hours = rhythm_inputs(now)
-    return _choose_rhythm(history, log_hours, now, metering.ANNOUNCED)
+    return _choose_rhythm(history, log_hours, now, announced_periods(config))
 
 
-def build_forecasts(snapshot: Snapshot, now: float) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
+def build_forecasts(snapshot: Snapshot, now: float, config: Optional[Config] = None
+                    ) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
+    periods = announced_periods(config)
     active = snapshot.active_windows(now)
     history, log_hours = rhythm_inputs(now)
-    week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now), metering.ANNOUNCED)
+    week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now, periods), periods)
             if SEVEN_DAY in active else None)
     five = forecast_linear(active[FIVE_HOUR], now) if FIVE_HOUR in active else None
-    return week, five, _choose_rhythm(history, log_hours, now, metering.ANNOUNCED)
+    return week, five, _choose_rhythm(history, log_hours, now, periods)

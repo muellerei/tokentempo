@@ -162,6 +162,10 @@ Before the forecast reads the past, every earlier week is converted to the tarif
   without the conversion, as long as weeks known only from the logs count. A log week cannot be recognized as stopped at the
   limit.
 
+`json` and `budget --json` report what is in effect: `week.metering` holds the tariff of the running hour, the periods
+that touch the running week with their phase and how many measured weeks were converted
+([fields](cli.md#week-and-five-fields-of-the-forecast)).
+
 Why the weeks are converted this way is in [ADR 0029](adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md).
 
 ### Figures in the normal tariff
@@ -184,7 +188,7 @@ months stay comparable.
   hours of a period at half rate would look half as busy. The rhythm from the session logs counts tokens and needs
   nothing.
 - **Pace of the last 24 hours:** `pace_ratio` is the usage of the last 24 hours divided by the mean per 24 hours of
-  this week, both in the normal tariff and not capped. Without it, the same work after the end of a period at half rate
+  this week, both in the normal tariff and not capped ([field](cli.md#week-and-five-fields-of-the-forecast)). Without it, the same work after the end of a period at half rate
   looks faster than the week's average. There is none in the first 24 hours of a week or without usage.
   `pace_24h`, `pace_avg_24h` and `daily_budget` stay the points Claude reported.
 

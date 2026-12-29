@@ -29,6 +29,17 @@ class AnnouncedListTests(unittest.TestCase):
         self.assertGreater(previous_end, 0)
 
 
+class WeekPeriodsTests(unittest.TestCase):
+    def test_only_periods_that_share_an_hour_with_the_week_touch_it(self) -> None:
+        before, first_hour = _half(START, -5, 0) + _half(START, 0, 1)
+        last_hour, after = _half(START, 167, 168) + _half(START, 168, 170)
+        periods = (before, first_hour, last_hour, after)
+        # resets also arrive one second before the full hour
+        for start in (START, START - 1):
+            found = metering.week_periods(start, START, periods)
+            self.assertEqual([entry["start"] for entry in found], [first_hour.start, last_hour.start])
+
+
 class FirstValueTests(unittest.TestCase):
     """The first value above 0 holds all hours before it, so it is converted by what happened in them."""
 

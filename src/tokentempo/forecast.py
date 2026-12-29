@@ -130,6 +130,8 @@ class Forecast:
     k: Optional[float] = None
     repriced_weeks: int = 0  # measured weeks behind the forecast that were converted to the running week's tariff
     tariff_now: float = 1.0  # how much usage counts now against normal (announced periods)
+    # What `metering` says in the outputs; None while no period touches the week or a week behind it.
+    metering_state: Optional[Dict[str, object]] = None
 
 
 def hourly_series(samples: Sequence[Sample], start: int, hours: int) -> List[float]:
@@ -739,6 +741,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     result.k = known.k_now((start, current_hourly, now_h))
     result.tariff_now = metering.tariff_at(current_time, periods)
     result.repriced_weeks = repriced
+    touching = metering.week_periods(start, current_time, periods)
+    if touching or repriced:
+        result.metering_state = {"factor": result.tariff_now, "repriced_weeks": repriced, "periods": touching}
     result.estimated_weeks = estimate_log_weeks(metering.as_reported(reported_log, periods), start, result.k,
                                                 [w.resets_at for w in measured])
 

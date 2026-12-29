@@ -516,7 +516,8 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "low": _json_number(fc.low), "high": _json_number(fc.high), "factor": _json_number(fc.factor),
         "target_now": _json_number(fc.target_now), "limit_at": fc.limit_at,
         "daily_budget": _json_number(fc.daily_budget), "pace_24h": _json_number(fc.pace_24h),
-        "pace_avg_24h": _json_number(fc.pace_avg_24h), "typical_now": _json_number(fc.typical_now),
+        "pace_avg_24h": _json_number(fc.pace_avg_24h), "pace_ratio": _json_number(fc.pace_ratio),
+        "typical_now": _json_number(fc.typical_now),
         "typical_now_estimated": fc.typical_now_estimated, "typical_weeks": fc.typical_weeks,
         "accuracy": _json_number(fc.accuracy), "weeks_of_history": fc.weeks_of_history,
         "confidence": _json_number(fc.confidence), "log_weeks": fc.log_weeks,
@@ -531,6 +532,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "pace_24h_estimated": fc.pace_24h_estimated,
         "past_weeks": [[r, round(v, 1)] for r, v in fc.past_weeks],
         "estimated_weeks": [[r, round(v, 1)] for r, v in fc.estimated_weeks],
+        "metering": fc.metering_state,
     }
 
 

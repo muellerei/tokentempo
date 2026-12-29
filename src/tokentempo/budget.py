@@ -109,6 +109,7 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
         "confidence": round(forecast.confidence, 2),
         "accuracy": _finite(forecast.accuracy),
         "limit_at": _limit_at(forecast, reset_at),
+        "metering": forecast.metering_state,
     }
 
 
@@ -168,7 +169,7 @@ def _significant(data: Optional[Dict[str, Any]]) -> Any:
     for key, entry in (data.get("windows") or {}).items():
         if entry:
             windows[key] = (entry.get("level"), entry.get("hint"), entry.get("used_pct"),
-                            round(entry.get("forecast_pct") or 0))
+                            round(entry.get("forecast_pct") or 0), entry.get("metering"))
     return (data.get("status"), data.get("tightest"), data.get("decision_allowed"),
             data.get("upgrade_allowed"), windows)
 

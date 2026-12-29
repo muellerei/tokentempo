@@ -9,7 +9,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, guardstats, metering, paths, sessionlogs
+from tokentempo import app, costs, guardstats, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -666,12 +666,77 @@ class ExportPeriodTests(TempHomeTestCase):
         self.assertEqual(data["guard_stats"]["basis"], "week")
 
 
-class JsonContractTests(TempHomeTestCase):
-    """`tokentempo json` and its description in docs/cli.md must not drift apart."""
+class MeteringFieldTests(TempHomeTestCase):
+    """`metering`: the tariff now, the periods of the running week and how many past weeks were converted."""
+
+    RESET = 1_796_000_400 // 3600 * 3600 + WEEK
+    START = RESET - WEEK
 
     def setUp(self) -> None:
         super().setUp()
-        self.now = time.time()
+        store = Store(paths.database_file())
+        for n in (2, 1):
+            for ts, used, reset in synthetic_week(self.RESET - n * WEEK, 60):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, reset)}))
+
+    def read(self, hour: int, periods: tuple) -> "list[object]":
+        """`metering` of the week in `json`, `budget --json` and `budget_status`, `hour` hours into the week."""
+        now = self.START + hour * 3600
+        app.save_snapshot(Snapshot(now, "statusline", {
+            "seven_day": Window("seven_day", 30, self.RESET),
+            "five_hour": Window("five_hour", 22, now + 7800)}), None)
+        if paths.budget_file().exists():
+            paths.budget_file().unlink()
+        with mock.patch.object(metering, "ANNOUNCED", periods), mock.patch("time.time", return_value=now):
+            data = json.loads(app.export_json(Config(), now, costs=False))
+            command = json.loads(app.budget_json(Config(), now))
+            tool = json.loads(mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "budget_status"}})["result"]["content"][0]["text"])
+        self.assertIsNone(data["five"]["metering"])
+        for budget_data in (command, tool):
+            self.assertIsNone(budget_data["windows"]["five"]["metering"])
+        return [data["week"]["metering"], command["windows"]["week"]["metering"], tool["windows"]["week"]["metering"]]
+
+    def assert_metering(self, hour: int, periods: tuple, expected: "dict | None") -> None:
+        for found in self.read(hour, periods):
+            self.assertEqual(found, expected)
+
+    def test_it_follows_the_period_through_the_week_and_beyond(self) -> None:
+        start, end = self.START + 40 * 3600, self.START + 100 * 3600
+        promo = (metering.Period(start, end, 0.5),)
+
+        def entry(phase: str, factor: float) -> dict:
+            return {"factor": factor, "repriced_weeks": 2,
+                    "periods": [{"start": start, "end": end, "factor": 0.5, "phase": phase}]}
+
+        for name, hour, expected in (("before", 39, entry("upcoming", 1.0)), ("in it", 40, entry("running", 0.5)),
+                                     ("after", 100, entry("ended", 1.0))):
+            with self.subTest(name):
+                self.assert_metering(hour, promo, expected)
+
+    def test_a_later_week_names_only_the_converted_history(self) -> None:
+        past = (metering.Period(self.START - WEEK + 3600, self.START - 3600, 0.5),)
+        self.assert_metering(30, past, {"factor": 1.0, "repriced_weeks": 1, "periods": []})
+
+    def test_it_is_null_when_no_period_touches_the_week_or_its_history(self) -> None:
+        later = (metering.Period(self.RESET + WEEK, self.RESET + 2 * WEEK, 0.5),)
+        for name, periods in (("empty list", ()), ("elsewhere", later)):
+            with self.subTest(name):
+                self.assert_metering(30, periods, None)
+
+
+class JsonContractTests(TempHomeTestCase):
+    """`tokentempo json` and its description in docs/cli.md must not drift apart."""
+
+    NOW = 1_796_071_626     # fixed, so that the period below always runs
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = float(self.NOW)
+        hour = self.NOW // 3600 * 3600
+        own = mock.patch.object(metering, "ANNOUNCED", (metering.Period(hour - 3600, hour + 3600, 0.5),))
+        own.start()
+        self.own_periods = own
         reset = int(self.now + 3 * DAY)
         app.save_snapshot(Snapshot(int(self.now), "statusline", {
             "seven_day": Window("seven_day", 45, reset), "five_hour": Window("five_hour", 22, int(self.now + 7800))},
@@ -689,6 +754,10 @@ class JsonContractTests(TempHomeTestCase):
         patcher = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[self.root])
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def tearDown(self) -> None:
+        self.own_periods.stop()     # before the base class restores the list it replaced itself
+        super().tearDown()
 
     def export(self) -> dict:
         return json.loads(app.export_json(Config(), self.now))
@@ -721,6 +790,24 @@ class JsonContractTests(TempHomeTestCase):
         data = self.exports()
         exported = set().union(*(exported_fields(d, MAPS["json"]) for d in data))
         self.check(exported, documented_fields(doc_section("json", r"^## ")), "`json`")
+
+    def test_metering_and_the_pace_ratio_match_their_tables(self) -> None:
+        def metering_fields(names: "set[str]") -> "set[str]":
+            return {name for name in names if "metering" in name or name.endswith("pace_ratio")}
+
+        data = self.export()
+        week = data["week"]
+        self.assertGreater(week["pace_ratio"], 0)
+        self.assertIsNone(data["five"]["pace_ratio"])
+        self.assertEqual(week["metering"]["periods"][0]["phase"], "running")
+        budget_week = json.loads(app.budget_json(Config(), self.now))["windows"]["week"]
+        documented = documented_fields(doc_section("json", r"^## "))
+        self.assertIn("week.pace_ratio", documented)
+        self.check(metering_fields(exported_fields({"week": week}, MAPS["json"])),
+                   {n for n in metering_fields(documented) if not n.startswith("five.")}, "`json`")
+        section = doc_section("budget --json", r"^## ")
+        self.check(metering_fields(exported_fields(budget_week, ())),
+                   metering_fields(documented_fields(section)), "`budget --json`")
 
     def test_guard_stats_fields_match_their_section(self) -> None:
         data = self.exports()[0]["guard_stats"]

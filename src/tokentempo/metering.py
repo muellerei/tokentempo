@@ -47,6 +47,15 @@ def tariff_at(now: float, periods: Sequence[Period]) -> float:
     return tariffs(periods, int(now // 3600), 1)[0]
 
 
+def week_periods(start: int, now: float, periods: Sequence[Period]) -> List[Dict[str, object]]:
+    """The periods that touch the week at `start`, each with its phase at `now`."""
+    begin = first_hour(start) * 3600
+    end = begin + WEEK_HOURS * 3600
+    return [{**period._asdict(),
+             "phase": "upcoming" if now < period.start else "running" if now < period.end else "ended"}
+            for period in periods if period.start < end and period.end > begin]
+
+
 def rest_rate(start: int, now_h: float, periods: Sequence[Period]) -> float:
     """What one normal point of the hours after `now_h` counts in the week at `start`: their mean tariff."""
     rest = tariffs(periods, first_hour(start), WEEK_HOURS)[min(int(now_h), WEEK_HOURS - 1):]

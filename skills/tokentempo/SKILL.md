@@ -44,6 +44,10 @@ Apply every rule, in this order:
 8. **`limit_at`** per window (Unix seconds or `null`): the estimated time the limit is reached at the usual
    pace. It is an estimate; compare it with `reset_at` when you quote it ("limit around Thu 14:00, reset Fri
    09:00"). `null` means no limit is expected before the reset (also `null` when `level` is `limited`, the limit is already reached).
+9. **`metering`** on the week window: announced usage periods behind the forecast. `factor` is how much usage counts
+   now against normal (0.5: half), `periods` lists those that touch the running week with `phase` `upcoming`,
+   `running` or `ended`, and `repriced_weeks` counts the past weeks converted to the running week's rate. Use it to
+   explain why a forecast changed. `null` means no period plays a part.
 
 ## Reading `reserve`
 
@@ -73,7 +77,8 @@ Apply every rule, in this order:
 ## Reading `rhythm`
 
 `matrix[weekday][hour]` with Monday = 0 and local hours. Without `source`, a cell is the average increase of the
-weekly usage in percentage points in that hour. With `source: "logs"` the rhythm is estimated from session log
+weekly usage in percentage points in that hour, at the normal rate even where an announced period changed what
+was reported. With `source: "logs"` the rhythm is estimated from session log
 activity in relative units: compare cells only, and name it an estimate. `own_days` then counts the days of own
 measurement so far; the own rhythm takes over at 14.
 

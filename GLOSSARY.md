@@ -128,7 +128,7 @@ A measured week that stood at 100 % from some hour to its end (`stop_idx`); afte
 _Avoid_: full week, capped week
 
 <a id="announced-period"></a>**announced period**:
-A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week.
+A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
 _Avoid_: promotion, discount window
 
 <a id="k"></a>**k**:
@@ -162,7 +162,7 @@ _Avoid_: outside usage
 ## Budget for agents
 
 <a id="budget"></a>**budget**:
-The state agents read (`budget --json`, `budget.json`, MCP tool `budget_status`): per window used, forecast, factor, level, `hint`, confidence and accuracy, the `tightest` window and the two flags below. Its `status` is `ok`, or `unknown` without a fresh observation (older than `stale_after_minutes`) or without a week window.
+The state agents read (`budget --json`, `budget.json`, MCP tool `budget_status`): per window used, forecast, factor, level, `hint`, confidence, accuracy and, for the week, `metering` (see **announced period**), the `tightest` window and the two flags below. Its `status` is `ok`, or `unknown` without a fresh observation (older than `stale_after_minutes`) or without a week window.
 _Avoid_: situation, budget state
 
 <a id="unknown"></a>**unknown**:

@@ -257,6 +257,17 @@ class FileTests(TempHomeTestCase):
             budget.update_budget(snapshot, NOW + 301, Config(), changed=False)
             forecasts.assert_called_once()
 
+    def test_the_beginning_and_end_of_a_period_are_written_at_once(self) -> None:
+        snapshot = self._save(NOW)
+        period = {"start": NOW + 30, "end": NOW + 90, "factor": 0.5}
+        for now, factor, phase in ((NOW, 1.0, "upcoming"), (NOW + 60, 0.5, "running"), (NOW + 120, 1.0, "ended")):
+            week = fc()
+            week.metering_state = {"factor": factor, "repriced_weeks": 2, "periods": [{**period, "phase": phase}]}
+            with self.subTest(phase), mock.patch.object(budget, "build_forecasts", return_value=(week, None, None)):
+                budget.update_budget(snapshot, now, Config(), changed=True)
+                written = json.loads(paths.budget_file().read_text())["windows"]["week"]["metering"]
+                self.assertEqual(written, week.metering_state)
+
     def _payload(self, used: float, resets: int) -> str:
         return json.dumps({"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": resets}}})
 

@@ -10,6 +10,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
+- A very deeply nested line in a session log no longer makes `costs` and `json` fail; it is skipped like any other invalid line.
 - The forecast was too low for people who often reach their limit. A week that stopped at 100 % entered the computation as a week that needed nothing after that hour. Such a week is now continued from the hour it stopped, like a forecast made then. Without a week at the limit the forecast is unchanged. `typical_now` can exceed 100 and is marked as estimated after the stop, and `k` no longer counts activity after it. `accuracy` now counts a forecast above 100 % as a hit for a week that ended there and skips weeks already at 100 % at mid-week. The benchmark file is computed once again (`bench_version` 2), until then the built-in error table applies. [ADR 0028](docs/adr/0028-weeks-at-the-limit-count-with-their-demand.md)
 
 ## [0.3.3] - 2026-12-27

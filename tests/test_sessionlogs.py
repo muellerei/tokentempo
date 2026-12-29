@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from helpers import TempHomeTestCase  # noqa: F401  (sets sys.path)
+from tokentempo.jsonio import read_json, read_jsonl
 from tokentempo.sessionlogs import build_history, iter_usage
 
 
@@ -54,6 +55,23 @@ class SessionLogTests(unittest.TestCase):
             # no isSidechain field, but the file lies under subagents/ -> subagent
             self.assertEqual((second.model, second.branch, second.sidechain), ("claude-sonnet-5-5", "HEAD", True))
             self.assertNotIn("secret", repr(first))
+
+    def test_a_line_nested_too_deeply_is_skipped(self) -> None:
+        deep = '{"usage": ' + "[" * 100000 + "]" * 100000 + "}"
+        good = {"timestamp": "2026-11-20T10:05:00Z", "requestId": "r1",
+                "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"input_tokens": 1}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "s.jsonl"
+            log.write_text(deep + "\n" + json.dumps(good) + "\n")
+            self.assertEqual([entry.key for entry in iter_usage(log)], ["m1:r1"])
+
+    def test_other_files_nested_too_deeply_count_as_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "agent-a1.meta.json"
+            path.write_text("[" * 100000)
+            self.assertIsNone(read_json(path))
+            path.write_text("[" * 100000 + "\n" + '{"a": 1}\n')
+            self.assertEqual(read_jsonl(path), [{"a": 1}])
 
     def test_no_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

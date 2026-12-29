@@ -454,3 +454,97 @@ test("more: the sample data shows the button in the preview", async () => {
     assert.match(costsSection(c), /id="featuresMoreBtn"/);
   }
 });
+
+// Estimated points per project: its own list before the branch list, and another second sentence.
+const proj = (name, weighted, points) => ({ project: name, weighted, points, estimate: true });
+const withProjects = (extra = {}) => costs({
+  projects: [proj("/Users/x/dev/alpha", 90000000, 12.4), proj(null, 20000000, 2.5), proj("/Users/x/dev/beta", 10000000, 0.3)],
+  projects_omitted_weighted: 0, ...extra,
+});
+const SCOPE_DE = /nicht ineinander umrechnen/, SCOPE_EN = /do not convert into each other/;
+const NOTE_DE = "Prozentpunkte je Projekt sind geschätzt: Verbrauch auf claude.ai und in der Desktop-App ist auf alle Projekte verteilt, und Projekte mit viel Opus kommen eher zu niedrig heraus.";
+const NOTE_EN = "Points per project are estimated: usage on claude.ai and in the desktop app is spread over all projects, and projects with much Opus tend to come out too low.";
+const listOfProjects = out => out.slice(out.indexOf('<p class="sub">Je Projekt'), out.indexOf('<p class="sub">Größte Posten je Feature'));
+const cells = out => [...listOfProjects(out).matchAll(/<tr><td class="wrap">([^<]*)<\/td><td class="r">([^<]*)<\/td><td class="r">([^<]*)<\/td><\/tr>/g)].map(m => m.slice(1));
+
+test("projects: list with tokens and points before the branch list, and the new sentence in both languages", () => {
+  const out = costsSection(withProjects());
+  assert.ok(out.indexOf('<p class="sub">Je Projekt') > 0);
+  assert.ok(out.indexOf('<p class="sub">Je Projekt') < out.indexOf('<p class="sub">Größte Posten je Feature'));
+  assert.deepEqual(cells(out), [["alpha", "90.000.000", "~12"], ["ohne Namen", "20.000.000", "~3"], ["beta", "10.000.000", "&lt;1"]]);
+  assert.ok(out.includes(NOTE_DE));
+  assert.doesNotMatch(out, SCOPE_DE);
+  assert.match(out, /Gewichtet: Cache-Lesen/);
+  const en = english.costsSection(withProjects());
+  assert.ok(en.includes(NOTE_EN));
+  assert.doesNotMatch(en, SCOPE_EN);
+  assert.match(en, /<td class="wrap">unnamed<\/td>/);
+  assert.match(en, />Per project</);
+  assert.match(en, />Points</);
+});
+
+test("projects: points below a half are not shown as zero or one, without a value a dash", () => {
+  const points = [0, 0.499, 0.5, 1.49, null, "7"];
+  const out = costsSection(withProjects({ projects: points.map((p, i) => proj(`/x/p${i}`, 100 - i, p)) }), false, { projects: true });
+  assert.deepEqual(cells(out).map(r => r[2]), ["&lt;1", "&lt;1", "~1", "~1", "–", "–"]);
+});
+
+test("projects: without the field, with null, empty or broken entries everything stays as before", () => {
+  const before = costsSection(costs());
+  assert.match(before, SCOPE_DE);
+  for (const projects of [undefined, null, [], "x", [null, { project: "/x/a" }]]) {
+    assert.equal(costsSection(costs({ projects, projects_omitted_weighted: 0 })), before, JSON.stringify(projects));
+  }
+});
+
+test("projects: a name from the data appears as text", () => {
+  const out = costsSection(withProjects({ projects: [proj("/x/<img src=x onerror=alert(1)>", 5, 1)] }));
+  assert.doesNotMatch(out, /<img/);
+  assert.match(out, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});
+
+const manyProjects = (n = TOTAL, omitted = 0) => withProjects({
+  projects: Array.from({ length: n }, (_, i) => proj(`/x/proj-${i + 1}`, (n - i) * 1000000, 1)), projects_omitted_weighted: omitted,
+});
+
+test("projects: five rows and show more; the rest row has the sum of what the core left out", () => {
+  const folded = costsSection(manyProjects(TOTAL, OMITTED_SUM));
+  assert.equal(shownOf(folded, "proj"), FOLD);
+  assert.match(folded, new RegExp(`id="projectsMoreBtn" aria-expanded="false">Mehr zeigen \\(${TOTAL - FOLD}\\)`));
+  assert.doesNotMatch(folded, /Weitere/);
+  const open = costsSection(manyProjects(TOTAL, OMITTED_SUM), false, { projects: true });
+  assert.equal(shownOf(open, "proj"), TOTAL);
+  assert.match(open, new RegExp(`Weitere, zusammen ${OMITTED_SUM.toLocaleString("de-DE")}<`));
+  assert.match(open, /id="projectsMoreBtn" aria-expanded="true">Weniger zeigen/);
+  assert.match(english.costsSection(manyProjects(TOTAL, OMITTED_SUM), false, { projects: true }), /More, together 9,000,000</);
+  assert.doesNotMatch(costsSection(manyProjects(), false, { projects: true }), /Weitere/);
+});
+
+test("projects: show more works on the page for both weeks without the core", async () => {
+  const data = () => liveData("de", { costs: manyProjects(), costs_previous: manyProjects(TOTAL + 1) });
+  const p = await runPage(data, BOTH);
+  p.log.calls.length = 0;
+  assert.equal(shownOf(p.el("view").innerHTML, "proj"), FOLD);
+  p.el("projectsMoreBtn").onclick();
+  await p.settle();
+  assert.equal(shownOf(p.el("view").innerHTML, "proj"), TOTAL);
+  p.el("weekPreviousBtn").onclick();
+  await p.settle();
+  assert.match(p.el("view").innerHTML, /Vorwoche \(/);
+  assert.equal(shownOf(p.el("view").innerHTML, "proj"), TOTAL + 1);
+  assert.ok(p.el("view").innerHTML.includes(NOTE_DE));
+  p.el("projectsMoreBtn").onclick();
+  await p.settle();
+  assert.equal(shownOf(p.el("view").innerHTML, "proj"), FOLD);
+  assert.equal(p.log.calls.length, 0);
+});
+
+test("projects: the sample data shows both weeks in the preview", () => {
+  const data = JSON.parse(html.match(/id="sample-data">(.*?)<\/script>/s)[1]);
+  for (const k of ["costs", "costs_previous"]) {
+    const c = data[k];
+    assert.ok(c.projects.length > FOLD, k);
+    assert.ok(c.projects.reduce((a, r) => a + r.weighted, 0) + c.projects_omitted_weighted <= c.total_weighted, `${k} sums`);
+    assert.match(costsSection(c), /id="projectsMoreBtn"/);
+  }
+});

@@ -44,7 +44,7 @@ line and column, values that are dropped and keys that look misspelled.
 | `stale_after_minutes` | when statusline data counts as stale | `30` |
 | `idle_pause_minutes` | no queries while the Mac has been unused for this long | `30` |
 | `poll_base_minutes` / `poll_max_minutes` | beat and maximum pause of the collector | `15` / `240` |
-| `bar_mode` | statusline: `compact` (usage and forecast) or `full` (week with elapsed time); any other value counts as `compact` | `compact` |
+| `bar_mode` | statusline: `compact` (usage and forecast) or `full` (week with elapsed time); any other value in the file counts as `compact` | `compact` |
 | `language` | `auto`, `de`, `en`. `auto` takes the first language of the macOS list of preferred languages that is German or English, else `LC_ALL` or `LANG`, else English | `auto` |
 | `chain_statusline_command` | previous statusline that keeps being shown | set by the installer |
 | `agent_guard_enabled` | guard for subagents on/off, without touching `settings.json` | `true` |
@@ -56,7 +56,9 @@ line and column, values that are dropped and keys that look misspelled.
 | `announced_periods` | count Anthropic's [announced usage periods](forecast.md#announced-periods), all of them or none | `true` |
 | `detected_periods` | look for [detected periods](forecast.md#detected-periods), in which a percent brought more or fewer tokens than usual, and convert finished ones that brought more in the forecast | `true` |
 
-`tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
+`tokentempo config` takes what `config.json` takes: a switch is `on` or `off` (also `true`/`false`, `yes`/`no`,
+`1`/`0`, in any case), numbers stay within their range, `bar_mode` and `language` are one of the values above. Anything
+else ends with exit code 1 and changes nothing; in `config.json` the default applies then. Lists are given
 comma-separated, `none` empties them. The exception is `collect_names`: if `config.json` cannot be read, is not a
 JSON object, or has something other than `true` or `false` there, it counts as `false`, so that no names are stored
 against your choice.

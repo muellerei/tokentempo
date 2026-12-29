@@ -218,5 +218,83 @@ class LanguageSettingTests(TempHomeTestCase):
         self.assertNotIn(raised.exception.code, (0, None))
 
 
+class SwitchWordTests(TempHomeTestCase):
+    """A switch takes a fixed set of words; anything else must not silently switch it off."""
+
+    WORDS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
+
+    def test_the_eight_words_set_the_switch(self) -> None:
+        for word, expected in self.WORDS.items():
+            for given in (word, word.upper(), word.capitalize()):
+                with self.subTest(given):
+                    app.set_config("agent_guard_enabled", "off" if expected else "on")
+                    app.set_config("agent_guard_enabled", given)
+                    self.assertIs(load_config().agent_guard_enabled, expected)
+
+    def test_any_other_word_is_refused_and_the_file_stays(self) -> None:
+        app.set_config("agent_guard_enabled", "on")
+        before = paths.config_file().read_bytes()
+        for bad in ("onn", "ja", "disable", "", " on", "off "):
+            with self.subTest(bad):
+                with self.assertRaises(SystemExit) as raised:
+                    app.set_config("agent_guard_enabled", bad)
+                self.assertEqual(raised.exception.code,
+                                 f"invalid value for agent_guard_enabled: {bad} (on or off expected)")
+                self.assertEqual(paths.config_file().read_bytes(), before)
+                self.assertTrue(load_config().agent_guard_enabled)
+
+    def test_a_refused_word_creates_no_file(self) -> None:
+        with self.assertRaises(SystemExit):
+            app.set_config("agent_guard_enabled", "onn")
+        self.assertFalse(paths.config_file().exists())
+
+
+class SetValueCheckTests(TempHomeTestCase):
+    """What ``config`` takes is exactly what reading the file takes."""
+
+    def refusal(self, key: str, value: str) -> str:
+        with self.assertRaises(SystemExit) as raised:
+            app.set_config(key, value)
+        return raised.exception.code
+
+    def test_bar_mode_takes_compact_and_full_only(self) -> None:
+        for value in ("full", "compact"):
+            app.set_config("bar_mode", value)
+            self.assertEqual(load_config().bar_mode, value)
+        self.assertEqual(self.refusal("bar_mode", "quiet"),
+                         "invalid value for bar_mode: quiet (one of compact, full expected)")
+        self.assertEqual(load_config().bar_mode, "compact")
+
+    def test_the_message_says_what_is_expected(self) -> None:
+        for key, expected in (("language", f"one of {', '.join(config_module.LANGUAGE_VALUES)}"),
+                              ("stale_after_minutes", "positive whole number"),
+                              ("agent_min_confidence", "number from 0 to 1"),
+                              ("agent_max_accuracy_error", "number from 0 to 100")):
+            with self.subTest(key):
+                self.assertEqual(self.refusal(key, "x"), f"invalid value for {key}: x ({expected} expected)")
+
+    def test_whatever_is_taken_is_also_taken_on_reading(self) -> None:
+        texts = ("on", "off", "1", "7", "0.5", "-1", "1.5", "nan", "inf", "none", "", "x", "de", "auto", "full",
+                 "compact", "quiet", "a, b")
+        for name in Config().to_dict():
+            taken = 0
+            for text in texts:
+                with self.subTest(name=name, text=text):
+                    try:
+                        app.set_config(name, text)
+                    except SystemExit:
+                        self.assertFalse(paths.config_file().exists())
+                        continue
+                    stored = json.loads(paths.config_file().read_text())[name]
+                    self.assertIsNotNone(config_module.valid_value(name, stored))
+                    taken += 1
+                    remove_config()
+            self.assertGreater(taken, 0, name)
+
+    def test_a_foreign_value_is_neither_raw_nor_long_in_the_message(self) -> None:
+        text = self.refusal("bar_mode", "\x1b[2J\u202e\n" + "y" * 500)
+        self.assertEqual(text, "invalid value for bar_mode: ?[2J??" + "y" * 34 + " (one of compact, full expected)")
+
+
 if __name__ == "__main__":
     unittest.main()

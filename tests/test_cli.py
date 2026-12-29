@@ -126,6 +126,15 @@ class JsonCommandTests(TempHomeTestCase):
         self.assertNotIn("Traceback", done.stderr)
         self.assertEqual(paths.config_file().read_text(), '{"language": "de",,}')
 
+    def test_an_unknown_word_for_a_switch_ends_with_exit_1(self) -> None:
+        script = Path(__file__).resolve().parent.parent / "src" / "cli.py"
+        done = subprocess.run([sys.executable, str(script), "config", "agent_guard_enabled", "onn"],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("on or off expected", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertFalse(paths.config_file().exists())
+
     def test_an_unknown_entry_in_config_is_ignored(self) -> None:
         removed = "removed_setting"
         paths.config_file().parent.mkdir(parents=True, exist_ok=True)

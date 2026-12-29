@@ -13,6 +13,8 @@ from .i18n import STRINGS
 
 BAR_MODES = ("compact", "full")
 LANGUAGE_VALUES = ("auto", *STRINGS)
+# The settings whose text is one of a fixed set; any other text setting takes every string.
+TEXT_VALUES: Dict[str, Tuple[str, ...]] = {"bar_mode": BAR_MODES, "language": LANGUAGE_VALUES}
 
 
 # Allowed range (inclusive) for each float setting; out-of-range values fall back to the default.
@@ -113,7 +115,7 @@ def valid_value(name: str, value: Any) -> Any:
         return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
     if isinstance(default, list):
         return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else None
-    allowed = {"bar_mode": BAR_MODES, "language": LANGUAGE_VALUES}.get(name)
+    allowed = TEXT_VALUES.get(name)
     return value if isinstance(value, str) and (allowed is None or value in allowed) else None
 
 

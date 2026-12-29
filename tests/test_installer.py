@@ -116,6 +116,11 @@ class InstallerTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        # setup writes this variable into the plist, so the tests must not take it from the machine.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
         self.root = Path(self._tmp.name)
         self.home = self.root / "home"
         self.home.mkdir()
@@ -1984,6 +1989,53 @@ class AllSwitchesTest(InstallerTestCase):
         self.setup(core_only=True, guard=True, mcp=True, skill_link=True)
         self.assertFalse(self.mcp_calls("add"))
         self.assertFalse(os.path.lexists(self.link()))
+
+
+class CollectorEnvironmentTest(InstallerTestCase):
+    """launchd does not know the shell's environment, so the plist carries where Claude Code keeps its logs."""
+
+    def environment(self):
+        return plistlib.loads(self.lay.plist.read_bytes()).get("EnvironmentVariables")
+
+    def collector(self, result: installer.Result) -> str:
+        return self.statuses(result)["collector"]
+
+    def test_without_the_variable_the_plist_is_as_before(self) -> None:
+        log = str(self.lay.data / "logs" / "collector.log")
+        expected = plistlib.dumps({
+            "Label": LABEL, "ProgramArguments": [str(self.lay.wrapper), "collect"], "StartInterval": 900,
+            "RunAtLoad": True, "ProcessType": "Background", "LowPriorityIO": True,
+            "StandardOutPath": log, "StandardErrorPath": log})
+        for value in (None, ""):
+            with self.subTest(value=value):
+                if value is not None:
+                    os.environ["CLAUDE_CONFIG_DIR"] = value
+                self.assertEqual(installer.plist_bytes(self.lay), expected)
+
+    def test_the_variable_reaches_the_plist_and_not_the_wrapper(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "cc")
+        self.setup()
+        self.assertEqual(self.environment(), {"CLAUDE_CONFIG_DIR": str(self.root / "cc")})
+        self.assertNotIn("CLAUDE_CONFIG_DIR", self.lay.wrapper.read_text())
+
+    def test_tilde_and_relative_paths_are_made_absolute(self) -> None:
+        os.environ["HOME"] = str(self.home)
+        for value, expected in (("~/cc", self.home / "cc"), ("cc", Path.cwd() / "cc")):
+            with self.subTest(value=value):
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+                found = plistlib.loads(installer.plist_bytes(self.lay))["EnvironmentVariables"]
+                self.assertEqual(found, {"CLAUDE_CONFIG_DIR": str(expected)})
+
+    def test_a_changed_value_reloads_the_job_and_the_same_one_does_not(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "one")
+        self.setup()
+        self.assertEqual(self.collector(self.setup()), "unchanged")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "two")
+        self.assertEqual(self.collector(self.setup(dry_run=True)), "would write")
+        calls = len(self.runner.writes())
+        self.assertEqual(self.collector(self.setup()), "ok")
+        self.assertEqual([c[1] for c in self.runner.writes()[calls:]], ["bootout", "bootstrap"])
+        self.assertEqual(self.environment(), {"CLAUDE_CONFIG_DIR": str(self.root / "two")})
 
 
 class ForeignCollectorTest(InstallerTestCase):

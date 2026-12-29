@@ -90,7 +90,9 @@ def build_forecasts(snapshot: Snapshot, now: float, config: Optional[Config] = N
                     ) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
     active = snapshot.active_windows(now)
     history, log_hours = rhythm_inputs(now)
-    periods, shown = _periods(config, log_hours)  # the file is read once: this is the statusline's path
+    # From the read above, not a second one: this is the statusline's path. current_percent_change still reads
+    # the file again.
+    periods, shown = _periods(config, log_hours)
     week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now, periods), periods, shown)
             if SEVEN_DAY in active else None)
     five = forecast_linear(active[FIVE_HOUR], now) if FIVE_HOUR in active else None

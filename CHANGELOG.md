@@ -18,6 +18,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
+- With `CLAUDE_CONFIG_DIR` set, the collector now finds the session logs: `setup` records the value in its LaunchAgent, which does not see your shell's environment. Run `tokentempo setup` again after updating, and after changing the variable.
 - A line in a session log with `Infinity` as a token count or time no longer aborts the cost report and the cold start; that response is left out.
 
 ## [0.4.0] - 2026-12-29

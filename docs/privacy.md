@@ -5,7 +5,7 @@
 - **Everything stays local.** tokentempo sends no data anywhere, has no analytics and no account.
 - **No content.** From the Claude Code histories only timestamps, token counts, model ID, git branch (`gitBranch`), the marker for subagents (`isSidechain`), the working directory (`cwd`) and the further counters and labels listed under [Usage per hour](#usage-per-hour) are read, never message text. Next to subagent transcripts only `agentType` and `toolUseId` are read from `meta.json`, never the task text (`description`). From `guard-log.jsonl` `costs` reads only `toolUseId`, type, requested family, level and factor. `tokentempo costs` prints only sums and stores nothing. `tokentempo doctor` only reads: from `settings.json` the entries for `hooks.PreToolUse`, `permissions.allow` and `statusLine`, from `~/.claude.json` only whether `mcpServers.tokentempo` (user or project) exists (nothing else, the file contains foreign data), from `guard-log.jsonl` only `ts`, from `collector.json` only whether `bootstrap_error` is set, from `session_history.json` only `generated_at`, plus the existence of the skill link, `install.json` and the version in the app's `Info.plist`; it prints none of these contents and writes nothing (at most it creates, like every command, the empty data folder). What the collector stores are hourly sums, including the [usage per hour](#usage-per-hour), and shares per model family.
 - **MCP tools pass on project paths.** `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). The window is 14 days unless the agent passes `days` (up to 3650). The server is registered only on request (`tokentempo setup --mcp`, or by hand); `setup` does not register it otherwise and says what it hands out when it does. If the server was registered with `--scope user`, this applies to every Claude Code session, also in projects that should not see each other.
-- **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `collect --force`, `config api_fallback`, `config language`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
+- **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `collect --force`, `config api_fallback`, `config language`, `config detected_periods`, `config collect_names`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
 - **No credentials stored.** The Claude Code token is read only if the usage endpoint is explicitly switched on, and is never refreshed or stored.
 - **No tokens used.** The main source triggers no model request.
 
@@ -24,8 +24,8 @@
 | `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, from the [usage per hour](#usage-per-hour); hours from before all logs were still there may stay from the file as it was before. Also the [detected periods](forecast.md#detected-periods): start, end, factor and whether it is running |
-| `collector.json` | state of the collector (beat, last run, errors, day, announced periods and outcome of the benchmark run) |
-| `benchmark.json` | error of the forecast rules per day and week, coverage, jump share, the announced periods of the shipped list it was computed with: numbers only, no fields from the logs, no personal data |
+| `collector.json` | state of the collector (beat, last run, errors, day, the converted periods, announced and finished detected ones, and outcome of the benchmark run) |
+| `benchmark.json` | error of the forecast rules per day and week, coverage, jump share, the periods it was computed with, announced and finished detected ones (a detected one is derived from the usage per hour: start, end, factor): numbers only, no names or text from the logs, no personal data |
 | `pending_drop.json` | unconfirmed big drop (possible early reset) |
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |
@@ -60,7 +60,7 @@ One row per hour (UTC) and combination of:
 
 With it the sums of input, output, cache-creation and cache-read tokens and of thinking tokens
 (`output_tokens_details.thinking_tokens`), and the number of responses. A field the log does not have stays empty,
-names are cut after 512 characters.
+names are cut after 512 characters. The message and request IDs are read to count a response once and are not stored.
 
 Beside it: the subscription plan with the time it changed (known only with the usage endpoint switched on; the
 Keychain is not read for this), the time of the last successful run and the first hour from which on all logs were

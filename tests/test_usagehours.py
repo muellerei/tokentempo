@@ -254,6 +254,13 @@ class RunTests(HarvestTestCase):
         self.assertEqual(self.query("SELECT plan, observed_at FROM plans ORDER BY observed_at"),
                          [("Max 5x", int(NOW) + HOUR), ("Max 20x", int(NOW) + 4 * HOUR)])
 
+    def test_the_latest_plan_outlives_the_retention_and_older_ones_do_not(self) -> None:
+        self.harvest(NOW, plan="Max 5x")
+        self.harvest(NOW + HOUR, plan="Max 20x")
+        for later, plan in ((401 * DAY, None), (402 * DAY, "Max 20x")):
+            self.harvest(NOW + later, plan=plan)
+            self.assertEqual(self.query("SELECT plan, observed_at FROM plans"), [("Max 20x", int(NOW) + HOUR)])
+
 
 def full_hours(ts: float) -> int:
     return int(ts) // HOUR

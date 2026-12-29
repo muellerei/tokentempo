@@ -227,7 +227,7 @@ def write_executable_atomic(path: Path, text: str) -> bool:
 def plist_bytes(lay: Layout) -> bytes:
     # Run it through the wrapper: macOS lists the background item under the file name of the program, and with
     # the interpreter there it showed up as "python3".
-    return plistlib.dumps({
+    job: Dict[str, Any] = {
         "Label": LABEL,
         "ProgramArguments": [str(lay.wrapper), "collect"],
         "StartInterval": 900,
@@ -236,7 +236,13 @@ def plist_bytes(lay: Layout) -> bytes:
         "LowPriorityIO": True,
         "StandardOutPath": str(lay.data / "logs" / "collector.log"),
         "StandardErrorPath": str(lay.data / "logs" / "collector.log"),
-    })
+    }
+    # launchd knows nothing of the shell's environment, and without this the collector finds no logs and still
+    # notes a success. Not in the wrapper: the guard hook starts it from sessions with another value or none.
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config_dir:
+        job["EnvironmentVariables"] = {"CLAUDE_CONFIG_DIR": os.path.abspath(os.path.expanduser(config_dir))}
+    return plistlib.dumps(job)
 
 
 _JOB_PATH = re.compile(r"^\tpath = (.+?)\s*$", re.MULTILINE)

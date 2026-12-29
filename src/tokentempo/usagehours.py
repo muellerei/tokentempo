@@ -379,7 +379,9 @@ def _replace_hours(conn: sqlite3.Connection, rows: Sums) -> None:
 def _prune(conn: sqlite3.Connection, now: int) -> None:
     cutoff = now - RETENTION_DAYS * 86400
     conn.execute("DELETE FROM usage_hours WHERE hour < ?", (cutoff,))
-    conn.execute("DELETE FROM plans WHERE observed_at < ?", (cutoff,))
+    # The latest plan stays however old it is, or the next run stores it again as a change that never happened.
+    conn.execute("DELETE FROM plans WHERE observed_at < ? AND rowid NOT IN "
+                 "(SELECT rowid FROM plans ORDER BY observed_at DESC, rowid DESC LIMIT 1)", (cutoff,))
     _drop_unused_names(conn)
 
 

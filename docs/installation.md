@@ -88,14 +88,14 @@ TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 ```
 
 `doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,
-the guard, `budget.json`, the statusline, the skill link, the guard log, the log retention (`cleanupPeriodDays` in Claude Code's settings), a failed collection of the usage per hour, your [own entries](forecast.md#own-entries), the settings file (`config.json`) and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
+the guard, `budget.json`, the statusline, the skill link, the guard log, [Claude Code's folder](cli.md#claude-codes-folder) (is the noted one there, and does this session use it), the log retention (`cleanupPeriodDays` in Claude Code's settings), a failed collection of the usage per hour, your [own entries](forecast.md#own-entries), the settings file (`config.json`) and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
 entering the hook it shows a warning until a subagent has been started in a newly started session: A session that
 is already running does not know the new hook. Details: [cli.md](cli.md).
 
 ## Installing the app
 
 The Mac app is a Tauri shell (Tauri 2.13.0) around the interface `app/ui/index.html`. It needs the installed
-core (see above) and calls it only through `tokentempo json`, `collect --force` and `config`. With Homebrew it is already installed by `tokentempo setup` (see above), and nothing here is needed. From a clone it is built locally, which needs Rust and the Tauri command line:
+core (see above) and calls it only through `tokentempo json`, `collect --force`, `collect --forget-names` and `config`. With Homebrew it is already installed by `tokentempo setup` (see above), and nothing here is needed. From a clone it is built locally, which needs Rust and the Tauri command line:
 
 ```bash
 app/build.sh     # run in the repo folder

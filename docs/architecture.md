@@ -269,6 +269,7 @@ Outside the data folder the Mac app creates only:
 | `model.py` | `Window`, `Snapshot` |
 | `sources.py` | statusline JSON, credentials, usage endpoint |
 | `store.py` | SQLite history, writes only changes; keeps the database private |
+| `historycopy.py` | the copy of the history after a collection and the way back to it; removes every copy that may hold forgotten names |
 | `sessionlogs.py` | reader of the session logs (time, token counts and metadata; never content) |
 | `usagehours.py` | usage per hour from the same reader: projects, replacing of hours, retention, the hourly values of the cold start |
 | `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
@@ -287,7 +288,7 @@ Outside the data folder the Mac app creates only:
 | `ownership.py` | what `setup` owns and how to recognize it: the places (`Layout`), hashes of the copy, the install record, quoting of paths in commands and the levels at which an entry of a foreign file counts as ours; a leaf module shared by `installer.py`, `claude_config.py` and `doctor.py` |
 | `i18n.py` | texts German/English, symbols, number formats (decimal comma, thousands dot) |
 | `guardstats.py` | look back at the guard from `guard-log.jsonl` (starts per decision, family, level); its own module so that the hook `guard.py` stays small |
-| `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
+| `doctor.py` | check the setup (`doctor`): one check function per item, read only; from Claude Code's `.claude.json` only the entry `tokentempo` is read |
 | `app.py` | statusline hook, collector, bootstrap, JSON export, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
 
 Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `metering`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.

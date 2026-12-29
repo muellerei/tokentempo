@@ -374,6 +374,9 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
         return 1, t("forget.names_on")
     try:
         outcome = usagehours.forget_names()
+        if outcome != "busy":
+            # It holds names too, and with the costs off nothing would ever write it again.
+            paths.costs_cache_file().unlink(missing_ok=True)
     except (OSError, sqlite3.Error) as exc:
         return 1, t("forget.failed", error=safe_text(exc))
     return (1 if outcome == "busy" else 0), t(f"forget.{outcome}")
@@ -614,6 +617,7 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     result: Dict[str, object] = {"version": EXPORT_VERSION, "core_version": __version__, "now": int(current),
                                  "api_fallback": config.api_fallback,
                                  "collect_names": config.collect_names,
+                                 "names_stored": usagehours.names_stored(),
                                  "detected_periods": config.detected_periods,
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",

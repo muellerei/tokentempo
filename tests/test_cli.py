@@ -183,9 +183,50 @@ class ForgetNamesCommandTests(TempHomeTestCase):
             self.config(language, False)
             code, text = self.forget()
             self.assertEqual(code, 0, text)
-            for place in ("Claude Code", "costs-cache.json", "guard-log.jsonl", "Time Machine"):
+            for place in ("Claude Code", "guard-log.jsonl", "Time Machine"):
                 self.assertIn(place, text)
+            self.assertNotIn("costs-cache.json", text)  # it is removed, so no name remains there
         self.assertEqual(self.names(), [])
+
+    def test_the_costs_cache_goes_with_the_names(self) -> None:
+        self.config("en", False)
+        paths.costs_cache_file().write_text('{"current": "geheimzweig"}')
+        code, text = self.forget()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(paths.costs_cache_file().exists())
+
+    def test_the_costs_cache_goes_without_a_history_too(self) -> None:
+        self.config("en", False)
+        paths.database_file().unlink()
+        paths.costs_cache_file().write_text('{"current": "geheimzweig"}')
+        code, text = self.forget()
+        self.assertEqual(code, 0, text)
+        self.assertIn("no history", text)
+        self.assertFalse(paths.costs_cache_file().exists())
+
+    def test_the_costs_cache_stays_when_nothing_is_changed(self) -> None:
+        def busy() -> "tuple[int, str]":
+            with locking.exclusive(paths.usage_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+                return self.forget()
+
+        def database_error() -> "tuple[int, str]":
+            with mock.patch.object(app.usagehours, "forget_names", side_effect=sqlite3.OperationalError("locked")):
+                return self.forget()
+
+        for case, names_on, run_forget in (("names on", True, self.forget), ("busy", False, busy),
+                                           ("database error", False, database_error)):
+            with self.subTest(case):
+                self.config("en", names_on)
+                paths.costs_cache_file().write_text("kept")
+                self.assertEqual(run_forget()[0], 1)
+                self.assertEqual(paths.costs_cache_file().read_text(), "kept")
+
+    def test_a_costs_cache_that_cannot_be_removed_ends_with_code_1(self) -> None:
+        self.config("en", False)
+        paths.costs_cache_file().mkdir()  # unlink raises an OSError on a folder
+        code, text = self.forget()
+        self.assertEqual(code, 1)
+        self.assertIn("could not be removed completely", text)
 
     def test_a_database_error_ends_with_code_1(self) -> None:
         self.config("en", False)

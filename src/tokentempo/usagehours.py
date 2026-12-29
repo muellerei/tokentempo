@@ -596,6 +596,24 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
 
 # ---------------------------------------------------------------- forgetting
 
+def names_stored() -> Optional[bool]:
+    """Whether any stored hour has a name; None if the history cannot be read. Never raises."""
+    try:
+        path = paths.database_file()
+        if not path.exists():
+            return False
+        # Read only and with a short wait: the interface is waiting for `json`.
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            # The statusline creates the file; the table is only there once the logs have been gathered.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_hours'").fetchone() is None:
+                return False
+            named = " OR ".join(f"{c} IS NOT NULL" for c in NAME_COLUMNS)
+            return conn.execute(f"SELECT 1 FROM usage_hours WHERE {named} LIMIT 1").fetchone() is not None
+    except Exception as exc:  # noqa: BLE001 - a flag on the side must never stop `json`
+        print(f"tokentempo: could not read the names in the history: {safe_text(exc)}", file=sys.stderr)
+        return None
+
+
 def forget_names() -> str:
     """Remove the stored names from the rows and from the bytes of the file; the sums stay.
 

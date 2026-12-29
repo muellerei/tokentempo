@@ -45,6 +45,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
 | `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
+| `names_stored` | boolean or `null` | whether any hour in the [usage per hour](privacy.md#usage-per-hour) has a name (folder, project, branch, agent role, skill or MCP server); `false` also without a history; `null` if the history cannot be read |
 | `detected_periods` | boolean | setting `detected_periods` (the search for [detected periods](forecast.md#detected-periods) on or off) |
 | `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
@@ -595,12 +596,15 @@ discarded) to `collector.json`.
 `tokentempo collect --forget-names` removes the names of folders, projects, branches, agent roles, skills and MCP
 servers from the [usage per hour](privacy.md#usage-per-hour). Rows that then differ in nothing are added up, so the
 numbers per hour stay; model, effort, speed, entry point and the plan history stay too. The database file is rebuilt
-afterwards, so the names are gone from its bytes. It does not collect anything. It does not go together with `--force`.
+afterwards, so the names are gone from its bytes. `costs-cache.json` is deleted too, because it holds project,
+branch and role names; the next `json` with costs builds it again from the session logs of Claude Code, with the names
+in them. It does not collect anything. It does not go together with `--force`.
 
 One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no
 history yet. Exit code 1, with nothing changed, while the setting `collect_names` is on (the names would come back:
 run `tokentempo config collect_names off` first) or while the logs are being read and the lock stays taken for a
-second. Exit code 1 also when the database reports an error; run the command again then.
+second. Exit code 1 also when the database reports an error or `costs-cache.json` cannot be deleted; run the command
+again then.
 
 ## `setup` and `teardown`: install and remove
 

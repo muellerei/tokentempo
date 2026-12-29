@@ -82,8 +82,9 @@ If `config.json` is there but cannot be read, is not a JSON object, or has somet
 `collect_names`, no names are stored.
 
 `tokentempo collect --forget-names` removes the names already stored and keeps the numbers. It needs the setting to be
-off first. Names remain elsewhere: in the session logs of Claude Code, in `costs-cache.json`, in `guard-log.jsonl`
-(agent roles) and in backups such as Time Machine.
+off first. It also deletes `costs-cache.json`. The costs still show names, because they are read from the session logs
+of Claude Code, and the next report writes them to `costs-cache.json` again. Names also remain in those logs, in
+`guard-log.jsonl` (agent roles) and in backups such as Time Machine.
 
 `tokentempo teardown --purge` deletes all of it with the data folder.
 

@@ -554,6 +554,17 @@ class CollectNamesOutputTests(TempHomeTestCase):
         app.set_config("collect_names", "off")
         self.assertIs(json.loads(app.export_json())["collect_names"], False)
 
+    def test_json_says_whether_names_are_stored(self) -> None:
+        def stored() -> object:
+            return json.loads(app.export_json(Config()))["names_stored"]
+
+        self.assertIs(stored(), False)
+        with closing(usagehours._open()) as conn:
+            conn.execute("INSERT INTO usage_hours (hour, branch) VALUES (0, 1)")
+        self.assertIs(stored(), True)
+        with mock.patch.object(app.usagehours, "names_stored", return_value=None):
+            self.assertIsNone(stored())
+
 
 class SetupNamesNoteTests(TempHomeTestCase):
     """`setup` says once that names are stored, unless they are not."""

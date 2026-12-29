@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sqlite3
@@ -603,6 +604,51 @@ class ForgetNamesTests(NameTestCase):
     def test_without_a_history_nothing_is_created(self) -> None:
         self.assertEqual(usagehours.forget_names(), "none")
         self.assertFalse(paths.database_file().exists())
+
+
+class NamesStoredTests(NameTestCase):
+    def row(self, **values: int) -> None:
+        with closing(usagehours._open()) as conn:
+            columns = ", ".join(["hour", *values])
+            conn.execute(f"INSERT INTO usage_hours ({columns}) VALUES ({', '.join('?' * (len(values) + 1))})",
+                         (H, *values.values()))
+
+    def test_any_single_name_column_counts(self) -> None:
+        for column in NAME_FIELDS:
+            with self.subTest(column):
+                self.row(**{column: 1})
+                self.assertIs(usagehours.names_stored(), True)
+                with closing(usagehours._open()) as conn:
+                    conn.execute("DELETE FROM usage_hours")
+
+    def test_other_texts_are_no_names(self) -> None:
+        self.row(model=1, effort=2, speed=3, entrypoint=4)
+        self.assertIs(usagehours.names_stored(), False)
+
+    def test_false_after_forgetting(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        self.assertIs(usagehours.names_stored(), True)
+        self.assertEqual(usagehours.forget_names(), "ok")
+        self.assertIs(usagehours.names_stored(), False)
+
+    def test_without_a_database_nothing_is_created(self) -> None:
+        self.assertIs(usagehours.names_stored(), False)
+        self.assertFalse(paths.database_file().exists())
+
+    def test_without_the_table_it_is_false_and_quiet(self) -> None:
+        Store(paths.database_file()).record(Snapshot(NOW, "statusline", {}))
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn:
+            conn.execute("DROP TABLE IF EXISTS usage_hours")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertIs(usagehours.names_stored(), False)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_an_unreadable_history_gives_none_and_says_why(self) -> None:
+        paths.database_file().write_bytes(b"not a database " * 100)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertIsNone(usagehours.names_stored())
+        self.assertIn("could not read the names", err.getvalue())
 
 
 class StatuslineTests(HarvestTestCase):

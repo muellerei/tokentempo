@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -11,7 +13,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
+from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_history, locked_history, response,
+                     synthetic_week)
 from test_costs import write_lines, write_meta
 from tokentempo import app, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
@@ -92,6 +95,56 @@ class StatuslineHookTests(TempHomeTestCase):
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 50)
         app.handle_statusline(statusline_payload(3, resets + WEEK), Config(), now + 120)   # confirmed
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 3)
+
+
+class UnreadableHistoryTests(TempHomeTestCase):
+    """The stored percentages are lost to the display, never the display itself."""
+
+    def outputs(self, now: float):
+        payload = statusline_payload(40, int(now + WEEK / 2))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            line = app.handle_statusline(payload, Config(language="en"), now)
+            data = json.loads(app.export_json(Config(language="en"), now, costs=False))
+            forecasts.current_rhythm(now, Config())
+        return line, data, err.getvalue()
+
+    def test_a_damaged_history_still_shows_the_forecast(self) -> None:
+        now = time.time()
+        for kind in DAMAGE_KINDS:
+            with self.subTest(kind):
+                damage_history(paths.database_file(), kind)
+                line, data, err = self.outputs(now)
+                self.assertIn("40 %", line)
+                self.assertEqual(data["week"]["used"], 40)
+                self.assertIn("could not read the history", err)
+
+    def test_a_locked_history_still_shows_the_forecast(self) -> None:
+        Store(paths.database_file()).connect().close()
+        with locked_history(paths.database_file()), mock.patch.object(forecasts, "DISPLAY_WAIT_SECONDS", 0.05):
+            line, data, _ = self.outputs(time.time())
+        self.assertIn("40 %", line)
+        self.assertEqual(data["week"]["used"], 40)
+
+    def test_the_statusline_does_not_wait_long_for_a_lock(self) -> None:
+        Store(paths.database_file()).connect().close()
+        now = time.time()
+        with locked_history(paths.database_file()), contextlib.redirect_stderr(io.StringIO()):
+            started = time.monotonic()
+            line = app.handle_statusline(statusline_payload(40, int(now + WEEK / 2)), Config(language="en"), now)
+        # Three accesses of 1 second each; a single one with the collector's wait would make it 7.
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertIn("40 %", line)
+
+    def test_the_bench_never_runs_without_the_stored_values(self) -> None:
+        damage_history(paths.database_file(), "garbage")
+        now = time.time()
+        with self.assertRaises(sqlite3.Error):
+            app.benchmark_data(now)
+        state: dict = {}
+        app._run_bench(state, now, run=lambda *a: {"bench_version": 1})
+        self.assertFalse(paths.benchmark_file().exists())
+        self.assertIn("bench_error", state)
 
 
 class CollectorTests(TempHomeTestCase):

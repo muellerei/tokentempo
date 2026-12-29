@@ -20,6 +20,7 @@ from .i18n import Translator
 from .jsonio import read_json, read_jsonl, safe_text
 from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
 from .sessionlogs import CLAUDE_CODE_RETENTION_DAYS, HISTORY_WEEKS, configured_retention_days
+from .store import is_damaged
 
 OK, WARNING, ERROR = "ok", "warning", "error"
 
@@ -35,7 +36,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
-    "history": {"ok": OK, "failed": WARNING, "missing": WARNING, "stale": WARNING},
+    "history": {"ok": OK, "damaged": WARNING, "failed": WARNING, "missing": WARNING, "stale": WARNING},
     "metering": {"ok": OK, "invalid": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
@@ -268,7 +269,9 @@ def check_retention(ctx: Context) -> Dict[str, Any]:
 
 
 def check_history(ctx: Context) -> Dict[str, Any]:
-    """Is the hourly history there and current? The stored error text stays out of the output."""
+    """Is the history whole and current? The stored error text stays out of the output."""
+    if is_damaged(paths.database_file()):  # first: it is why the collection fails
+        return _result("history", "damaged")
     state = read_json(paths.collector_state_file(), default=None)
     if isinstance(state, dict) and state.get("bootstrap_error"):
         return _result("history", "failed")

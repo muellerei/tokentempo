@@ -18,7 +18,8 @@ from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_
                ownentries, paths, usagehours)
 from .config import Config, load_config, parse_float, save_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
-from .forecasts import (build_forecasts, current_rhythm, effective_periods, rhythm_inputs, store)
+from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
+                        store)
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
@@ -114,7 +115,8 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
             # Refresh the file only when values changed or it is getting old, to keep writes rare.
             if changed or current - previous.observed_at > 300:
                 save_snapshot(snapshot, previous)
-            store().record(snapshot)
+            # A skipped sample comes with the next call: `record` compares with the last stored one.
+            store(DISPLAY_WAIT_SECONDS).record(snapshot)
         except Exception as exc:  # noqa: BLE001 - never break the statusline
             print(f"tokentempo: {exc}", file=sys.stderr)
     shown = snapshot or load_snapshot()

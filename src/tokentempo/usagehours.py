@@ -520,6 +520,9 @@ def _project_usage(spans: Sequence[Optional[Tuple[float, float]]], now: float, p
         hours.append(range(begin, end))
     # Read only and with a short wait: the interface is waiting for `json`.
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+        # The statusline creates the file; the table is only there once the logs have been gathered.
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'harvest'").fetchone() is None:
+            return result
         row = conn.execute("SELECT complete_from FROM harvest").fetchone()
         if row is None:
             return result

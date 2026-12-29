@@ -3,10 +3,10 @@ from __future__ import annotations
 import stat
 import unittest
 
-from helpers import TempHomeTestCase
+from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_history
 from tokentempo import paths
 from tokentempo.model import Snapshot, Window
-from tokentempo.store import Store
+from tokentempo.store import Store, is_damaged
 
 
 def snap(ts: int, used: float, resets: int = 2_000_000_000) -> Snapshot:
@@ -31,6 +31,26 @@ class StoreTests(TempHomeTestCase):
         paths.database_file().chmod(0o644)
         store.samples("seven_day")
         self.assertEqual(stat.S_IMODE(paths.database_file().stat().st_mode), 0o600)
+
+    def test_damage_is_told_apart_from_what_only_looks_broken_for_now(self) -> None:
+        path = paths.database_file()
+        self.assertFalse(is_damaged(path))  # no file
+        self.assertFalse(path.exists())
+        path.write_bytes(b"")
+        self.assertFalse(is_damaged(path))
+        Store(path).record(snap(1, 10.0))
+        self.assertFalse(is_damaged(path))
+        with locked_history(path):
+            self.assertFalse(is_damaged(path))
+        path.chmod(0)
+        try:
+            self.assertFalse(is_damaged(path))
+        finally:
+            path.chmod(0o600)
+        for kind in DAMAGE_KINDS:
+            with self.subTest(kind):
+                damage_history(path, kind)
+                self.assertTrue(is_damaged(path))
 
 
 if __name__ == "__main__":

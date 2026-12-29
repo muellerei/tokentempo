@@ -474,6 +474,13 @@ class ProjectTests(HarvestTestCase):
             self.assertEqual(self.projects(outside), [outside])
         self.assertEqual([p for p in seen if p.startswith("/Volumes")], [])
 
+    def test_a_history_before_the_first_collection_is_quiet(self) -> None:
+        Store(paths.database_file()).record(Snapshot(NOW, "statusline", {}))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            found = usagehours.project_usage([(NOW - DAY, NOW)], NOW, (), Config())
+        self.assertEqual(found, [None])
+        self.assertEqual(err.getvalue(), "")
+
 
 class NeverStoredTests(HarvestTestCase):
     def test_no_message_text_and_no_session_id_reach_the_file(self) -> None:

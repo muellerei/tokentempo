@@ -27,6 +27,12 @@ command shows its options with `--help`.
 | `mcp` | Claude Code (MCP registration) | read-only MCP server on stdio (below) |
 | `guard` | Claude Code (PreToolUse hook for `Agent`) | guard: hint or question when the budget is tight (below) |
 
+When `history.sqlite3` cannot be read (damaged, or locked by another process), `statusline` and `json` still answer
+with exit code 0: the forecast then uses only the hourly values from the session logs, without the measured
+percentages, and a line on stderr says so. Both wait at most 1 second per access for a lock, the collector 5. A
+value the statusline could not store is stored by a later call. `benchmark` gives no result in that case. `doctor`
+reports a [damaged](#doctor-checking-the-setup) file.
+
 ## `json`: all data for the interface
 
 `tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
@@ -729,7 +735,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
-| `history` | the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago) |
+| `history` | `history.sqlite3` is not damaged, the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `damaged` (SQLite's quick check, read only, finds the file broken; a locked file or one without permission is not damaged. Checked before the others), `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago) |
 | `metering` | `metering.json` is missing or readable and valid | | `invalid`: it cannot be read or something in it is wrong, so none of its entries counts |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |

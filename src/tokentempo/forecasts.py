@@ -2,28 +2,48 @@
 
 from __future__ import annotations
 
+import sqlite3
+import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import changes, metering, ownentries, paths
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS, Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
-from .jsonio import read_json
+from .jsonio import read_json, safe_text
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot
 from .benchmark import BENCH_VERSION, listed
 from .store import Store
 
 BENCH_MAX_AGE_SECONDS = 2 * 86400
+# The statusline and `json` have someone waiting for them: give up on a lock sooner than the collector does.
+DISPLAY_WAIT_SECONDS = 1
 
 
-def store() -> Store:
-    return Store(paths.database_file())
+def store(wait: float = 5) -> Store:
+    return Store(paths.database_file(), wait)
 
 
-def rhythm_inputs(now: float) -> Tuple[List[Tuple[int, float, int]], Optional[dict]]:
-    """Weekly samples of the last HISTORY_DAYS and the cold start history from the session logs."""
-    history = store().samples(SEVEN_DAY, since=int(now - HISTORY_DAYS * 86400))
+def _log_hours() -> Optional[dict]:
     log_hours = read_json(paths.session_history_file())
-    return history, log_hours if isinstance(log_hours, dict) else None
+    return log_hours if isinstance(log_hours, dict) else None
+
+
+def rhythm_inputs(now: float, wait: float = 5) -> Tuple[List[Tuple[int, float, int]], Optional[dict]]:
+    """Weekly samples of the last HISTORY_DAYS and the cold start history from the session logs.
+
+    Raises `sqlite3.Error`: the bench must not be computed as if there were no samples.
+    """
+    history = store(wait).samples(SEVEN_DAY, since=int(now - HISTORY_DAYS * 86400))
+    return history, _log_hours()
+
+
+def _display_inputs(now: float) -> Tuple[List[Tuple[int, float, int]], Optional[dict]]:
+    """`rhythm_inputs` for what is shown: a history that cannot be read leaves the session logs to forecast from."""
+    try:
+        return rhythm_inputs(now, DISPLAY_WAIT_SECONDS)
+    except sqlite3.Error as exc:
+        print(f"tokentempo: could not read the history: {safe_text(exc)}", file=sys.stderr)
+        return [], _log_hours()
 
 
 def read_bench(now: float, periods: Sequence[metering.Period] = ()) -> Optional[Dict[str, object]]:
@@ -83,14 +103,14 @@ def effective_periods(config: Optional[Config], now: float) -> metering.Periods:
 
 def current_rhythm(now: float, config: Optional[Config] = None) -> Optional[dict]:
     """Weekly rhythm (heatmap data) without needing a snapshot."""
-    history, log_hours = rhythm_inputs(now)
+    history, log_hours = _display_inputs(now)
     return _choose_rhythm(history, log_hours, now, _periods(config, log_hours, now).converting)
 
 
 def build_forecasts(snapshot: Snapshot, now: float, config: Optional[Config] = None
                     ) -> Tuple[Optional[Forecast], Optional[Forecast], Optional[dict]]:
     active = snapshot.active_windows(now)
-    history, log_hours = rhythm_inputs(now)
+    history, log_hours = _display_inputs(now)
     # From the read above, not a second one: this is the statusline's path. current_percent_change still reads
     # the file again.
     both = _periods(config, log_hours, now)

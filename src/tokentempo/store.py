@@ -59,13 +59,28 @@ def _keep_private(path: Path) -> None:
             pass  # a file of another owner: the hooks still have to work
 
 
+def is_damaged(path: Path) -> bool:
+    """Whether the history is broken itself; locked, no permission or no file is not. Reads only."""
+    try:
+        if not path.exists():
+            return False
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+    # The class is all that tells them apart before Python 3.11, and OperationalError is a DatabaseError.
+    except (sqlite3.OperationalError, OSError):
+        return False
+    except sqlite3.DatabaseError:
+        return True
+
+
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, wait: float = 5) -> None:
         self._path = path
+        self._wait = wait  # seconds to wait for a lock of another process
 
     def connect(self) -> sqlite3.Connection:
         _keep_private(self._path)
-        conn = sqlite3.connect(str(self._path), timeout=5)
+        conn = sqlite3.connect(str(self._path), timeout=self._wait)
         conn.executescript(SCHEMA)
         return conn
 

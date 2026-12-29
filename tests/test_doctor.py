@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from helpers import TempHomeTestCase
+from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_history
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
@@ -23,6 +23,7 @@ from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
 from tokentempo.sessionlogs import HISTORY_WEEKS  # noqa: E402
+from tokentempo.store import Store  # noqa: E402
 
 FOREIGN = "fremder-inhalt-geheim"
 
@@ -661,6 +662,28 @@ class HistoryTests(DoctorTestCase):
                 self.assertIn("tokentempo bootstrap", text)
                 self.assertNotIn("doctor.history", text)
             paths.session_history_file().unlink()
+
+    def test_a_damaged_history_is_a_warning_that_goes_before_the_others(self) -> None:
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken"}))
+        for kind in DAMAGE_KINDS:
+            with self.subTest(kind):
+                damage_history(paths.database_file(), kind)
+                result = self.check("history")
+                self.assertEqual((result["status"], result["code"]), ("warning", "damaged"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("history.sqlite3", text)
+            self.assertNotIn("doctor.history", text)
+
+    def test_a_locked_history_is_not_damaged(self) -> None:
+        self.series({"generated_at": self.now})
+        Store(paths.database_file()).connect().close()
+        with locked_history(paths.database_file()):
+            self.assertEqual(self.check("history")["code"], "ok")
 
     def test_without_an_error_it_is_ok(self) -> None:
         self.series({"generated_at": self.now})

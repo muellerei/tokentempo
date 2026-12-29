@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +18,38 @@ WEEK = 7 * DAY
 # weight per response: 10 + 5 + 20 + 0.1 * 100 = 45
 USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100}
 SECRET = "geheimer Auftragstext"
+
+
+DAMAGE_KINDS = ("garbage", "header", "truncated")
+
+
+def damage_history(path: Path, kind: str) -> None:
+    """Make the history unreadable, as a failing disk or an interrupted copy would."""
+    from tokentempo.store import Store
+    path.unlink(missing_ok=True)
+    with closing(Store(path).connect()) as conn, conn:
+        conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                         "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+    raw = path.read_bytes()
+    if kind == "garbage":
+        path.write_bytes(b"not a database " * 1000)
+    elif kind == "header":
+        path.write_bytes(b"\xff" * 100 + raw[100:])
+    elif kind == "truncated":
+        path.write_bytes(raw[:len(raw) // 2])
+    else:
+        raise ValueError(kind)
+
+
+@contextmanager
+def locked_history(path: Path):
+    """Another process holds the history: nobody else may read or write."""
+    with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            yield
+        finally:
+            conn.execute("ROLLBACK")
 
 
 def shaped_week(resets_at: int, end: float, power: float = 1.0):

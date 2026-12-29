@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from . import changes, metering, paths
+from . import changes, metering, ownentries, paths
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS, Forecast, forecast_linear, forecast_week, rhythm, rhythm_from_logs
 from .jsonio import read_json
@@ -57,7 +57,7 @@ def _choose_rhythm(history: List[Tuple[int, float, int]], log_hours: Optional[di
     return own_rhythm
 
 
-def _periods(config: Optional[Config], saved: object) -> metering.Periods:
+def _periods(config: Optional[Config], saved: object, now: float) -> metering.Periods:
     """`effective_periods` from the series file as already loaded."""
     config = config or load_config()
     announced = metering.ANNOUNCED if config.announced_periods else ()
@@ -68,22 +68,26 @@ def _periods(config: Optional[Config], saved: object) -> metering.Periods:
         if not entry["running"] and factor < 1:
             found.append(metering.Period(int(entry["start"] // 3600) * 3600,  # type: ignore[operator]
                                          -int(-entry["end"] // 3600) * 3600, factor))  # type: ignore[operator]
-    return metering.combined(announced, found)
+    own = ownentries.load() or []  # a damaged file counts for nothing; `doctor` says so
+    return metering.combined(
+        announced, found,
+        [metering.Period(e.start, e.end, e.factor) for e in own if e.end is not None and e.factor is not None],
+        [(e.start, e.factor) for e in own if e.end is None and e.factor is not None], now)
 
 
 def effective_periods(config: Optional[Config], now: float) -> metering.Periods:
     """The periods that count, the one place that puts them together.
 
-    The announced list and the finished detected periods in which a percent brought more; the settings
-    switch either off.
+    The announced list and the finished detected periods in which a percent brought more, which the settings
+    switch off, and the user's own entries.
     """
-    return _periods(config, read_json(paths.session_history_file()))
+    return _periods(config, read_json(paths.session_history_file()), now)
 
 
 def current_rhythm(now: float, config: Optional[Config] = None) -> Optional[dict]:
     """Weekly rhythm (heatmap data) without needing a snapshot."""
     history, log_hours = rhythm_inputs(now)
-    return _choose_rhythm(history, log_hours, now, _periods(config, log_hours).converting)
+    return _choose_rhythm(history, log_hours, now, _periods(config, log_hours, now).converting)
 
 
 def build_forecasts(snapshot: Snapshot, now: float, config: Optional[Config] = None
@@ -92,8 +96,13 @@ def build_forecasts(snapshot: Snapshot, now: float, config: Optional[Config] = N
     history, log_hours = rhythm_inputs(now)
     # From the read above, not a second one: this is the statusline's path. current_percent_change still reads
     # the file again.
-    periods, shown = _periods(config, log_hours)
-    week = (forecast_week(active[SEVEN_DAY], history, now, log_hours, read_bench(now, periods), periods, shown)
-            if SEVEN_DAY in active else None)
+    both = _periods(config, log_hours, now)
+    periods = both.converting
+    week = None
+    if SEVEN_DAY in active:
+        window = active[SEVEN_DAY]
+        week = forecast_week(window, history, now, log_hours, read_bench(now, periods), periods, both.shown)
+        week.metering_state = metering.with_own(week.metering_state, week.tariff_now, both, window.starts_at, now,
+                                                now - HISTORY_DAYS * 86400)
     five = forecast_linear(active[FIVE_HOUR], now) if FIVE_HOUR in active else None
     return week, five, _choose_rhythm(history, log_hours, now, periods)

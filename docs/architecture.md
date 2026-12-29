@@ -104,7 +104,7 @@ read first, then one transaction writes, so the statusline does not wait. An err
 
 After the rows are stored, `refresh_changes` writes `session_history.json` from them alone, under `changes.lock`: the
 weighted sum of every hour of the last 12 weeks, with the [detected periods](forecast.md#detected-periods). For these
-it reads the samples and the rows, hands them to `changes.py` and keeps the finished findings in the table `findings`,
+it reads the samples, the rows and your [own entries](forecast.md#own-entries), hands them to `changes.py` and keeps the finished findings in the table `findings`,
 in one transaction before the file is written. If the search fails, the series is written all the same, with the
 periods of the file as it was, and the error is noted. Before the first hour from which on all logs were still there, an
 hour keeps the higher value of the file as it was and the table, and an empty table writes nothing, so an installation
@@ -114,8 +114,8 @@ If this write fails, the stored usage stays and the next run writes the file, al
 ### Forecast
 
 `forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
-common place for all outputs. It also puts together the periods that count (`effective_periods`): the announced list
-and the finished detected periods in which a percent brought more. `benchmark.py` recomputes once a day in the collector, and after a change of the
+common place for all outputs. It also puts together the periods that count (`effective_periods`): the announced list,
+the finished detected periods in which a percent brought more and your own entries from `metering.json`. `benchmark.py` recomputes once a day in the collector, and after a change of the
 converted periods, how accurately each rule would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
 
 ### Displays
@@ -219,6 +219,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
+| `metering.json`, `metering.lock` | your own periods (`metering add`) and the lock for changing them |
 | `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
@@ -266,7 +267,8 @@ Outside the data folder the Mac app creates only:
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `changes.py` | search for periods in which a percent brought more or fewer tokens, the rule for holding on to them, reading them from `session_history.json`; pure functions |
-| `metering.py` | the list of announced periods, how detected ones join it, and the conversion of past weeks to the running week's tariff; pure functions |
+| `metering.py` | the list of announced periods, how detected ones and your own join it, and the conversion of past weeks to the running week's tariff; pure functions |
+| `ownentries.py` | `metering.json`: the one place that reads, checks and writes your own periods |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |
 | `claude_config.py` | the entries of `setup` in files of Claude Code (statusline, hook, MCP server, skill link) and their counterparts in `teardown`; removes only what the install record's `wrote` names; its own module so that no other step can touch these files |
@@ -277,7 +279,7 @@ Outside the data folder the Mac app creates only:
 | `doctor.py` | check the setup (`doctor`): one check function per item, read only; from `~/.claude.json` only the entry `tokentempo` is read |
 | `app.py` | statusline hook, collector, bootstrap, JSON export, setting changes; `reserve` (factor after a use, common to `budget --reserve...` and MCP) |
 
-Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
+Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `metering`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
 
 ## Adding an announced period

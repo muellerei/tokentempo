@@ -14,7 +14,7 @@ from helpers import DAY, WEEK, TempHomeTestCase, response
 
 from test_changes import T0, week_samples
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, metering, paths, usagehours
+from tokentempo import app, costs, metering, ownentries, paths, usagehours
 from tokentempo.config import Config
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
@@ -443,6 +443,18 @@ class ProjectsTests(TempHomeTestCase):
         with mock.patch("tokentempo.metering.ANNOUNCED", (period,)):
             self.assertEqual(self.projects(), {"a": 25, "b": 20})
             self.assertEqual(self.projects(announced_periods=False), {"a": 22.5, "b": 22.5})
+
+    def test_an_own_entry_splits_the_week(self) -> None:
+        self.two_tariffs()
+        ownentries.add(ownentries.Entry(self.START + 20 * HOUR, self.START + 30 * HOUR, 0.5))
+        self.assertEqual(self.projects(), {"a": 25, "b": 20})
+
+    def test_a_finding_that_is_not_reported_still_splits(self) -> None:
+        # A percent brought another amount of tokens there, whether or not the user wants to read about it.
+        self.two_tariffs()
+        self.found(20, 30)
+        ownentries.add(ownentries.Entry(self.START + 20 * HOUR, self.START + 30 * HOUR, None, True))
+        self.assertEqual(self.projects(), {"a": 25, "b": 20})
 
     def test_with_detection_off_a_finding_does_not_split(self) -> None:
         self.two_tariffs()

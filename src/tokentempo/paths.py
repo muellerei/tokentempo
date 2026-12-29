@@ -63,6 +63,16 @@ def changes_lock_file() -> Path:
     return data_dir() / "changes.lock"
 
 
+def metering_file() -> Path:
+    """The user's own periods (JSON, only there after `metering add`)."""
+    return data_dir() / "metering.json"
+
+
+def metering_lock_file() -> Path:
+    """Held while the own periods are changed."""
+    return data_dir() / "metering.lock"
+
+
 def session_history_file() -> Path:
     """Hourly activity rebuilt from Claude Code session logs (cold start)."""
     return data_dir() / "session_history.json"

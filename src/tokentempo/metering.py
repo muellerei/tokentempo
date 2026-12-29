@@ -16,6 +16,10 @@ WEEK_HOURS = 168
 OVER_THRESHOLD = 100.0  # percent: the limit
 # Around an announced period the search is less exact than the list: a shorter overhang is its own error.
 EDGE_SECONDS = 24 * 3600
+# A found period this close to an own one is the same change: the search finds it again across the hours left out.
+NEAR_SECONDS = 24 * 3600
+# How far beyond now a lasting change is written out: as long as the usage per hour is kept.
+LASTING_AHEAD_SECONDS = 400 * 86400
 
 
 class Period(NamedTuple):
@@ -30,12 +34,13 @@ class Source(NamedTuple):
     start: int
     end: int
     factor: float
-    source: str  # "announced" or "detected"
+    source: str  # "announced", "own" or "detected"
 
 
 class Periods(NamedTuple):
     converting: Sequence[Period]  # ascending, without overlap: what the past is converted with
     shown: Sequence[Source]       # by start
+    lasting: Sequence[Tuple[int, float]] = ()  # own changes without an end, as (start, factor)
 
 
 # Only periods that hold for every model and plan without a break; ascending, without overlap.
@@ -59,28 +64,60 @@ def _outside(period: Period, taken: Sequence[Period]) -> List[Period]:
     return parts
 
 
-def combined(announced: Sequence[Period], found: Sequence[Period]) -> Periods:
-    """The announced periods, and the found ones in the hours the list leaves to them."""
+def reaches(start: int, end: int, own: Sequence[Period]) -> bool:
+    """Whether a found period lies over one of the own ones or comes within a day of it."""
+    return any(start <= other.end + NEAR_SECONDS and end >= other.start - NEAR_SECONDS for other in own)
+
+
+def combined(announced: Sequence[Period], found: Sequence[Period], own: Sequence[Period] = (),
+             lasting: Sequence[Tuple[int, float]] = (), now: float = 0) -> Periods:
+    """The announced periods, the found ones in the hours the list leaves to them, and the user's own.
+
+    An own period counts in its hours instead of the list; `lasting` changes, (start, factor), count on top
+    from their start on. A found period next to an own one is left out.
+    """
     taken = list(announced)
     added: List[Period] = []
     for period in sorted(found):
+        if reaches(period.start, period.end, own):
+            continue
         for part in _outside(period, taken):
             edge = (part.start == period.start and any(a.start == part.end for a in announced)
                     or part.end == period.end and any(a.end == part.start for a in announced))
             if not (edge and part.end - part.start < EDGE_SECONDS):
                 added.append(part)
                 taken.append(part)
-    shown = sorted(announced_sources(announced) + [Source(*part, "detected") for part in added])
-    if not added:
+    # One that own periods cover in full counts in no hour, so nothing is said about it.
+    listed = [period for period in announced if _outside(period, sorted(own))]
+    shown = sorted(announced_sources(listed) + [Source(*period, "own") for period in own]
+                   + [Source(*part, "detected") for part in added])
+    if not (added or own or lasting):
         return Periods(announced, shown)
-    converting: List[Period] = []
-    for period in sorted([*announced, *added]):
-        last = converting[-1] if converting else None
-        if last and last.end == period.start and last.factor == period.factor:
-            converting[-1] = last._replace(end=period.end)
+    return Periods(_converting([own, announced, added], lasting, now), shown, tuple(sorted(lasting)))
+
+
+def _converting(layers: Sequence[Sequence[Period]], lasting: Sequence[Tuple[int, float]],
+                now: float) -> Tuple[Period, ...]:
+    """One list without overlap: in every hour the first of `layers` that holds it, times the lasting changes."""
+    week = WEEK_HOURS * 3600
+    ongoing = [Period(start, start + week * max(1, -int(-(now + LASTING_AHEAD_SECONDS - start) // week)), factor)
+               for start, factor in lasting]
+    edges = sorted({edge for periods in (*layers, ongoing) for p in periods for edge in (p.start, p.end)})
+    result: List[Period] = []
+    for start, end in zip(edges, edges[1:]):
+        factor = next((p.factor for periods in layers for p in periods if p.start <= start < p.end), 1.0)
+        for change in ongoing:
+            if change.start <= start < change.end:
+                factor *= change.factor
+        factor = round(factor, 6)  # 10 * 0.1 is one again, and neighbours stay equal
+        if factor == 1:
+            continue
+        last = result[-1] if result else None
+        if last and last.end == start and last.factor == factor:
+            result[-1] = last._replace(end=end)
         else:
-            converting.append(period)
-    return Periods(tuple(converting), shown)
+            result.append(Period(start, end, factor))
+    return tuple(result)
 
 
 def first_hour(start: int) -> int:
@@ -108,6 +145,26 @@ def week_periods(start: int, now: float, periods: Sequence[Source]) -> List[Dict
     return [{**period._asdict(),
              "phase": "upcoming" if now < period.start else "running" if now < period.end else "ended"}
             for period in periods if period.start < end and period.end > begin]
+
+
+def with_own(state: Optional[Dict[str, object]], factor: float, periods: Periods, week_start: int, now: float,
+             since: float) -> Optional[Dict[str, object]]:
+    """The `metering` state of the week with what the user's own entries convert beyond it.
+
+    Added are own periods that ended before the week but after `since`, which still reprice the past, and the
+    lasting changes as `changes`. None as long as there is nothing to say.
+    """
+    begin = first_hour(week_start) * 3600
+    past = [{**period._asdict(), "phase": "ended"} for period in periods.shown
+            if period.source == "own" and since < period.end <= begin and period.factor != 1]
+    changes = [{"start": start, "factor": change} for start, change in periods.lasting
+               if start < begin + WEEK_HOURS * 3600]
+    if state is None:
+        if not (past or changes):
+            return None
+        state = {"factor": factor, "repriced_weeks": 0, "periods": []}
+    shown = sorted(past + state["periods"], key=lambda period: period["start"])  # type: ignore[operator, index]
+    return {**state, "periods": shown, "changes": changes}
 
 
 def rest_rate(start: int, now_h: float, periods: Sequence[Period]) -> float:

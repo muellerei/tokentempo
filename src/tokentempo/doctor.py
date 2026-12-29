@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__, budget, paths
+from . import __version__, budget, ownentries, paths
 from .config import Config, load_config
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl
@@ -36,6 +36,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
     "history": {"ok": OK, "failed": WARNING, "missing": WARNING, "stale": WARNING},
+    "metering": {"ok": OK, "invalid": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
@@ -267,6 +268,11 @@ def check_history(ctx: Context) -> Dict[str, Any]:
     return _result("history", "ok" if current else "stale")
 
 
+def check_metering(ctx: Context) -> Dict[str, Any]:
+    """Can the user's own entries be read? A damaged file counts for nothing, without any other sign."""
+    return _result("metering", "invalid" if ownentries.load() is None else "ok")
+
+
 def _last_log_ts() -> Optional[float]:
     stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
               if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
@@ -289,7 +295,8 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
-                    "retention": check_retention, "history": check_history, "install": check_install}
+                    "retention": check_retention, "history": check_history, "metering": check_metering,
+                    "install": check_install}
 
 
 def _run_check(name: str, ctx: Context) -> Dict[str, Any]:

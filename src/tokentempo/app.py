@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
-from . import (__version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths,
-               usagehours)
+from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, metering,
+               ownentries, paths, usagehours)
 from .config import Config, load_config, parse_float, save_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (build_forecasts, current_rhythm, effective_periods, rhythm_inputs, store)
@@ -887,6 +889,155 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
         lines.append(t("reserve.share", tokens=t.integer(data["typical_week_tokens"]),
                        pct=t.number(data["typical_week_pct"], 1, trim=True)))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- own entries
+
+_GIVEN_TIME = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}(:\d{2}(:\d{2})?)?)?(Z|[+-]\d{2}:\d{2})?")
+
+
+def parse_time(text: str) -> Optional[int]:
+    """A time as given on the command line, rounded to the full hour; None if it is no time.
+
+    Local time unless it names an offset. Of an hour that comes twice the earlier one is meant, one that is
+    skipped moves on by the skipped hour.
+    """
+    if not _GIVEN_TIME.fullmatch(text):
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return int((stamp + 1800) // 3600) * 3600
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _local_time(stamp: int) -> str:
+    """Local time in the form `parse_time` takes, with the offset only where it would name another hour."""
+    text = time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+    if parse_time(text) == stamp:
+        return text
+    offset = time.strftime("%z", time.localtime(stamp))
+    return f"{text}{offset[:3]}:{offset[3:]}"
+
+
+def _span_line(t: Translator, start: int, end: Optional[int], what: str) -> str:
+    if end is None:
+        return t("metering.since", start=_local_time(start), what=what)
+    return t("metering.span", start=_local_time(start), end=_local_time(end), what=what)
+
+
+def _entry_line(t: Translator, entry: ownentries.Entry) -> str:
+    if entry.ignore:
+        what = t("metering.ignore")
+    else:
+        factor = t.number(entry.factor, 2, trim=True)
+        what = t("metering.lasting" if entry.end is None else "metering.factor", factor=factor)
+    return _span_line(t, entry.start, entry.end, what)
+
+
+def _detected_state(entry: Dict[str, Any], periods: metering.Periods, own: Sequence[metering.Period]) -> str:
+    if any(s.source == "detected" and s.start < entry["end"] and entry["start"] < s.end for s in periods.shown):
+        return "counted"
+    if entry["running"]:
+        return "running"
+    if entry["factor"] >= 1:
+        return "dearer"
+    return "own" if metering.reaches(int(entry["start"]), int(entry["end"]), own) else "listed"
+
+
+def metering_text(config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """`metering`: the announced list, the own entries and the detected periods, each with what counts of it."""
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    t = Translator(detect_language(config.language))
+    loaded = ownentries.load()
+    entries = loaded or []
+    own = [metering.Period(e.start, e.end, e.factor) for e in entries if e.end is not None and e.factor is not None]
+    lines = [t("metering.intro"), "", t("metering.announced")]
+    if not config.announced_periods:
+        lines.append(t("metering.off"))
+    else:
+        lines += [_span_line(t, p.start, p.end, t("metering.factor", factor=t.number(p.factor, 2, trim=True)))
+                  for p in metering.ANNOUNCED] or [t("metering.none")]
+        if own:
+            lines.append(t("metering.replaces"))
+    lines += ["", t("metering.own")]
+    if loaded is None:
+        lines.append(t("metering.unreadable"))
+    else:
+        lines += [_entry_line(t, e) for e in entries] or [t("metering.none")]
+    lines += ["", t("metering.detected")]
+    if not config.detected_periods:
+        lines.append(t("metering.off"))
+        return "\n".join(lines)
+    detected = changes.read_detected(read_json(paths.session_history_file()))
+    periods = effective_periods(config, current)
+    shown = changes.visible(detected, [(e.start, e.end) for e in entries if e.ignore and e.end is not None])
+    for entry in detected:
+        what = t("metering.factor", factor=t.number(entry["factor"], 2, trim=True))
+        what += "  " + t(f"metering.state.{_detected_state(entry, periods, own)}")
+        if entry not in shown:
+            what += ", " + t("metering.muted")
+        lines.append(_span_line(t, int(entry["start"]), int(entry["end"]), what))
+    if not detected:
+        lines.append(t("metering.none"))
+    return "\n".join(lines)
+
+
+def metering_add(start: str, end: Optional[str] = None, factor: Optional[str] = None, ignore: bool = False,
+                 config: Optional[Config] = None) -> "tuple[int, str]":
+    """`metering add` as (exit code, output); every refused call leaves the file as it is."""
+    config = config or load_config()
+    begin = parse_time(start)
+    until = None if end is None else parse_time(end)
+    if begin is None or (end is not None and until is None):
+        return _refused(config, "time")
+    number = None
+    if factor is not None:
+        try:
+            number = float(factor.replace(",", "."))
+        except ValueError:
+            return _refused(config, "factor")
+    if not ignore and number is None:
+        return _refused(config, "no_factor")
+    return _change_entries(config, "metering.added",
+                           lambda: ownentries.add(ownentries.Entry(begin, until, number, ignore)))
+
+
+def metering_remove(start: str, config: Optional[Config] = None) -> "tuple[int, str]":
+    config = config or load_config()
+    begin = parse_time(start)
+    if begin is None:
+        return _refused(config, "time")
+    return _change_entries(config, "metering.removed", lambda: ownentries.remove(begin))
+
+
+def _refused(config: Config, reason: str) -> "tuple[int, str]":
+    return 1, Translator(detect_language(config.language))(f"metering.refused.{reason}")
+
+
+def _change_entries(config: Config, done: str, change: Callable[[], ownentries.Entry]) -> "tuple[int, str]":
+    """Change the file, then apply it at once to the findings, the bench and budget.json."""
+    t = Translator(detect_language(config.language))
+    try:
+        entry = change()
+    except ownentries.Refused as exc:
+        return _refused(config, exc.reason)
+    except OSError as exc:
+        return 1, t("metering.failed", error=safe_text(exc))
+    lines = [t(done), _entry_line(t, entry)]
+    now = time.time()
+    if paths.database_file().exists():
+        try:
+            applied = usagehours.refresh_changes(now) == "ok"
+        except Exception as exc:  # noqa: BLE001 - the entry is saved; the next collection applies it
+            print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
+            applied = False
+        if not applied:
+            lines.append(t("metering.later"))
+        _bench_changed_periods(now, config)
+    _update_budget(load_snapshot(), now, config)
+    return 0, "\n".join(lines)
 
 
 # ---------------------------------------------------------------- config

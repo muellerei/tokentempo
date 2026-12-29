@@ -19,7 +19,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import changes, locking, metering, paths, sessionlogs
+from . import changes, locking, metering, ownentries, paths, sessionlogs
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS harvest (
     complete_from INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS findings (start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, factor REAL NOT NULL);
+-- The lasting own entries the findings were computed with.
+CREATE TABLE IF NOT EXISTS finding_basis (start_at INTEGER NOT NULL, factor REAL NOT NULL);
 """
 
 # (hour, cwd, branch, model, sidechain, effort, speed, agent, skill, mcp, entrypoint)
@@ -173,6 +175,10 @@ def _is_behind(conn: sqlite3.Connection, last: int) -> bool:
     """Whether a derived file is older than the usage it is derived from."""
     if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
         return False
+    try:    # own entries changed while the search could not run
+        last = max(last, int(paths.metering_file().stat().st_mtime))
+    except OSError:
+        pass
     for path in (paths.session_history_file(), paths.percent_value_file()):
         saved = read_json(path)
         generated = saved.get("generated_at") if isinstance(saved, dict) else None
@@ -435,7 +441,8 @@ def _write_values(conn: sqlite3.Connection, now: float, detected: List[Dict[str,
     since = _search_since(now)
     store = Store(paths.database_file())
     values = changes.percent_values(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
-                                    _tokens(conn, since), complete, detected, now)
+                                    _tokens(conn, since), complete,
+                                    changes.visible(detected, _muted(ownentries.load() or [])), now)
     write_json_atomic(paths.percent_value_file(), {"generated_at": int(now), **values})
 
 
@@ -443,7 +450,12 @@ def current_percent_change(config: Config, week_start: float, now: float) -> Opt
     if not config.detected_periods:  # the file may not have been written again yet
         return None
     detected = changes.read_detected(read_json(paths.session_history_file()))
-    return changes.percent_change(detected, week_start, now)
+    return changes.percent_change(changes.visible(detected, _muted(ownentries.load() or [])), week_start, now)
+
+
+def _muted(entries: Sequence[ownentries.Entry]) -> List[Tuple[int, int]]:
+    """The spans for which the report of detected periods is switched off."""
+    return [(e.start, e.end) for e in entries if e.ignore and e.end is not None]
 
 
 def current_tokens_per_point(config: Config, reset: float) -> Optional[Dict[str, object]]:
@@ -545,24 +557,45 @@ def _tokens(conn: sqlite3.Connection, since: int) -> List[Tuple[int, Optional[st
 def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
     """Search the stored usage, keep the findings to hold on to and return all that hold now.
 
-    Switched off, nothing is searched and the held findings stay as they are.
+    Switched off, nothing is searched and the held findings stay as they are. With a damaged file of own
+    entries they stay too: what is found without the entries must not be held.
     """
     row = conn.execute("SELECT complete_from FROM harvest").fetchone()
     if row is None or not load_config().detected_periods:
         return []
     since = _search_since(now)
     store = Store(paths.database_file())
+    entries = ownentries.load()
+    readable, entries = entries is not None, entries or []
+    left_out = [(e.start, e.end) for e in entries if e.end is not None]
+    lasting = [(e.start, e.factor) for e in entries if e.end is None and e.factor is not None]
+    own = [metering.Period(e.start, e.end, e.factor) for e in entries if e.end is not None and e.factor is not None]
+    tokens = _tokens(conn, since)
+    now_hour = int(now) // HOUR
     first, gains, spent = changes.measured_hours(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
-                                                 _tokens(conn, since), row[0], now)
-    held = [changes.Finding(start // HOUR, end // HOUR, factor) for start, end, factor in
-            conn.execute("SELECT start_at, end_at, factor FROM findings ORDER BY start_at")]
-    listed, kept = changes.update(first, gains, spent, int(now) // HOUR, held)
-    if kept != held:
+                                                 tokens, row[0], now, excluded=left_out, lasting=lasting)
+    stored = [changes.Finding(start // HOUR, end // HOUR, factor) for start, end, factor in
+              conn.execute("SELECT start_at, end_at, factor FROM findings ORDER BY start_at")]
+    held = stored
+    changed: Set[Tuple[int, float]] = set()
+    if readable:
+        # A lasting entry added or removed changes what was measured from its start on: search that anew.
+        changed = set(conn.execute("SELECT start_at, factor FROM finding_basis")) ^ set(lasting)
+        if changed:
+            earliest = min(start for start, _ in changed)
+            held = [k for k in stored if k.end * HOUR <= earliest]
+    newest_left_out = max((hour + 1 for hour, _, amount in tokens if amount and hour < now_hour
+                           and any(start <= hour * HOUR < end for start, end in left_out)), default=0)
+    listed, kept = changes.update(first, gains, spent, now_hour, held, own=own, muted=_muted(entries),
+                                  newest_left_out=newest_left_out)
+    if readable and (kept != stored or changed):
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("DELETE FROM findings")
             conn.executemany("INSERT INTO findings (start_at, end_at, factor) VALUES (?, ?, ?)",
                              [(k.start * HOUR, k.end * HOUR, k.factor) for k in kept])
+            conn.execute("DELETE FROM finding_basis")
+            conn.executemany("INSERT INTO finding_basis (start_at, factor) VALUES (?, ?)", lasting)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

@@ -671,6 +671,24 @@ class HistoryTests(DoctorTestCase):
         self.assertIn("history", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
 
 
+class MeteringFileTests(DoctorTestCase):
+    def test_a_damaged_file_of_own_entries_is_a_warning(self) -> None:
+        self.assertEqual(self.check("metering")["code"], "ok")
+        paths.metering_file().write_text('{"version": 1, "periods": []}')
+        self.assertEqual(self.check("metering")["code"], "ok")
+        paths.metering_file().write_text("{")
+        result = self.check("metering")
+        self.assertEqual((result["status"], result["code"]), ("warning", "invalid"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("metering.json", text)
+            self.assertNotIn("doctor.metering", text)
+
+
 class ReportTests(DoctorTestCase):
     def test_exit_codes_and_json(self) -> None:
         code, text = app.doctor(as_json=True, home=self.home, now=self.now)

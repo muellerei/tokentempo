@@ -218,7 +218,9 @@ out are:
 - hours in which the 5-hour window was full, since further work then runs on credits
 - a fall of the percent within a week
 
-The [announced periods](#announced-periods) do not go in.
+The [announced periods](#announced-periods) do not go in. Your [own entries](#own-entries) do: the hours of an entry
+with an end, also one that only switches the report off, are left out, and lasting changes are taken out of the percent
+first. A detected period that overlaps a span you switched off is not reported.
 
 **The search** takes the span that best splits the hours into inside and outside, by
 `P_in² / T_in + P_out² / T_out - P² / T` (P percent, T tokens). Its factor is `(P_in / T_in) / (P_out / T_out)`; below
@@ -255,13 +257,38 @@ one and a dearer one are never converted.
 - **The list goes first,** hour by hour; with `announced_periods off` there is none. An edge of less than 24 hours by
   which a detected period reaches beyond an announced one is left out: the search is less exact there than the list.
   What reaches further, for example an extended promotion, is converted.
-- **One list to compute with:** the announced periods and the converted hours of the detected ones, without overlap,
-  neighbors with the same factor joined. `week.metering.periods[]` shows them by source instead, `announced` or
-  `detected`, each with its own factor. A detected period appears there only with the hours it converts.
+- **One list to compute with:** the announced periods, the converted hours of the detected ones and your
+  [own entries](#own-entries), without overlap, neighbors with the same factor joined. `week.metering.periods[]` shows
+  them by source instead, `announced`, `own` or `detected`, each with its own factor. A detected period appears there
+  only with the hours it converts.
 - **Benchmark:** the benchmark file counts for one such list only. The collector computes it again after a collection
   that changed the list.
 
 Why only after the end is in [ADR 0030](adr/0030-detected-periods-are-converted-only-after-they-ended.md).
+
+## Own entries
+
+With `tokentempo metering add` ([command](cli.md#metering-own-entries)) you say yourself how usage counted.
+
+`tariff(hour) = (own entry with an end, else announced period, else finished detected period, else 1) · all lasting entries begun by then`
+
+- **With an end** it is like a promotion: in its hours it counts instead of the list. A factor of 1 says that an
+  announced period did not apply to you. An announced period that own entries cover in full is no longer named.
+- **Without an end** it is a lasting change, of the limit or the plan, and counts on top: after a switch to a plan with
+  a quarter of the limit, `--factor 4` converts the earlier weeks to it.
+- **When it is worth it:** after a switch to a smaller plan. Measured on one user's data, with a quarter of the old
+  limit the forecast was 12 points off instead of 28 in the week of the switch. After a switch to a larger plan an
+  entry helps in the first week only, later it does not or makes things a little worse.
+- **Against detected periods:** a finished period in which a percent brought more that overlaps an entry with a factor
+  and an end, or comes within 24 hours of it, is neither held nor converted, or the search would find your change again
+  across the hours left out. A second real change right next to your entry is therefore not converted either. A lasting
+  entry drops the held periods that end after its start, when it is added and when it is removed, and they are searched
+  again.
+- **Switching a report off** (`--ignore`): no badge, sentence or color for a detected period that overlaps the span.
+  The list, held periods and the forecast stay as they are. `--factor 1` says something else: that no announced period
+  applied there.
+- After a lasting entry no hour of the running tariff is the normal one, so `jump_share.total` of the benchmark is
+  `null`.
 
 ## Band: width by days until the reset
 

@@ -215,18 +215,31 @@ def _same(a: Finding, b: Finding) -> bool:
             and abs(a.factor - b.factor) <= SAME_FACTOR)
 
 
-def update(first: int, gains: Hours, tokens: Hours, now_hour: int, held: Sequence[Finding]
+def update(first: int, gains: Hours, tokens: Hours, now_hour: int, held: Sequence[Finding],
+           own: Sequence[metering.Period] = (), muted: Sequence[Tuple[int, int]] = (), newest_left_out: int = 0
            ) -> Tuple[List[Tuple[Finding, bool]], List[Finding]]:
     """(what holds now as (finding, running), the findings to hold on to) from the hours and those held so far.
 
     A finished period in which a percent brought more is held until its end is older than the window:
     it would otherwise vanish while the weeks it repriced still count. For seven days a clearly different
     result replaces it, and a running one lifts it (it had not ended); after that its hours leave the search.
+
+    `own` are the user's periods with a factor: a finished cheaper period next to one is not held, the search
+    finds that change again across the hours left out. One that overlaps a span in `muted` (seconds, the report
+    is switched off) stays as it is. `newest_left_out` is the hour after the last usage that was left out of
+    `tokens`: without it a period before a long entry would seem to be running.
     """
-    held = [k for k in held if k.end >= now_hour - WINDOW_HOURS]
-    settled = [k for k in held if now_hour - k.end >= SETTLED_HOURS]
-    loose = [k for k in held if now_hour - k.end < SETTLED_HOURS]
-    newest = first + max((i + 1 for i, t in enumerate(tokens) if t), default=0)
+    def mine(f: Finding) -> bool:
+        return metering.reaches(f.start * HOUR, f.end * HOUR, own)
+
+    def fixed(k: Finding) -> bool:
+        return (now_hour - k.end >= SETTLED_HOURS
+                or any(k.start * HOUR < end and start < k.end * HOUR for start, end in muted))
+
+    held = [k for k in held if k.end >= now_hour - WINDOW_HOURS and not mine(k)]
+    settled = [k for k in held if fixed(k)]
+    loose = [k for k in held if not fixed(k)]
+    newest = max(newest_left_out, first + max((i + 1 for i, t in enumerate(tokens) if t), default=0))
     open_gains, open_tokens = list(gains), list(tokens)
     for k in settled:
         for h in range(max(0, k.start - first), min(len(open_gains), k.end - first)):
@@ -240,7 +253,7 @@ def update(first: int, gains: Hours, tokens: Hours, now_hour: int, held: Sequenc
         over = [k for k in loose if _overlap(q, k)]
         if q in running:
             loose = [k for k in loose if k not in over]
-        elif not (len(over) == 1 and _same(over[0], q)):
+        elif not (mine(q) or len(over) == 1 and _same(over[0], q)):
             loose = [k for k in loose if k not in over] + [q]
     held = sorted(settled + loose)
     listed = [(k, False) for k in held] + [(q, True) for q in running]
@@ -267,6 +280,11 @@ def read_detected(saved: object) -> List[Dict[str, object]]:
     return [e for e in entries
             if isinstance(e, dict) and all(_number(e.get(k)) for k in ("start", "end", "factor"))
             and isinstance(e.get("running"), bool) and e["start"] < e["end"] and low <= e["factor"] <= high]
+
+
+def visible(detected: Sequence[Entry], muted: Sequence[Tuple[int, int]]) -> List[Entry]:
+    """Those of `detected` that the user has not switched off: `muted` are (start, end) in epoch seconds."""
+    return [e for e in detected if not any(e["start"] < end and start < e["end"] for start, end in muted)]
 
 
 # ---------------------------------------------------------------- what a percent brought

@@ -68,6 +68,9 @@ tokentempo then computes as if the list were empty. `on` brings them back. The c
 of the other list is ignored right away, and until the next run of the collector that is not waiting, the built-in
 error table applies.
 
+To correct single periods instead of switching all of them off, or to tell tokentempo about a change of your plan, add
+[own entries](forecast.md#own-entries) with `tokentempo metering add`.
+
 Example:
 
 ```bash

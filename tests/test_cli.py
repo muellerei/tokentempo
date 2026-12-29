@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import re
 import sqlite3
 import sys
 import time
@@ -18,11 +20,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import app  # noqa: E402
-from tokentempo import locking, paths, usagehours  # noqa: E402
+from tokentempo import locking, metering, ownentries, paths, usagehours  # noqa: E402
+from tokentempo.jsonio import write_json_atomic  # noqa: E402
 from tokentempo.config import Config, load_config, save_config  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
-COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard", "setup", "teardown")
+COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard", "metering", "setup", "teardown")
 
 
 def run(*argv: str) -> str:
@@ -195,6 +198,165 @@ class ForgetNamesCommandTests(TempHomeTestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
             cli.main(["collect", "--force", "--forget-names"])
         self.assertEqual(raised.exception.code, 2)
+
+
+class MeteringCommandTests(TempHomeTestCase):
+    """`metering`, `metering add`, `metering remove`."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.zone("Europe/Berlin")
+        save_config(Config(language="en"))
+
+    def zone(self, name: str) -> None:
+        old = os.environ.get("TZ")
+
+        def restore() -> None:
+            os.environ.pop("TZ", None) if old is None else os.environ.update(TZ=old)
+            time.tzset()
+
+        os.environ["TZ"] = name
+        time.tzset()
+        self.addCleanup(restore)
+
+    def run_cli(self, *arguments: str) -> "tuple[int, str]":
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["metering", *arguments])
+        return code, out.getvalue()
+
+    def add(self, *arguments: str) -> str:
+        code, text = self.run_cli("add", *arguments)
+        self.assertEqual(code, 0, text)
+        return text
+
+    def stored(self) -> list:
+        return [(e.start, e.end, e.factor, e.ignore) for e in ownentries.load()]
+
+    def test_add_list_and_remove(self) -> None:
+        self.add("--from", "2027-02-03T14:00", "--factor", "4")
+        self.add("--from", "2027-01-05T10:00", "--to", "2027-01-07T10:00", "--factor", "0,5")
+        self.add("--from", "2027-01-08", "--to", "2027-01-09", "--ignore")
+        self.assertEqual(self.stored(), [(1799139600, 1799312400, 0.5, False), (1799362800, 1799449200, None, True),
+                                         (1801659600, None, 4.0, False)])
+        for language, words in (("en", ("Your entries", "lasting", "2027-02-03 14:00", "factor 0.5")),
+                                ("de", ("Eigene Einträge", "dauerhaft", "2027-02-03 14:00", "Faktor 0,5"))):
+            save_config(Config(language=language))
+            code, text = self.run_cli()
+            self.assertEqual(code, 0)
+            for word in words:
+                self.assertIn(word, text)
+            self.assertNotIn("metering.", text.replace("metering.json", ""))
+        code, text = self.run_cli("remove", "--from", "2027-02-03T14:00")
+        self.assertEqual((code, len(self.stored())), (0, 2), text)
+
+    def test_local_time_rounded_to_the_full_hour_or_with_an_offset(self) -> None:
+        for given, expected in (("2027-02-03T14:00", 1801659600), ("2027-02-03 14:29", 1801659600),
+                                ("2027-02-03T13:30", 1801659600), ("2027-02-03T13:00Z", 1801659600),
+                                ("2027-02-03T15:00+02:00", 1801659600), ("2027-02-03T14", 1801659600),
+                                ("2027-10-31T02:00", 1824940800),         # twice: the earlier one
+                                ("2027-10-31T02:00+01:00", 1824944400),
+                                ("2027-03-28T02:00", 1806195600)):        # skipped: 03:00
+            with self.subTest(given=given):
+                paths.metering_file().unlink(missing_ok=True)
+                self.add("--from", given, "--factor", "4")
+                self.assertEqual(self.stored()[0][0], expected)
+        for entry in ("2027-10-31T02:00", "2027-10-31T02:00+01:00"):
+            paths.metering_file().unlink(missing_ok=True)
+            self.add("--from", entry, "--factor", "4")
+            listed = re.search(r"from (\S+ \S+)", self.run_cli()[1]).group(1)
+            self.assertEqual(self.run_cli("remove", "--from", listed)[0], 0, listed)
+
+    def test_every_invalid_call_exits_1_and_leaves_the_file_byte_for_byte(self) -> None:
+        self.add("--from", "2027-02-03T14:00", "--to", "2027-02-05T14:00", "--factor", "4")
+        before = paths.metering_file().read_bytes()
+        later = ("--from", "2027-03-01T00:00")
+        for arguments in (("add", *later, "--factor", "30"), ("add", *later, "--factor", "0"),
+                          ("add", *later, "--factor", "nan"), ("add", *later, "--factor", "four"), ("add", *later),
+                          ("add", *later, "--to", "2027-03-01T00:00", "--factor", "2"),
+                          ("add", *later, "--to", "2027-02-01T00:00", "--factor", "2"),
+                          ("add", "--from", "2027-02-04T00:00", "--to", "2027-02-06T00:00", "--factor", "2"),
+                          ("add", "--from", "2027-02-03T14:00", "--factor", "2"),
+                          ("add", *later, "--ignore"),
+                          ("add", *later, "--to", "2027-03-02T00:00", "--ignore", "--factor", "2"),
+                          ("add", "--from", "tomorrow", "--factor", "2"),
+                          ("add", "--from", "2027-02-30T00:00", "--factor", "2"),
+                          ("add", "--from", "1999-01-01T00:00", "--factor", "2"),
+                          ("add", *later, "--to", "soon", "--factor", "2"),
+                          ("remove", *later), ("remove", "--from", "x")):
+            for language in ("en", "de"):
+                with self.subTest(arguments=arguments, language=language):
+                    save_config(Config(language=language))
+                    code, text = self.run_cli(*arguments)
+                    self.assertEqual(code, 1, text)
+                    self.assertNotIn("metering.refused", text)
+                    self.assertEqual(paths.metering_file().read_bytes(), before)
+
+    def test_a_damaged_file_stops_add_and_remove_and_the_list_says_so(self) -> None:
+        paths.metering_file().write_text("{")
+        for arguments in (("add", "--from", "2027-02-03T14:00", "--factor", "4"),
+                          ("remove", "--from", "2027-02-03T14:00")):
+            code, text = self.run_cli(*arguments)
+            self.assertEqual(code, 1, text)
+            self.assertIn("metering.json", text)
+        self.assertEqual(paths.metering_file().read_text(), "{")
+        code, text = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("metering.json", text)
+
+    def test_the_list_says_where_each_period_comes_from_and_whether_it_counts(self) -> None:
+        hour = 3600
+        now = 1801659600
+        write_json_atomic(paths.session_history_file(), {"detected": [
+            {"start": now - 900 * hour, "end": now - 800 * hour, "factor": .6, "running": False},
+            {"start": now - 700 * hour, "end": now - 600 * hour, "factor": 1.8, "running": False},
+            {"start": now - 500 * hour, "end": now - 400 * hour, "factor": .6, "running": False},
+            {"start": now - 100 * hour, "end": now, "factor": .6, "running": True}]})
+        ownentries.add(ownentries.Entry(now - 500 * hour, now - 490 * hour, 2.0))
+        ownentries.add(ownentries.Entry(now - 100 * hour, now - 90 * hour, None, True))
+        with mock.patch.object(metering, "ANNOUNCED", (metering.Period(now - 2000 * hour, now - 1900 * hour, .5),)):
+            text = self.run_cli()[1]
+            save_config(Config(language="en", announced_periods=False, detected_periods=False))
+            off = self.run_cli()[1]
+        found = [line for line in text.split("Detected periods:")[1].splitlines() if line.startswith("  2")]
+        for line, ending in zip(found, ("counted in the forecast", "a percent brought less, not counted",
+                                        "next to your entry, not counted",
+                                        "running, not counted before it ends, report switched off")):
+            self.assertTrue(line.endswith(ending), line)
+        self.assertEqual(len(found), 4)
+        self.assertEqual(off.count("switched off in the settings"), 2)
+        self.assertNotIn("counted in the forecast", off)
+
+    def test_it_acts_at_once(self) -> None:
+        now = 1_796_071_626
+        app.save_snapshot(Snapshot(now, "statusline", {"seven_day": Window("seven_day", 30, now + 3 * 86400)}), None)
+        usagehours._open().close()
+        start = time.strftime("%Y-%m-%dT%H:00", time.localtime(now - 7200))
+        with mock.patch("time.time", return_value=now), \
+                mock.patch.object(usagehours, "refresh_changes", return_value="ok") as refresh:
+            app._update_budget(app.load_snapshot(), now, Config())
+            self.add("--from", start, "--factor", "4")
+            refresh.assert_called_once_with(now)
+            written = json.loads(paths.budget_file().read_text())["windows"]["week"]["metering"]
+            self.assertEqual(written["factor"], 4.0)
+            self.run_cli("remove", "--from", start)
+            self.assertEqual(refresh.call_count, 2)
+            self.assertIsNone(json.loads(paths.budget_file().read_text())["windows"]["week"]["metering"])
+
+    def test_with_a_busy_lock_it_is_saved_and_says_when_it_takes_effect(self) -> None:
+        usagehours._open().close()
+        with locking.exclusive(paths.changes_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            text = self.add("--from", "2027-02-03T14:00", "--factor", "4")
+        self.assertIn("next collection", text)
+        self.assertEqual(len(self.stored()), 1)
+        with mock.patch.object(usagehours, "refresh_changes", side_effect=sqlite3.OperationalError("locked")):
+            code, text = self.run_cli("remove", "--from", "2027-02-03T14:00")
+        self.assertEqual((code, self.stored()), (0, []))
+        self.assertIn("next collection", text)
+
+    def test_without_a_history_no_database_appears(self) -> None:
+        self.add("--from", "2027-02-03T14:00", "--factor", "4")
+        self.assertFalse(paths.database_file().exists())
 
 
 class GuardStatsCommandTests(TempHomeTestCase):

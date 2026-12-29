@@ -13,6 +13,8 @@ command shows its options with `--help`.
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
 | `bootstrap [--force]` | by hand | reads the session logs now, however far behind, and writes the hourly values of the forecast; `--force` reads all logs again. Prints `collected`, `cached` (already done this hour), `no-session-logs`, `busy` (another run is reading) or `failed` (exit code 1) |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`, `detected_periods`, `collect_names`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise; `detected_periods` takes effect at once and `budget.json` is written again, else the output ends with `(takes effect with the next collection)` |
+| `metering` | by hand | shows the announced periods, your own entries and the detected periods (below) |
+| `metering add --from T [--to T] (--factor F \| --ignore)`, `metering remove --from T` | by hand | adds or removes an [own entry](#metering-own-entries) |
 | `budget --json` | agents, hooks | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
 | `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
@@ -110,14 +112,17 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
 | `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; as Claude reported them, never converted for an [announced period](../GLOSSARY.md#announced-period); `five` empty |
 | `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks, every hour weighted with the tariff it had then, see [announced period](../GLOSSARY.md#announced-period)), same form; only for weeks entirely without measurement, `five` empty |
-| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week and no past week was converted; `week` only |
+| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week, no past week was converted and no [own entry](#metering-own-entries) converts anything; `week` only |
 | `week.metering.factor` | number | how much usage counts in the running hour against normal (0.5: half) |
 | `week.metering.repriced_weeks` | whole number | past measured weeks that were converted to the running week's tariff |
-| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
+| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start, and own entries with an end that ended before it but still convert the past (`phase` `ended`); empty if only past weeks were converted |
 | `week.metering.periods[].start`, `.end` | number | start and end of the period (Unix seconds) |
 | `week.metering.periods[].factor` | number | how much usage counts inside the period |
-| `week.metering.periods[].source` | text | `announced` (the shipped list) or `detected` (a finished [detected period](forecast.md#detected-periods) the forecast converts; only the hours it converts) |
+| `week.metering.periods[].source` | text | `announced` (the shipped list), `own` (an [own entry](#metering-own-entries) with an end) or `detected` (a finished [detected period](forecast.md#detected-periods) the forecast converts; only the hours it converts) |
 | `week.metering.periods[].phase` | text | `upcoming`, `running` or `ended` at the time of the output |
+| `week.metering.changes[]` | list | the [own entries](#metering-own-entries) without an end that hold in the running week or began before it, by start; empty without any |
+| `week.metering.changes[].start` | number | from when on the change holds (Unix seconds, a full hour; can lie later in the running week) |
+| `week.metering.changes[].factor` | number | how much usage counts from then on against before, on top of the periods |
 | `week.percent_change`, `five.percent_change` | object or `null` | a [detected period](forecast.md#detected-periods) to tell about, see [percent change](#percent-change); `week` only, `five` always `null` |
 | `week.percent_change.from` | whole number | start of the period (Unix seconds, a full hour) |
 | `week.percent_change.until` | whole number or `null` | end of the period; `null` while it is `running` |
@@ -256,14 +261,16 @@ With data:
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
 | `accuracy` | mean error of the blend (backtest) in percentage points of the [normal tariff](forecast.md#figures-in-the-normal-tariff), only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
-| `metering` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week and no past week was converted; always `null` in the 5-hour window |
+| `metering` | [announced, detected and own periods](forecast.md#own-entries) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week, no past week was converted and no own entry converts anything; always `null` in the 5-hour window |
 | `metering.factor` | how much usage counts in the running hour against normal (0.5: half) |
 | `metering.repriced_weeks` | past measured weeks that were converted to the running week's tariff |
-| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
+| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted; an own entry with an end stays while it converts the past |
 | `metering.periods[].start`, `.end` | start and end of the period (Unix seconds) |
 | `metering.periods[].factor` | how much usage counts inside the period |
-| `metering.periods[].source` | `announced` or `detected`, as `week.metering.periods[].source` in `json` |
+| `metering.periods[].source` | `announced`, `own` or `detected`, as `week.metering.periods[].source` in `json` |
 | `metering.periods[].phase` | `upcoming`, `running` or `ended` at the time of the computation; without new measurements `budget.json` is recomputed only every 5 minutes, so it can lag that long |
+| `metering.changes[]` | own entries without an end, as `week.metering.changes[]` in `json` |
+| `metering.changes[].start`, `.factor` | from when on the change holds (Unix seconds) and how much usage counts from then on against before |
 | `percent_change` | a [detected period](forecast.md#detected-periods) in which a percent brought more or fewer tokens than usual, as `week.percent_change` in `json`, see [percent change](#percent-change); `null` without one and always in the 5-hour window. A `budget.json` written before this field existed lacks it until it is written again |
 | `percent_change.from` | start of the period (Unix seconds) |
 | `percent_change.until` | end of the period; `null` while it is running |
@@ -661,6 +668,35 @@ Exit code 0 when no line is `failed` (also with `skipped`, `warning` and `kept`)
 
 The wrapper starts the core from the Homebrew origin while its folder exists, otherwise the copy in the data folder; for an origin `clone` it starts only the copy. The field `core_version` in `json` is the version of the core that runs.
 
+## `metering`: own entries
+
+`tokentempo metering` lists, in local time, the announced periods, your own entries and the detected periods. A
+detected period says whether it is counted in the forecast, and if not why. The factor says how much usage counts
+against normal (0.5: half). Exit code 0, also when `metering.json` cannot be read; the list says so then.
+
+`tokentempo metering add --from TIME [--to TIME] --factor F` adds an entry of your own, `--ignore` instead of
+`--factor` only switches off the report of detected periods between the two times. `tokentempo metering remove
+--from TIME` removes the entry that begins at that time. What the entries do is in
+[forecast.md](forecast.md#own-entries).
+
+- **Time:** `2027-02-03T14:00`, the minutes and the time of day may be left out. Local time unless it names an offset
+  (`+01:00`, `Z`). Rounded to the nearest full hour. Of an hour that comes twice at the end of summer time the earlier
+  one is meant (the later one takes its offset), a skipped hour moves on by one.
+- **Factor:** 0.05 to 20, with a point or a comma.
+- **Refused,** with one line of text and exit code 1, the file left as it is: a time that cannot be read or lies
+  outside 2000 to 2099, a factor out of range or missing, an end not after the start, two entries with an end that
+  overlap, a start that another entry has already, `--ignore` without `--to` or together with `--factor`, lasting
+  entries that together would leave 0.05 to 20, no entry with the start to remove, a `metering.json` that cannot be
+  read (it is never written over), and another call changing the entries for more than a second.
+- **At once:** the forecast reads the entry from then on, the search over the stored usage runs again and
+  `budget.json` is written. If the search cannot run now, the output says that it takes the entry into account with the
+  next collection; the entry is saved all the same.
+
+The file `metering.json` in the data folder is
+`{"version": 1, "periods": [{"start": 1801659600, "end": null, "factor": 4.0}]}`, times in Unix seconds and full
+hours; an entry that only switches the report off has `"ignore": true` instead of `factor`. If anything in it is wrong,
+none of its entries counts, and `doctor` warns.
+
 ## `doctor`: checking the setup
 
 Checks whether everything is wired up that the budget for agents needs, and writes nothing (at most it creates, like every command, the empty data folder). Per item it shows ok, warning or
@@ -679,6 +715,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
 | `history` | the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago) |
+| `metering` | `metering.json` is missing or readable and valid | | `invalid`: it cannot be read or something in it is wrong, so none of its entries counts |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 

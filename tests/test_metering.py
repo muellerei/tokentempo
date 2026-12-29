@@ -90,6 +90,71 @@ class CombinedTests(unittest.TestCase):
                          (_span(100, 200, 0.6), _span(200, 250, 0.4)))
 
 
+class OwnEntriesTests(unittest.TestCase):
+    """The user's own periods, joined with the list and what was found."""
+
+    LIST = (_span(1000, 1200),)
+    NOW = 1300 * 3600
+
+    def combined(self, own=(), lasting=(), found=(), listed=None) -> metering.Periods:
+        return metering.combined(self.LIST if listed is None else listed, found, own,
+                                 [(h * 3600, f) for h, f in lasting], self.NOW)
+
+    @staticmethod
+    def shown(periods: metering.Periods) -> list:
+        return [(s.start // 3600, s.end // 3600, s.factor, s.source) for s in periods.shown]
+
+    def test_in_its_hours_an_entry_with_an_end_counts_instead_of_the_list(self) -> None:
+        periods = self.combined(own=(_span(1100, 1300, 4.0),))
+        self.assertEqual(tuple(periods.converting), (_span(1000, 1100), _span(1100, 1300, 4.0)))
+        self.assertEqual(self.shown(periods), [(1000, 1200, 0.5, "announced"), (1100, 1300, 4.0, "own")])
+
+    def test_the_same_data_as_the_list_compute_the_same(self) -> None:
+        self.assertEqual(tuple(self.combined(own=self.LIST, listed=()).converting), self.LIST)
+
+    def test_a_factor_of_one_says_the_announced_period_did_not_apply(self) -> None:
+        periods = self.combined(own=(_span(1000, 1200, 1.0),))
+        self.assertEqual(tuple(periods.converting), ())
+        self.assertEqual(self.shown(periods), [(1000, 1200, 1.0, "own")])
+        periods = self.combined(own=(_span(1050, 1100, 1.0),))
+        self.assertEqual(tuple(periods.converting), (_span(1000, 1050), _span(1100, 1200)))
+
+    def test_a_lasting_one_counts_on_top_and_reaches_400_days_in_whole_weeks(self) -> None:
+        periods = self.combined(lasting=[(1100, 4.0)])
+        end = 1100 + 168 * -(-(1300 + 400 * 24 - 1100) // 168)
+        self.assertEqual(tuple(periods.converting), (_span(1000, 1100), _span(1100, 1200, 2.0), _span(1200, end, 4.0)))
+        self.assertEqual(self.shown(periods), [(1000, 1200, 0.5, "announced")])
+        self.assertEqual(list(periods.lasting), [(1100 * 3600, 4.0)])
+
+    def test_the_end_of_a_lasting_one_does_not_move_every_hour(self) -> None:
+        first = metering.combined((), (), (), [(1100 * 3600, 4.0)], self.NOW)
+        later = metering.combined((), (), (), [(1100 * 3600, 4.0)], self.NOW + 3600)
+        self.assertEqual(first, later)
+
+    def test_a_lasting_one_ahead_of_time_still_has_a_week(self) -> None:
+        start = 1300 + 500 * 24
+        periods = self.combined(lasting=[(start, 2.0)], listed=())
+        self.assertEqual(tuple(periods.converting), (_span(start, start + 168, 2.0),))
+
+    def test_lasting_ones_multiply_and_a_tariff_of_one_is_no_period(self) -> None:
+        periods = self.combined(lasting=[(1000, 2.0)])
+        self.assertEqual(periods.converting[0].start, 1200 * 3600)     # 0.5 * 2 in the announced hours
+        periods = self.combined(lasting=[(500, 10.0), (600, 0.1)], listed=())
+        self.assertEqual(periods.converting[0], _span(500, 600, 10.0))
+        self.assertEqual(metering.tariffs(periods.converting, 599, 3), [10.0, 1.0, 1.0])
+        self.assertEqual(metering.tariff_at(self.NOW + 300 * 86400, periods.converting), 1.0)
+
+    def test_a_find_that_reaches_within_a_day_of_an_own_factor_is_not_converted(self) -> None:
+        own = (_span(500, 600, 4.0),)
+        for found, counts in ((_span(624, 700, 0.6), False), (_span(625, 700, 0.6), True),
+                              (_span(400, 476, 0.6), False), (_span(400, 475, 0.6), True),
+                              (_span(550, 800, 0.6), False), (_span(300, 900, 0.6), False)):
+            with self.subTest(found=found):
+                periods = self.combined(own=own, found=(found,), listed=())
+                self.assertEqual(found in periods.converting, counts)
+                self.assertEqual("detected" in [s.source for s in periods.shown], counts)
+
+
 class WeekPeriodsTests(unittest.TestCase):
     def test_only_periods_that_share_an_hour_with_the_week_touch_it(self) -> None:
         before, first_hour = _half(START, -5, 0) + _half(START, 0, 1)

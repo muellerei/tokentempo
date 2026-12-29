@@ -15,7 +15,7 @@ from unittest import mock
 
 from helpers import DAY, SECRET, TempHomeTestCase, response
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
-from tokentempo import changes, locking, metering, paths, usagehours
+from tokentempo import changes, forecasts, locking, metering, ownentries, paths, usagehours
 from tokentempo.config import Config, save_config
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
@@ -786,6 +786,132 @@ class FindingTests(HarvestTestCase):
         series = json.loads(paths.session_history_file().read_text())
         self.assertEqual((series["generated_at"], series["values"][-2]), (now + HOUR, 45.0))
         self.assertEqual(series["detected"], listed)
+
+
+class OwnEntrySearchTests(HarvestTestCase):
+    """Own entries in the search over the stored usage, and what they do to the held findings."""
+
+    store = FindingTests.store
+    halved = FindingTests.halved
+    detected = FindingTests.detected
+    findings = FindingTests.findings
+    values = FindingTests.values
+
+    def own(self, first_day: float, to_day: "float | None", factor: "float | None" = None,
+            ignore: bool = False) -> None:
+        ownentries.add(ownentries.Entry(T0 + int(first_day * DAY), None if to_day is None else
+                                        T0 + int(to_day * DAY), factor, ignore))
+
+    def converting(self, now: float) -> list:
+        return [(p.start, p.end, p.factor) for p in forecasts.effective_periods(Config(), now).converting]
+
+    def test_the_search_does_not_find_a_period_again_across_an_own_entry(self) -> None:
+        def touching(periods: list) -> list:    # the 14 days; chance findings elsewhere are no matter
+            return [p for p in periods if p[0] < T0 + 42 * DAY and T0 + 28 * DAY < p[1]]
+
+        for seed in SEEDS:
+            now = self.halved(seed)
+            for name, days in (("first seven", (28, 35)), ("middle four", (33, 37)), ("last seven", (35, 42))):
+                with self.subTest(seed=seed, entry=name):
+                    paths.metering_file().unlink(missing_ok=True)
+                    usagehours.refresh_changes(now)
+                    self.assertEqual(len(touching(self.findings())), 1)    # held before the entry comes
+                    self.own(*days, 0.5)
+                    usagehours.refresh_changes(now)
+                    self.assertEqual(touching(self.findings()), [])
+                    listed = [(e["start"], e["end"]) for e in self.detected() if not e["running"] and e["factor"] < 1]
+                    self.assertEqual(touching(listed), [])
+                    self.assertEqual(touching(self.converting(now)),
+                                     [(T0 + days[0] * DAY, T0 + days[1] * DAY, 0.5)])
+            paths.database_file().unlink()
+
+    def test_a_lasting_entry_like_the_running_find_makes_it_vanish(self) -> None:
+        now = self.store(*trajectory(1, 35, lambda d: .5 if d >= 28 else 1.0))
+        usagehours.refresh_changes(now)
+        self.assertEqual([e["running"] for e in self.detected()], [True])
+        self.own(28, None, 0.5)
+        usagehours.refresh_changes(now)
+        self.assertEqual(self.detected(), [])
+
+    def test_a_lasting_entry_drops_the_findings_that_end_after_its_start(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now)
+        ((_, end, _),) = held = self.findings()
+        with mock.patch.object(changes, "search_all", return_value=[]):    # only what is held can be listed
+            ownentries.add(ownentries.Entry(end, None, 2.0))                # begins where the finding ends
+            usagehours.refresh_changes(now)
+            self.assertEqual(self.findings(), held)
+            ownentries.remove(end)
+            for change in (lambda: self.own(30, None, 2.0), lambda: ownentries.remove(T0 + 30 * DAY)):
+                with self.subTest(change=change):
+                    with closing(usagehours._open()) as conn:
+                        conn.execute("DELETE FROM findings")
+                        conn.execute("INSERT INTO findings VALUES (?, ?, ?)", held[0])
+                    change()
+                    usagehours.refresh_changes(now)
+                    self.assertEqual(self.findings(), [])
+                    self.assertEqual(self.detected(), [])
+            with closing(usagehours._open()) as conn:
+                conn.execute("INSERT INTO findings VALUES (?, ?, ?)", held[0])
+            usagehours.refresh_changes(now)                                 # nothing changed any more
+            self.assertEqual(self.findings(), held)
+
+    def test_switched_off_the_findings_stay_until_it_is_on_again(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now)
+        held = self.findings()
+        save_config(Config(detected_periods=False))
+        self.own(30, None, 2.0)
+        usagehours.refresh_changes(now)
+        self.assertEqual(self.findings(), held)
+        save_config(Config())
+        with mock.patch.object(changes, "search_all", return_value=[]):
+            usagehours.refresh_changes(now)
+        self.assertEqual(self.findings(), [])
+
+    def test_a_damaged_file_leaves_the_findings_as_they_are(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now)
+        self.own(1, None, 2.0)
+        usagehours.refresh_changes(now)
+        held = self.findings()
+        paths.metering_file().write_text("{")
+        with mock.patch.object(changes, "update", return_value=([], [])):    # without the entries it finds other things
+            usagehours.refresh_changes(now)
+        self.assertEqual(self.findings(), held)
+
+    def test_an_ignored_finding_stays_held_and_is_not_reported(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now - 3 * DAY)    # younger than seven days: it could still be replaced
+        held, listed = self.findings(), self.detected()
+        before = self.converting(now)
+        self.own(30, 32, ignore=True)
+        usagehours.refresh_changes(now - 3 * DAY)
+        self.assertEqual((self.findings(), self.detected()), (held, listed))
+        self.assertEqual(self.converting(now), before)
+        self.assertEqual({r["changed"] for r in self.values()["weeks"]}, {None})
+        self.assertIsNone(usagehours.current_percent_change(Config(), T0 + 35 * DAY, now - 3 * DAY))
+
+    def test_the_hours_of_an_entry_are_no_part_of_the_search(self) -> None:
+        now = self.store(*trajectory(1, 35, lambda d: .5 if d >= 28 else 1.0))
+        self.own(28, 36, ignore=True)
+        usagehours.refresh_changes(now)
+        self.assertEqual(self.detected(), [])
+
+    def test_a_find_before_an_entry_that_reaches_now_is_not_running(self) -> None:
+        now = self.store(*trajectory(1, 49, lambda d: .5 if 28 <= d < 40 else 1.0))
+        self.own(40, 50, ignore=True)
+        usagehours.refresh_changes(now)
+        self.assertEqual([e["running"] for e in self.detected()], [False])
+
+    def test_an_own_entry_is_made_up_in_the_same_hour(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 10, "one"))
+        self.assertEqual(self.harvest(NOW), "ok")
+        self.assertEqual(self.harvest(NOW + 60), "fresh")
+        ownentries.add(ownentries.Entry(H, None, 2.0))
+        os.utime(paths.metering_file(), (NOW + 90, NOW + 90))
+        self.assertEqual(self.harvest(NOW + 120), "ok")
+        self.assertEqual(self.harvest(NOW + 180), "fresh")
 
 
 if __name__ == "__main__":

@@ -285,6 +285,17 @@ class RuleTests(unittest.TestCase):
         gains, tokens = search.call_args[0]
         self.assertEqual((gains[31:33], gains[131:133], tokens[100]), ([1.0, None], [None, 1.0], None))
 
+    def test_one_whose_report_is_switched_off_stays_as_it_is(self) -> None:
+        a, b, f = self.OLD
+        muted = [((b - 1) * HOUR, (b + 10) * HOUR)]
+        for found in ((a, self.NOW, .5), (a - 100, b, .7)):    # would lift it, would replace it
+            with self.subTest(found=found):
+                with mock.patch("tokentempo.changes.search_all",
+                                return_value=[(x - (self.NOW - 1000), y - (self.NOW - 1000), z) for x, y, z in [found]]):
+                    listed, held = changes.update(self.NOW - 1000, [1.0] * 1000, [1.0] * 1000, self.NOW,
+                                                  [self.OLD], muted=muted)
+                self.assertEqual(([(tuple(k), r) for k, r in listed], held), ([(tuple(self.OLD), False)], [self.OLD]))
+
     def test_dropped_when_its_end_is_older_than_the_window(self) -> None:
         old = Finding(self.NOW - 1800, self.NOW - 1680, .5)
         self.assertEqual(self.update([], [old])[1], [old])

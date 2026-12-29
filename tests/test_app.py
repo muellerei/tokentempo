@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
-from tokentempo import app, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
+from tokentempo import app, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
@@ -867,6 +867,7 @@ class MeteringFieldTests(TempHomeTestCase):
         return [data["week"]["metering"], command["windows"]["week"]["metering"], tool["windows"]["week"]["metering"]]
 
     def assert_metering(self, hour: int, periods: tuple, expected: "dict | None") -> None:
+        expected = None if expected is None else {**expected, "changes": []}    # no own entry here
         for found in self.read(hour, periods):
             self.assertEqual(found, expected)
 
@@ -895,8 +896,8 @@ class MeteringFieldTests(TempHomeTestCase):
                 self.assert_metering(30, periods, None)
 
 
-class DetectedInForecastTests(TempHomeTestCase):
-    """A finished period in which a percent brought more counts like an entry of the announced list."""
+class DetectedCase(TempHomeTestCase):
+    """Three measured weeks, a running one and a series file for the detected periods."""
 
     RESET = MeteringFieldTests.RESET
     START = RESET - WEEK
@@ -928,6 +929,10 @@ class DetectedInForecastTests(TempHomeTestCase):
 
     def listed(self, *periods: tuple):
         return mock.patch.object(metering, "ANNOUNCED", tuple(metering.Period(*p) for p in periods))
+
+
+class DetectedInForecastTests(DetectedCase):
+    """A finished period in which a percent brought more counts like an entry of the announced list."""
 
     def outputs(self, config: "Config | None" = None) -> tuple:
         """The whole forecasts with their rhythm, the whole bench result and the converting periods."""
@@ -1144,7 +1149,7 @@ class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
             app.export_json(now=self.NOW, costs=False)
             announced = json.loads(paths.budget_file().read_text())
             week = announced["windows"]["week"]
-            self.assertEqual(week["metering"], {"factor": 1.0, "repriced_weeks": 1, "periods": []})
+            self.assertEqual(week["metering"], {"factor": 1.0, "repriced_weeks": 1, "periods": [], "changes": []})
             for switch, expected in (("off", None), ("on", week["metering"])):
                 with self.subTest(switch), mock.patch("time.time", return_value=self.NOW + 5):
                     app.set_config("announced_periods", switch)
@@ -1280,6 +1285,114 @@ class PercentFieldTests(TempHomeTestCase):
                 self.assertEqual(written, expected)
 
 
+class OwnEntriesInForecastTests(DetectedCase):
+    """`metering.json` in the forecast and in what `json` says about it."""
+
+    def own(self, start: int, end: "int | None", factor: "float | None" = None, ignore: bool = False) -> None:
+        ownentries.add(ownentries.Entry(start, end, factor, ignore))
+
+    def numbers(self) -> tuple:
+        """Everything the forecast computes, without what it says about the periods."""
+        week, five, rhythm_data = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        week.metering_state = None
+        return week, five, rhythm_data, app.benchmark_data(self.NOW)
+
+    def state(self) -> "dict | None":
+        return forecasts.build_forecasts(app.load_snapshot(), self.NOW)[0].metering_state
+
+    def week(self) -> dict:
+        return strict_json(app.export_json(Config(), self.NOW, costs=False))["week"]
+
+    def test_an_entry_with_the_data_of_the_list_gives_the_same_forecast(self) -> None:
+        nothing = self.numbers()
+        with self.listed((*self.FOUND, 0.5)):
+            announced = self.numbers()
+        self.own(*self.FOUND, 0.5)
+        self.assertEqual(self.numbers(), announced)
+        self.assertNotEqual(announced, nothing)
+
+    def test_over_an_announced_period_only_the_entry_counts(self) -> None:
+        start, end = self.START + 3600, self.START + 100 * 3600
+        with self.listed((start, end, 0.5)):
+            self.own(start, end, 2.0)
+            state = self.state()
+        self.assertEqual(state["factor"], 2.0)
+        self.assertEqual([(p["source"], p["factor"], p["phase"]) for p in state["periods"]], [("own", 2.0, "running")])
+
+    def test_a_lasting_entry_counts_on_top_and_is_named_without_an_end(self) -> None:
+        start, end = self.START + 3600, self.START + 100 * 3600
+        with self.listed((start, end, 0.5)):
+            self.own(start, None, 4.0)
+            week = self.week()
+        self.assertEqual(week["metering"]["factor"], 2.0)
+        self.assertEqual([(p["source"], p["factor"]) for p in week["metering"]["periods"]], [("announced", 0.5)])
+        self.assertEqual(week["metering"]["changes"], [{"start": start, "factor": 4.0}])
+        self.assertEqual(strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]["metering"],
+                         week["metering"])
+
+    def test_it_is_said_without_a_period_in_this_week_as_long_as_it_converts(self) -> None:
+        self.assertIsNone(self.state())
+        past = self.START - 2 * WEEK
+        self.own(past, past + 48 * 3600, 4.0)
+        state = self.state()
+        self.assertEqual(state["periods"], [{"start": past, "end": past + 48 * 3600, "factor": 4.0,
+                                             "source": "own", "phase": "ended"}])
+        self.assertEqual(state["changes"], [])
+        ownentries.remove(past)
+        self.own(past, None, 4.0)
+        state = self.state()
+        self.assertEqual((state["periods"], state["changes"]), ([], [{"start": past, "factor": 4.0}]))
+
+    def test_nothing_is_said_about_what_converts_nothing(self) -> None:
+        long_ago = self.START - 20 * WEEK
+        self.own(long_ago, long_ago + 3600, 4.0)                                  # beyond the history looked at
+        self.own(self.START - WEEK, self.START - WEEK + 3600, 1.0)                # converts nothing
+        self.own(self.START + 2 * WEEK, self.START + 2 * WEEK + 3600, 4.0)        # later than this week
+        self.own(self.START + 3 * WEEK, None, 4.0)
+        self.assertIsNone(self.state())
+
+    def test_a_find_next_to_an_own_entry_is_not_converted(self) -> None:
+        start, end = self.FOUND
+        self.own(end + 24 * 3600, end + 48 * 3600, 4.0)
+        alone = self.numbers()
+        self.detect(self.entry())
+        self.assertEqual(self.numbers(), alone)
+
+    def test_ignoring_a_running_find_takes_the_field_away_at_once_and_changes_no_number(self) -> None:
+        with self.listed((self.START + 3600, self.START + 100 * 3600, 0.5)):
+            self.detect(self.entry(self.START, self.NOW, 0.5, True))
+            before = self.numbers()
+            self.assertEqual(self.week()["percent_change"]["phase"], "running")
+            self.own(self.START, self.NOW + 3600, ignore=True)
+            self.assertIsNone(self.week()["percent_change"])
+            self.assertEqual(self.numbers(), before)
+        self.assertIsNone(strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]["percent_change"])
+
+    def test_ignoring_a_converted_find_keeps_it_converted(self) -> None:
+        self.detect(self.entry(end=self.START + 3600))
+        before = self.numbers()
+        self.assertIsNotNone(self.week()["percent_change"])
+        self.own(self.START - 3600, self.START, ignore=True)
+        self.assertIsNone(self.week()["percent_change"])
+        self.assertEqual(self.numbers(), before)
+
+    def test_a_damaged_file_counts_for_nothing_and_fails_nowhere(self) -> None:
+        app.handle_statusline(statusline_payload(30, self.RESET), Config(), self.NOW)    # the sample it adds
+        nothing = self.numbers()
+        for content in (b"", b"{", b"[" * 100000, b'{"version": 1, "periods": [{"start": NaN}]}',
+                        b'{"version": 1, "periods": [{"start": 1' + b"0" * 5000 + b"}]}"):
+            with self.subTest(content=content[:40]):
+                paths.metering_file().write_bytes(content)
+                paths.benchmark_file().unlink(missing_ok=True)    # `collect` below writes one
+                self.assertEqual(self.numbers(), nothing)
+                self.assertIsNone(self.week()["metering"])
+                self.assertIn("%", app.handle_statusline(statusline_payload(30, self.RESET), Config(), self.NOW))
+                strict_json(app.budget_json(Config(), self.NOW))
+                with mock.patch.object(usagehours, "harvest", return_value="fresh"), \
+                        mock.patch("tokentempo.installer.sync_fallback_copy"):
+                    app.collect(force=True, config=Config(), now=self.NOW)
+
+
 class DetectedPeriodsSwitchTests(TempHomeTestCase):
     """`config detected_periods` acts at once."""
 
@@ -1335,6 +1448,7 @@ class JsonContractTests(TempHomeTestCase):
         own = mock.patch.object(metering, "ANNOUNCED", (metering.Period(hour - 3600, hour + 3600, 0.5),))
         own.start()
         self.own_periods = own
+        ownentries.add(ownentries.Entry(hour - 7200, None, 2.0))    # so that `metering.changes[]` has an entry
         reset = int(self.now + 3 * DAY)
         app.save_snapshot(Snapshot(int(self.now), "statusline", {
             "seven_day": Window("seven_day", 45, reset), "five_hour": Window("five_hour", 22, int(self.now + 7800))},

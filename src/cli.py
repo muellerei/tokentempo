@@ -8,6 +8,9 @@ Subcommands:
   json              print all data as JSON (desktop app)
   bootstrap         read the Claude Code session logs now and write the hourly history
   config KEY VALUE  change a setting
+  metering          announced periods, your own entries and detected periods
+  metering add --from T [--to T] (--factor F | --ignore)   say yourself how usage counted
+  metering remove --from T                                  remove your entry that begins then
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
   costs [--json]    token costs per feature (branch) and per agent role
@@ -95,6 +98,25 @@ def main(argv: "list[str] | None" = None) -> int:
     config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
+    meter = command("metering", "Show the announced periods, your own entries and the detected periods, or change "
+                                "your entries (see docs/forecast.md). Worth it after a switch to a smaller plan: "
+                                "with a quarter of the old limit the forecast of that week was 12 points off "
+                                "instead of 28. After a switch to a larger plan an entry helps in the first week only.")
+    actions = meter.add_subparsers(dest="action", metavar="ACTION")
+    add = actions.add_parser("add", help="add an entry of your own", description=(
+        "Add an entry. With --to it counts in its hours instead of the announced periods; without, it is a lasting "
+        "change (limit, plan) and counts on top. Times are local unless they name an offset "
+        "(2027-02-03T14:00 or 2027-02-03T14:00+01:00) and are rounded to the full hour."))
+    add.add_argument("--from", dest="start", required=True, metavar="TIME", help="start of the entry")
+    add.add_argument("--to", dest="end", default=None, metavar="TIME", help="end; without it the change lasts")
+    add.add_argument("--factor", default=None, metavar="F",
+                     help="how much usage counts against before, 0.05 to 20 (4: four times as much, as with a "
+                          "quarter of the old limit; 1: an announced period did not apply)")
+    add.add_argument("--ignore", action="store_true",
+                     help="only switch off the report of detected periods from --from to --to; the forecast stays")
+    remove = actions.add_parser("remove", help="remove an entry of your own",
+                                description="Remove your entry that begins at TIME.")
+    remove.add_argument("--from", dest="start", required=True, metavar="TIME", help="start of the entry")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md). "
                                "With --reserve or --reserve-like: the week factor after a planned consumption.")
     budget.add_argument("--json", action="store_true",
@@ -183,6 +205,14 @@ def main(argv: "list[str] | None" = None) -> int:
         print(app.export_json(costs=not args.no_costs))
     elif args.command == "config":
         print(app.set_config(args.key, args.value))
+    elif args.command == "metering":
+        if args.action is None:
+            print(app.metering_text())
+            return 0
+        code, text = (app.metering_add(args.start, args.end, args.factor, args.ignore) if args.action == "add"
+                      else app.metering_remove(args.start))
+        print(text)
+        return code
     elif args.command == "budget":
         if args.reserve is None and args.reserve_like is None:
             if args.project is not None or args.days is not None:

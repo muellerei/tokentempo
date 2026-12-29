@@ -200,7 +200,9 @@ months stay comparable.
 Usage can count differently without anyone announcing it. After every collection tokentempo therefore searches the
 last ten weeks for [detected periods](../GLOSSARY.md#detected-period): spans in which one percent of the week limit
 brought clearly more or clearly fewer tokens than in the rest of the time. It says what was measured, never why.
-The result is stored; the forecast and the displays do not read it yet.
+The result is stored and named in `json`, `budget --json` and `budget_status` as
+[`percent_change`](cli.md#percent-change), together with [how many tokens a percent brought](cli.md#tokens-per-point)
+(`json` only). The forecast does not read it.
 
 **What goes in,** hour by hour: the percent gained according to your own measurements, and the tokens from the
 [usage per hour](privacy.md#usage-per-hour), Opus and Fable weighted 1.6, all other models 1. The weight is an
@@ -237,8 +239,11 @@ longer changes, and its hours leave the search. A dearer result never changes it
 visible and shifts the value. A change of models beyond the weight above, or strongly differing weeks, can show as a
 period for a while.
 
+**Running for long:** a period that has been running for more than 28 days is the usual measure: it is no longer named
+as a change, and the usual value is taken from its start on. The limit is set, not measured.
+
 `tokentempo config detected_periods off` switches the detection off: nothing is listed any more, the kept periods stay
-stored and come back with `on`.
+stored and come back with `on`. The values of tokens per point stay, unmarked.
 
 ## Band: width by days until the reset
 

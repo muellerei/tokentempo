@@ -86,6 +86,9 @@ the `initialize` answer.
   cache of the budget state (`budget.json`) in the tokentempo data folder when `budget_status` or `reserve` find it stale.
 - **Errors.** A tool that fails (invalid input, unreadable data file) answers with `isError: true` and a message, and the
   session goes on. An unknown tool name is a protocol error.
+- **Detected periods.** `budget_status` also carries `percent_change` for the week: whether one percent recently
+  brought more or fewer tokens than usual, found in your own data, without a cause
+  ([fields](cli.md#percent-change)).
 - **Announced periods.** `budget_status` says for the week which [announced periods](forecast.md#announced-periods)
   the forecast takes into account (`metering`, fields in [budget --json](cli.md#budget---json-contract-for-agents)), so an
   agent can explain why a forecast changed.

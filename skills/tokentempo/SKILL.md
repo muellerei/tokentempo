@@ -48,6 +48,9 @@ Apply every rule, in this order:
    now against normal (0.5: half), `periods` lists those that touch the running week with `phase` `upcoming`,
    `running` or `ended`, and `repriced_weeks` counts the past weeks converted to the running week's rate. Use it to
    explain why a forecast changed. `null` means no period plays a part.
+10. **`percent_change`** on the week window: in the user's own data, one percent of the limit brought more (`ratio`
+    above 1) or fewer (below 1) tokens than usual, since `from` (`phase` `running`) or until `until` (`ended`). The
+    cause is unknown: do not name one. `null` means nothing stands out.
 
 ## Reading `reserve`
 

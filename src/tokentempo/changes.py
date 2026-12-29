@@ -1,4 +1,5 @@
-"""Finds periods in which a percent of the week limit brought more or fewer tokens than otherwise.
+"""Finds periods in which a percent of the week limit brought more or fewer tokens than otherwise, and says
+how many tokens a percent brought.
 
 Pure functions on hours since the epoch: nothing here reads a file or a database. A finding says what was
 measured, never why.
@@ -7,13 +8,15 @@ measured, never why.
 from __future__ import annotations
 
 import math
-from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+import statistics
+from typing import Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import metering
 from .costs import model_family
-from .forecast import Sample, finished_groups, measured_weeks
+from .forecast import Sample, WeekHistory, finished_groups, measured_weeks
 from .forecasts import HISTORY_DAYS
 from .metering import WEEK_HOURS
+from .store import RESET_TOLERANCE_SECONDS
 
 HOUR = 3600
 WINDOW_HOURS = HISTORY_DAYS * 24  # as far back as the forecast looks
@@ -37,8 +40,18 @@ SETTLED_HOURS = 168     # after this long a finished period no longer changes
 SAME_HOURS = 24         # a new result this close to a held one is the same period ...
 SAME_FACTOR = .05
 FACTOR_RANGE = (0.05, 20.0)
+PERMANENT_HOURS = 28 * 24   # a change that has run longer is the usual measure now (set, not measured)
+
+NOW_POINTS = 10         # fewer points in whole percent say too little about a week ...
+PART_POINTS = 4         # ... except within a detected period, which was found on this many
+VALUE_WEEKS = 8
+COURSE_HOURS = 48       # each value of the course looks this far back ...
+COURSE_STEP = 3         # ... every so many hours ...
+COURSE_POINTS = 4       # ... and needs this many points
+RANGE_VALUES = 20
 
 Hours = List[Optional[float]]
+Entry = Dict[str, object]  # one of `detected`
 
 
 class Finding(NamedTuple):
@@ -51,10 +64,18 @@ def _span(start: float, end: float) -> range:
     return range(int(start // HOUR), -int(-end // HOUR))
 
 
+def _windows(samples: Sequence[Sample], now: float) -> Iterator[Tuple[List[Sample], WeekHistory, int]]:
+    """(samples, week, epoch hour it begins) of every window, the running one too; a later one takes over hours."""
+    # As if a week had passed, so that the running window is among them.
+    later = now + WEEK_HOURS * HOUR
+    for group, week in zip(finished_groups(samples, later), measured_weeks(samples, later)):
+        yield group, week, metering.first_hour(week.resets_at) - WEEK_HOURS
+
+
 def measured_hours(samples: Sequence[Sample], five_hour: Sequence[Sample],
                    tokens: Iterable[Tuple[int, Optional[str], float]], complete_from: int, now: float,
-                   excluded: Sequence[Tuple[int, int]] = (), lasting: Sequence[Tuple[int, float]] = ()
-                   ) -> Tuple[int, Hours, Hours]:
+                   excluded: Sequence[Tuple[int, int]] = (), lasting: Sequence[Tuple[int, float]] = (),
+                   weights: Mapping[str, float] = MODEL_WEIGHT) -> Tuple[int, Hours, Hours]:
     """(first hour, percent gained, tokens) for every hour up to now; None where an hour says nothing.
 
     `tokens` holds (epoch hour, model, weighted tokens). `excluded` are periods in epoch seconds to leave
@@ -62,10 +83,7 @@ def measured_hours(samples: Sequence[Sample], five_hour: Sequence[Sample],
     """
     now_hour = int(now) // HOUR
     gains: Dict[int, float] = {}
-    # As if a week had passed, so that the running window is among them.
-    later = now + WEEK_HOURS * HOUR
-    for group, week in zip(finished_groups(samples, later), measured_weeks(samples, later)):
-        begin = metering.first_hour(week.resets_at) - WEEK_HOURS
+    for group, week, begin in _windows(samples, now):
         for hour in range(begin, begin + WEEK_HOURS):
             gains.pop(hour, None)  # after an early reset the later window says what was used
         # The first measurement holds all that was used before it, at hours nobody knows.
@@ -87,7 +105,7 @@ def measured_hours(samples: Sequence[Sample], five_hour: Sequence[Sample],
     used_tokens: Dict[int, float] = {}
     for hour, model, amount in tokens:
         if hour in kept:
-            used_tokens[hour] = used_tokens.get(hour, 0.0) + amount * MODEL_WEIGHT.get(model_family(model), 1.0)
+            used_tokens[hour] = used_tokens.get(hour, 0.0) + amount * weights.get(model_family(model), 1.0)
     percent: Hours = []
     spent: Hours = []
     first = min(kept)
@@ -236,7 +254,8 @@ def as_detected(listed: Sequence[Tuple[Finding, bool]]) -> List[Dict[str, object
 
 
 def _number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # Bounds instead of isfinite, which raises on an integer too large for a float.
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -1e15 < value < 1e15
 
 
 def read_detected(saved: object) -> List[Dict[str, object]]:
@@ -248,3 +267,163 @@ def read_detected(saved: object) -> List[Dict[str, object]]:
     return [e for e in entries
             if isinstance(e, dict) and all(_number(e.get(k)) for k in ("start", "end", "factor"))
             and isinstance(e.get("running"), bool) and e["start"] < e["end"] and low <= e["factor"] <= high]
+
+
+# ---------------------------------------------------------------- what a percent brought
+
+def _permanent(entry: Entry, now: float) -> bool:
+    return bool(entry["running"]) and now - entry["start"] > PERMANENT_HOURS * HOUR
+
+
+def percent_change(detected: Sequence[Entry], week_start: float, now: float) -> Optional[Dict[str, object]]:
+    """The running period, else the last finished one that reaches into the week from `week_start` on.
+
+    `ratio` is how much more a percent brought, so it is the inverse of the factor.
+    """
+    entries = [e for e in detected if not _permanent(e, now)]
+    running = [e for e in entries if e["running"]]
+    ended = [e for e in entries if not e["running"] and e["end"] > week_start and e["start"] < now]
+    if not running and not ended:
+        return None
+    entry = max(running, key=lambda e: e["start"]) if running else max(ended, key=lambda e: e["end"])
+    return {"from": int(entry["start"]), "until": None if running else int(entry["end"]),
+            "ratio": round(1 / entry["factor"], 3), "phase": "running" if running else "ended"}
+
+
+def _per_point(percent: float, tokens: float, least: float) -> Optional[float]:
+    """Million tokens per point; None under `least` points (rounded, sums of fractions fall just short)."""
+    if round(percent, 6) < least or tokens <= 0:
+        return None
+    return round(tokens / 1e6 / percent, 3)
+
+
+def percent_values(samples: Sequence[Sample], five_hour: Sequence[Sample],
+                   tokens: Sequence[Tuple[int, Optional[str], float]], complete_from: int,
+                   detected: Sequence[Entry], now: float) -> Dict[str, object]:
+    """How many million tokens a point brought: now, usually, per week and over time.
+
+    Without the model weight of the search, so that the numbers fit the tokens shown elsewhere. Always sum by
+    sum over the hours the search looks at.
+    """
+    first, percent, spent = measured_hours(samples, five_hour, tokens, complete_from, now, weights={})
+    opus = measured_hours(samples, five_hour, [t for t in tokens if model_family(t[1]) == "opus"], complete_from,
+                          now, weights={})[2]
+    now_hour = int(now) // HOUR
+    measured = [first + i for i, gain in enumerate(percent) if gain is not None]
+    reset_of: Dict[int, int] = {}
+    for _, week, begin in _windows(samples, now):
+        for hour in range(begin, begin + WEEK_HOURS):
+            reset_of[hour] = week.resets_at
+    current = reset_of.get(now_hour)
+    if current is not None and current <= now:
+        current = None
+
+    permanent = [e for e in detected if _permanent(e, now)]
+    since = int(max(e["start"] for e in permanent) // HOUR) if permanent else None
+    # An hour belongs to one period: the running one, then a kept cheaper one, then a finished dearer one.
+    ranked = sorted((e for e in detected if not _permanent(e, now)),
+                    key=lambda e: (0 if e["running"] else 1 if e["factor"] < 1 else 2, e["start"]))
+    held: Dict[int, Entry] = {}
+    for entry in ranked:
+        for hour in range(max(first, int(entry["start"] // HOUR)), min(now_hour, -int(-entry["end"] // HOUR))):
+            held.setdefault(hour, entry)
+
+    def sums(hours: Sequence[int]) -> Tuple[float, float]:
+        return sum(percent[h - first] for h in hours), sum(spent[h - first] for h in hours)
+
+    by_week: Dict[int, List[int]] = {}
+    for hour in measured:
+        by_week.setdefault(reset_of[hour], []).append(hour)
+    weeks: List[List[Dict[str, object]]] = []
+    for reset, hours in sorted(by_week.items()):
+        if round(sums(hours)[0], 6) < NOW_POINTS:
+            continue
+        parts: Dict[Optional[str], List[int]] = {}  # in the order they start
+        for hour in hours:
+            entry = held.get(hour)
+            changed = None if entry is None else "more" if entry["factor"] < 1 else "less"
+            parts.setdefault(changed, []).append(hour)
+        least = NOW_POINTS if list(parts) == [None] else PART_POINTS
+        rows = []
+        for changed, part in parts.items():
+            points, used = sums(part)
+            value = _per_point(points, used, least)
+            if value is not None:
+                rows.append({"reset": reset, "value": value, "points": round(points, 1),
+                             "tokens": round(used / 1e6, 3),
+                             "opus_share": round(sum(opus[h - first] for h in part) / used, 3),
+                             "changed": changed, "running": reset == current})
+        if rows:
+            weeks.append(rows)
+
+    this_week = by_week.get(current, [])
+    if any(e["running"] for e in ranked):
+        latest = _per_point(*sums([h for h in this_week if h in held and held[h]["running"]]), PART_POINTS)
+    else:
+        latest = _per_point(*sums(this_week), NOW_POINTS)
+
+    course: List[List[Optional[float]]] = []
+    normal: List[float] = []
+    if measured:
+        percent_totals, spent_totals = _totals(percent), _totals(spent)
+        marked = _totals([first + i in held for i in range(len(percent))])
+        for end in range(now_hour - VALUE_WEEKS * WEEK_HOURS, now_hour + 1, COURSE_STEP):
+            low = min(max(end - COURSE_HOURS - first, 0), len(percent))
+            high = min(max(end - first, 0), len(percent))
+            value = _per_point(percent_totals[high] - percent_totals[low], spent_totals[high] - spent_totals[low],
+                               COURSE_POINTS)
+            course.append([end * HOUR, value])
+            if (value is not None and marked[high] == marked[low]
+                    and (since is None or end - COURSE_HOURS >= since)):
+                normal.append(value)
+    usual_range = None
+    if len(normal) >= RANGE_VALUES:
+        tenths = statistics.quantiles(normal, n=10, method="inclusive")
+        usual_range = [round(tenths[0], 3), round(tenths[-1], 3)]
+
+    usual = [h for h in measured if h not in held and (since is None or h >= since)]
+    return {"reset": current, "now": latest, "usual": _per_point(*sums(usual), NOW_POINTS),
+            "weeks": [row for rows in weeks[-VALUE_WEEKS:] for row in rows],
+            "course": course, "usual_range": usual_range}
+
+
+def _amount(value: object) -> bool:
+    return _number(value) and value >= 0
+
+
+def _list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def read_values(saved: object, reset: Optional[float]) -> Optional[Dict[str, object]]:
+    """The valid values of the loaded ``percent_value.json``; anyone may have edited it, and it may be old.
+
+    `reset` is that of the running week: values written for an earlier one are not those of now.
+    """
+    if not isinstance(saved, dict):
+        return None
+
+    def running(stored: object) -> bool:
+        return reset is not None and _number(stored) and abs(stored - reset) <= RESET_TOLERANCE_SECONDS
+
+    weeks = []
+    for row in _list(saved.get("weeks")):
+        if not (isinstance(row, dict) and all(_amount(row.get(k)) for k in ("reset", "value", "points", "tokens"))
+                and row.get("changed") in (None, "more", "less")):
+            continue
+        share = row.get("opus_share")
+        weeks.append({"reset": row["reset"], "value": row["value"], "points": row["points"], "tokens": row["tokens"],
+                      "opus_share": share if _amount(share) and share <= 1 else None,
+                      "changed": row.get("changed"), "running": running(row["reset"])})
+    spread = saved.get("usual_range")
+    if not (isinstance(spread, list) and len(spread) == 2 and all(map(_amount, spread)) and spread[0] <= spread[1]):
+        spread = None
+    return {
+        "now": saved.get("now") if running(saved.get("reset")) and _amount(saved.get("now")) else None,
+        "usual": saved.get("usual") if _amount(saved.get("usual")) else None,
+        "weeks": weeks[-3 * VALUE_WEEKS:],  # a week has up to three entries
+        "course": [[p[0], p[1]] for p in _list(saved.get("course"))
+                   if isinstance(p, list) and len(p) == 2 and _amount(p[0]) and (p[1] is None or _amount(p[1]))
+                   ][-(VALUE_WEEKS * WEEK_HOURS // COURSE_STEP + 1):],
+        "usual_range": spread,
+    }

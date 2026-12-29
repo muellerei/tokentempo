@@ -117,8 +117,64 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.metering.periods[].start`, `.end` | number | start and end of the period (Unix seconds) |
 | `week.metering.periods[].factor` | number | how much usage counts inside the period |
 | `week.metering.periods[].phase` | text | `upcoming`, `running` or `ended` at the time of the output |
+| `week.percent_change`, `five.percent_change` | object or `null` | a [detected period](forecast.md#detected-periods) to tell about, see [percent change](#percent-change); `week` only, `five` always `null` |
+| `week.percent_change.from` | whole number | start of the period (Unix seconds, a full hour) |
+| `week.percent_change.until` | whole number or `null` | end of the period; `null` while it is `running` |
+| `week.percent_change.ratio` | number | how much more a percent brought than in the rest of the time, three decimals: above 1 more, below 1 less (1 divided by the factor of the period; it is adjusted for the mix of models and therefore not the quotient of the values in `tokens_per_point`) |
+| `week.percent_change.phase` | text | `running` or `ended` |
+| `week.tokens_per_point`, `five.tokens_per_point` | object or `null` | how many tokens a percent brought, see [tokens per point](#tokens-per-point); `week` only, `five` always `null` |
+| `week.tokens_per_point.now` | number or `null` | million weighted tokens per point in the running week |
+| `week.tokens_per_point.usual` | number or `null` | the same over the hours of the last ten weeks outside every detected period |
+| `week.tokens_per_point.weeks[]` | list | one entry per week, or per part of a week a detected period touches, oldest first |
+| `week.tokens_per_point.weeks[].reset` | whole number | reset of that week (Unix seconds); the parts of one week share it |
+| `week.tokens_per_point.weeks[].value` | number | million weighted tokens per point |
+| `week.tokens_per_point.weeks[].points` | number | percentage points measured in these hours |
+| `week.tokens_per_point.weeks[].tokens` | number | million weighted tokens in these hours |
+| `week.tokens_per_point.weeks[].opus_share` | number or `null` | share of Opus in these tokens, 0 to 1 |
+| `week.tokens_per_point.weeks[].changed` | text or `null` | `more` or `less` in the hours of a detected period, else `null` |
+| `week.tokens_per_point.weeks[].running` | boolean | the entry belongs to the running week |
+| `week.tokens_per_point.course` | list | pairs `[end, value]`, oldest first: the value over the 48 hours before `end` (Unix seconds) |
+| `week.tokens_per_point.usual_range` | list or `null` | `[low, high]`, the usual spread of the course |
 
 The table names `week.…` and `five.…` in one line; the interface reads both objects the same way.
+
+### Percent change
+
+`percent_change` names the running [detected period](forecast.md#detected-periods), else the last finished one that
+reaches into the running week. It is `null`
+
+- without such a period,
+- once a period has been running for more than 28 days (it is the usual measure then; `usual` and `usual_range` are
+  computed from its start on),
+- while the setting `detected_periods` is off.
+
+It says what was measured, never why.
+
+### Tokens per point
+
+`tokens_per_point` is computed after every collection from the [usage per hour](privacy.md#usage-per-hour) and your own
+measurements of the week limit, and stored; `json` only reads it. Tokens are in millions and weighted as everywhere
+(cache reads count a tenth), without the extra model weight of the search, so more Sonnet raises the value without any
+period. Every value is a sum of tokens divided by the sum of points over the hours the
+[search](forecast.md#detected-periods) looks at, so without fast mode, and only Claude Code counts.
+
+The whole object is `null` before the first collection has written it (and `five.tokens_per_point` always). Inside it:
+
+- `now`: `null` under 10 points in the running week. While a period is running it covers only that period's hours in
+  the week and needs 4 points. Also `null` when the stored values are from a week before the last reset, and without
+  a measurement in the running week.
+- `usual`: `null` under 10 points outside every period.
+- `weeks[]`: at most the last eight weeks. A week under 10 points is left out. A week a period touches has up to three
+  entries (usual, `more`, `less`), each from 4 points, in the order they start; a part under 4 points is left out.
+  Empty without measurements.
+- `course`: every 3 hours over eight weeks, the last `end` is the full hour of the computation; a value is `null` under
+  4 points in its 48 hours, also before your first measurement. Empty without measurements.
+- `usual_range`: the 10th and 90th percentile of the course values whose 48 hours touch no period; `null` under 20 such
+  values.
+
+Where periods overlap, an hour belongs to one of them: the running one, else a finished one that brought more, else one
+that brought less. A period running for more than 28 days marks no entry. With `detected_periods` off the values stay,
+`changed` is `null` everywhere and no week is split.
 
 ### Versioning
 
@@ -170,7 +226,8 @@ With data:
     "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "level": "onpace", "hint": true,
              "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null, "limit_at": null,
              "metering": {"factor": 0.5, "repriced_weeks": 4,
-                          "periods": [{"start": 1795888800, "end": 1796493600, "factor": 0.5, "phase": "running"}]}},
+                          "periods": [{"start": 1795888800, "end": 1796493600, "factor": 0.5, "phase": "running"}]},
+             "percent_change": null},
     "five": null
   }
 }
@@ -203,12 +260,17 @@ With data:
 | `metering.periods[].start`, `.end` | start and end of the period (Unix seconds) |
 | `metering.periods[].factor` | how much usage counts inside the period |
 | `metering.periods[].phase` | `upcoming`, `running` or `ended` at the time of the computation; without new measurements `budget.json` is recomputed only every 5 minutes, so it can lag that long |
+| `percent_change` | a [detected period](forecast.md#detected-periods) in which a percent brought more or fewer tokens than usual, as `week.percent_change` in `json`, see [percent change](#percent-change); `null` without one and always in the 5-hour window. A `budget.json` written before this field existed lacks it until it is written again |
+| `percent_change.from` | start of the period (Unix seconds) |
+| `percent_change.until` | end of the period; `null` while it is running |
+| `percent_change.ratio` | how much more a percent brought than in the rest of the time: above 1 more, below 1 less |
+| `percent_change.phase` | `running` or `ended` |
 | `limit_at` | expected time of the limit (Unix seconds, estimate, source like `limit_at` in `json`); `null` for `early`, for `limited` (limit already reached) and if it would lie after `reset_at` |
 
 `budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`),
-`config announced_periods` when it changes the setting, and the MCP tools `budget_status` and `reserve`, under a file lock and
+`config announced_periods` and `config detected_periods` when they change the setting, and the MCP tools `budget_status` and `reserve`, under a file lock and
 atomically, only if `status`, `tightest`, one of the flags, `level`, `hint`, `used_pct`, `forecast_pct`
-(whole percent) or `metering` changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
+(whole percent), `metering` or `percent_change` changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
 state has changed or the file is older than 5 minutes.
 
 ## `budget --reserve` and `--reserve-like`: factor after a planned use

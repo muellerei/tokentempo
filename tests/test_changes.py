@@ -291,6 +291,223 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(self.update([], [old], self.NOW + 1)[1], [])
 
 
+def flat(*weeks):
+    """Samples and hourly tokens of weeks given as (points, million tokens) per half week, evenly spread."""
+    samples, tokens = [], []
+    for week, halves in enumerate(weeks):
+        start = T0 + week * WEEK
+        samples.append((start, 0.0, start + WEEK))  # measured from the first hour on
+        total = 0.0
+        for h in range(168):
+            points, millions = halves[h // 84]
+            total += points / 84
+            samples.append((start + (h + 1) * HOUR, total, start + WEEK))
+            tokens.append((H0 + week * 168 + h, OPUS, millions / 84 * 1e6))
+    return samples, tokens
+
+
+def found(start: int, end: int, factor: float = .5, running: bool = False) -> dict:
+    """A detected period, in hours since the first one."""
+    return {"start": T0 + start * HOUR, "end": T0 + end * HOUR, "factor": factor, "running": running}
+
+
+def values(weeks, detected=(), before: int = 1, extra=(), five=(), samples=()):
+    stored, tokens = flat(*weeks)
+    now = T0 + len(weeks) * WEEK - before * HOUR
+    stored = [s for s in stored if s[0] <= now] + list(samples)
+    return changes.percent_values(stored, five, tokens + list(extra), T0, list(detected), now)
+
+
+USUAL = ((30, 180), (30, 180))
+HALF_CHANGED = ((30, 180), (15, 180))
+
+
+def column(result, key):
+    return [row[key] for row in result["weeks"]]
+
+
+class PercentValueTests(unittest.TestCase):
+    LAST = 2 * 168 + 84  # the second half of the third week
+
+    def three(self, **kw):
+        return values([USUAL, USUAL, HALF_CHANGED], [found(self.LAST, 3 * 168, running=True)], **kw)
+
+    def test_a_week_is_split_at_a_finding(self) -> None:
+        result = self.three()
+        self.assertEqual(column(result, "value"), [6, 6, 6, 12])
+        self.assertEqual(column(result, "changed"), [None, None, None, "more"])
+        self.assertEqual(column(result, "running"), [False, False, True, True])
+        self.assertEqual((result["usual"], result["now"], result["reset"]), (6, 12, T0 + 3 * WEEK))
+        self.assertEqual(column(result, "opus_share"), [1, 1, 1, 1])
+        self.assertEqual(column(result, "points")[:3], [60, 60, 30])
+        self.assertEqual(column(result, "tokens")[:3], [360, 360, 180])
+
+    def test_tokens_carry_no_model_weight_and_opus_share_is_of_the_tokens(self) -> None:
+        extra = [(H0 + h, SONNET, 360 / 168 * 1e6) for h in range(168)]
+        result = values([USUAL], extra=extra)
+        self.assertEqual(column(result, "value"), [12])
+        self.assertEqual(column(result, "opus_share"), [.5])
+
+    def test_a_dearer_period_is_less(self) -> None:
+        result = values([USUAL, USUAL, ((30, 180), (60, 180))], [found(self.LAST, 3 * 168, 2.0)])
+        self.assertEqual(column(result, "changed")[-2:], [None, "less"])
+
+    def test_a_week_under_ten_points_is_left_out(self) -> None:
+        result = values([USUAL, ((4, 24), (5, 30)), USUAL])
+        self.assertEqual([r - T0 for r in column(result, "reset")], [WEEK, 3 * WEEK])
+
+    def test_a_split_week_under_ten_points_is_left_out_as_a_whole(self) -> None:
+        for points, count in ((4, 0), (6, 2)):
+            with self.subTest(points=points):
+                result = values([((points, 30), (points, 30))], [found(0, 84)], before=0)
+                self.assertEqual(len(result["weeks"]), count)
+
+    def test_a_part_of_a_split_week_needs_four_points(self) -> None:
+        for points, parts in ((4, ["more", None]), (3.9, [None])):
+            with self.subTest(points=points):
+                result = values([((points, 30), (30, 180))], [found(0, 84)], before=0)
+                self.assertEqual(column(result, "changed"), parts)
+
+    def test_eight_weeks_at_most_oldest_first(self) -> None:
+        resets = column(values([USUAL] * 10), "reset")
+        self.assertEqual(resets, [T0 + (k + 1) * WEEK for k in range(2, 10)])
+
+    def test_now_needs_ten_points_without_a_running_finding(self) -> None:
+        self.assertIsNone(values([USUAL, ((9, 54), (0, 0))])["now"])
+        self.assertEqual(values([USUAL, ((11, 66), (0, 0))])["now"], 6)
+
+    def test_now_comes_from_the_running_finding_from_four_points(self) -> None:
+        for points, expected in ((3, None), (5, 12)):
+            with self.subTest(points=points):
+                result = values([USUAL, ((30, 180), (points, points * 12))],
+                                [found(168 + 84, 2 * 168, running=True)])
+                self.assertEqual(result["now"], expected)
+
+    def test_an_hour_belongs_to_one_finding_running_first_then_cheaper_then_dearer(self) -> None:
+        week = [((10, 60), (10, 60))]
+        for detected, changed in (
+                ([found(0, 168, 2.0), found(0, 168, .5)], ["more"]),
+                ([found(0, 168, .5), found(0, 168, 2.0, running=True)], ["less"]),
+                ([found(0, 168, 2.0), found(84, 168, .5)], ["less", "more"])):
+            with self.subTest(detected=detected):
+                self.assertEqual(column(values(week, detected, before=0), "changed"), changed)
+
+    def test_parts_are_in_the_order_they_start(self) -> None:
+        result = values([HALF_CHANGED], [found(0, 84)], before=0)
+        self.assertEqual(column(result, "changed"), ["more", None])
+
+    def test_the_course_has_a_point_every_three_hours_over_48_hours(self) -> None:
+        result = values([USUAL] * 9, before=0)
+        ends = [end for end, _ in result["course"]]
+        self.assertEqual((ends[-1], ends[0]), (T0 + 9 * WEEK, T0 + WEEK))
+        self.assertEqual({b - a for a, b in zip(ends, ends[1:])}, {3 * HOUR})
+        self.assertEqual({v for _, v in result["course"]}, {6})
+
+    def test_the_course_needs_four_points_in_its_48_hours(self) -> None:
+        # 48 hours hold 4 points at 14 points a week, 3.4 at 12.
+        self.assertIsNone(values([((6, 36), (6, 36))], before=0)["course"][-1][1])
+        self.assertEqual(values([((8, 48), (8, 48))], before=0)["course"][-1][1], 6)
+
+    def test_the_usual_range_leaves_out_what_touches_a_finding_and_needs_20_values(self) -> None:
+        result = values([USUAL] * 3 + [((30, 360), (30, 360))], [found(3 * 168, 4 * 168, .5)], before=0)
+        self.assertEqual(result["usual_range"], [6, 6])
+        low, high = values([USUAL] * 3 + [((30, 360), (30, 360))], before=0)["usual_range"]
+        self.assertEqual((low, high), (6, 12))
+
+    def test_the_usual_range_needs_20_values(self) -> None:
+        # At 60 points a week 48 hours hold four points from hour 12 on.
+        for count, expected in ((19, None), (20, [6, 6])):
+            with self.subTest(values=count):
+                samples, tokens = flat(USUAL)
+                now = T0 + (12 + 3 * (count - 1)) * HOUR
+                result = changes.percent_values([s for s in samples if s[0] <= now], (), tokens, T0, [], now)
+                self.assertEqual(len([v for _, v in result["course"] if v is not None]), count)
+                self.assertEqual(result["usual_range"], expected)
+
+    def test_without_a_measured_hour_there_is_nothing(self) -> None:
+        self.assertEqual(changes.percent_values([], (), [], T0, [], T0 + WEEK),
+                         {"reset": None, "now": None, "usual": None, "weeks": [], "course": [], "usual_range": None})
+
+    def test_after_28_days_a_running_finding_is_the_usual(self) -> None:
+        cheap = ((30, 360), (30, 360))
+        # 28 days before the end of ten weeks is the start of the seventh.
+        for before, usual, marked in ((6, 6, True), (5, 12, False)):
+            with self.subTest(weeks_before=before):
+                weeks = [USUAL] * before + [cheap] * (10 - before)
+                result = values(weeks, [found(before * 168, 10 * 168, running=True)])
+                self.assertEqual((result["usual"], result["now"]), (usual, 12))
+                self.assertEqual("more" in column(result, "changed"), marked)
+        self.assertEqual(result["usual_range"], [12, 12])
+
+
+class PercentChangeTests(unittest.TestCase):
+    NOW = T0 + 10 * WEEK
+    BEGIN = NOW - 3 * DAY  # of the running week
+
+    def change(self, *detected):
+        return changes.percent_change(list(detected), self.BEGIN, self.NOW)
+
+    def entry(self, start_days: float, end_days: float, factor: float = .5, running: bool = False) -> dict:
+        return {"start": self.NOW - int(start_days * DAY), "end": self.NOW - int(end_days * DAY), "factor": factor,
+                "running": running}
+
+    def test_the_running_one_has_no_end(self) -> None:
+        self.assertEqual(self.change(self.entry(9, 0, running=True), self.entry(30, 1, 2.0)),
+                         {"from": self.NOW - 9 * DAY, "until": None, "ratio": 2.0, "phase": "running"})
+
+    def test_else_the_last_ended_one_that_touches_the_running_week(self) -> None:
+        self.assertEqual(self.change(self.entry(9, 2), self.entry(2, 1, 1.6)),
+                         {"from": self.NOW - 2 * DAY, "until": self.NOW - DAY, "ratio": .625, "phase": "ended"})
+        self.assertIsNone(self.change(self.entry(9, 3)))
+        self.assertIsNone(self.change())
+
+    def test_not_after_more_than_28_days_of_running(self) -> None:
+        self.assertIsNotNone(self.change(self.entry(28, 0, running=True)))
+        self.assertIsNone(self.change(self.entry(28.1, 0, running=True)))
+        self.assertIsNotNone(self.change(self.entry(40, 1)))  # an ended one may be as long as it was
+
+
+class ReadValuesTests(unittest.TestCase):
+    RESET = T0 + WEEK
+    ROW = {"reset": T0 + WEEK, "value": 6.0, "points": 30, "tokens": 180, "opus_share": .5, "changed": None,
+           "running": True}
+    SAVED = {"reset": T0 + WEEK, "now": 6.0, "usual": 5.0, "weeks": [ROW], "course": [[T0, None], [T0 + 1, 6.0]],
+             "usual_range": [4.0, 7.0]}
+
+    def test_a_good_file_is_passed_on(self) -> None:
+        expected = {k: v for k, v in self.SAVED.items() if k != "reset"}
+        self.assertEqual(changes.read_values(self.SAVED, self.RESET + 60), expected)
+
+    def test_the_week_before_the_reset_is_not_now(self) -> None:
+        for reset in (self.RESET + WEEK, None):
+            with self.subTest(reset=reset):
+                result = changes.read_values(self.SAVED, reset)
+                self.assertIsNone(result["now"])
+                self.assertEqual([r["running"] for r in result["weeks"]], [False])
+                self.assertEqual(result["usual"], 5.0)
+
+    def test_nothing_but_finite_and_well_shaped_values_gets_through(self) -> None:
+        self.assertIsNone(changes.read_values(None, self.RESET))
+        self.assertIsNone(changes.read_values([1], self.RESET))
+        empty = {"now": None, "usual": None, "weeks": [], "course": [], "usual_range": None}
+        self.assertEqual(changes.read_values({}, self.RESET), empty)
+        for bad in (float("nan"), float("inf"), -1.0, "6", True, 10 ** 400, [], {}):
+            with self.subTest(bad=bad if not isinstance(bad, int) else "int"):
+                saved = {"reset": bad, "now": bad, "usual": bad, "usual_range": [bad, 7.0],
+                         "weeks": [dict(self.ROW, value=bad), dict(self.ROW, reset=bad), "x",
+                                   dict(self.ROW, points=bad), dict(self.ROW, tokens=bad),
+                                   dict(self.ROW, changed="up")],
+                         "course": [[bad, 1.0], [T0, bad], [T0], "x"]}
+                self.assertEqual(changes.read_values(saved, self.RESET), empty)
+                (row,) = changes.read_values(dict(self.SAVED, weeks=[dict(self.ROW, opus_share=bad)]),
+                                             self.RESET)["weeks"]
+                self.assertIsNone(row["opus_share"])
+        for key in ("weeks", "course", "usual_range"):
+            with self.subTest(key=key):
+                self.assertEqual(changes.read_values({key: 5}, self.RESET), empty)
+        self.assertIsNone(changes.read_values(dict(self.SAVED, usual_range=[7.0, 4.0]), self.RESET)["usual_range"])
+
+
 class MeasuredTests(unittest.TestCase):
     RESET = T0 + WEEK
     NOW = T0 + 100 * HOUR
@@ -342,7 +559,7 @@ class ReadTests(unittest.TestCase):
         good = {"start": 3600, "end": 7200, "factor": .5, "running": False}
         bad = [{}, "x", None, dict(good, start=7200), dict(good, factor=.049), dict(good, factor=20.1),
                dict(good, factor="0.5"), dict(good, factor=True), dict(good, start=None),
-               dict(good, end=float("inf")), dict(good, start=float("nan")), dict(good, running=1),
+               dict(good, end=float("inf")), dict(good, end=10 ** 400), dict(good, start=float("nan")), dict(good, running=1),
                dict(good, factor=float("nan"))]
         edges = [dict(good, factor=.05), dict(good, factor=20)]
         self.assertEqual(changes.read_detected({"detected": [good, *bad, *edges]}), [good, *edges])

@@ -21,6 +21,7 @@
 |---|---|
 | `state.json` | last state of the limits |
 | `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor); readable by your user only (`0600`) |
+| `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, from the [usage per hour](#usage-per-hour); hours from before all logs were still there may stay from the file as it was before. Also the [detected periods](forecast.md#detected-periods): start, end, factor and whether it is running |
 | `collector.json` | state of the collector (beat, last run, errors, day, announced periods and outcome of the benchmark run) |

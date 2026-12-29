@@ -78,7 +78,8 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     "budget_status": {
         "description": ("Budget state for agents, same JSON as `tokentempo budget --json`: level and factor per "
                         "window (week, five), tightest window, decision_allowed, upgrade_allowed, confidence; "
-                        "`metering` on the week says which announced usage periods the forecast takes into account."),
+                        "`metering` on the week says which announced usage periods the forecast takes into account; "
+                        "`percent_change` whether a percent brought more or fewer tokens than usual, never why."),
         "run": lambda _args: app.budget_json(),
     },
     "rhythm": {

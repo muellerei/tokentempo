@@ -995,6 +995,129 @@ class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
                     self.assertEqual(round(entry["forecast_pct"]), round(week["forecast_pct"]))
 
 
+def percent_files(now: int, reset: int, start_days: float = 2, running: bool = True) -> None:
+    """A detected period in the series file and the values beside it, as `refresh_changes` writes them."""
+    write_json_atomic(paths.session_history_file(), {
+        "generated_at": now, "start_hour": now // 3600 - 48, "values": [1.0] * 48,
+        "detected": [{"start": now - int(start_days * DAY), "end": now, "factor": .5, "running": running}]})
+    write_json_atomic(paths.percent_value_file(), {
+        "generated_at": now, "reset": reset, "now": 12.0, "usual": 6.0,
+        "weeks": [{"reset": reset, "value": 12.0, "points": 15.0, "tokens": 180.0, "opus_share": 1.0,
+                   "changed": "more", "running": True}],
+        "course": [[now - 10800, None], [now, 12.0]], "usual_range": [5.0, 7.0]})
+
+
+def strict_json(text: str) -> dict:
+    def refuse(name: str) -> None:
+        raise AssertionError(f"{name} in the output")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+class PercentFieldTests(TempHomeTestCase):
+    """What `json`, `budget --json` and `budget_status` say about the tokens a percent brings."""
+
+    NOW = 1_796_071_626
+    RESET = NOW + 3 * DAY
+    CHANGE = {"from": NOW - 2 * DAY, "until": None, "ratio": 2.0, "phase": "running"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        app.save_snapshot(Snapshot(self.NOW, "statusline", {
+            "seven_day": Window("seven_day", 30, self.RESET),
+            "five_hour": Window("five_hour", 22, self.NOW + 7800)}), None)
+        percent_files(self.NOW, self.RESET)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def export(self) -> dict:
+        return strict_json(app.export_json(Config(), self.NOW, costs=False))
+
+    def budget(self) -> dict:
+        return strict_json(app.budget_json(Config(), self.NOW))["windows"]
+
+    def test_json_carries_the_values_and_the_change_for_the_week_only(self) -> None:
+        data = self.export()
+        self.assertEqual(data["week"]["percent_change"], self.CHANGE)
+        values = data["week"]["tokens_per_point"]
+        self.assertEqual((values["now"], values["usual"], values["usual_range"]), (12.0, 6.0, [5.0, 7.0]))
+        self.assertEqual(len(values["weeks"]), 1)
+        self.assertEqual((data["five"]["percent_change"], data["five"]["tokens_per_point"]), (None, None))
+
+    def test_budget_and_the_mcp_tool_name_the_change(self) -> None:
+        windows = self.budget()
+        self.assertEqual(windows["week"]["percent_change"], self.CHANGE)
+        self.assertIsNone(windows["five"]["percent_change"])
+        self.assertNotIn("tokens_per_point", windows["week"])
+        tool = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "budget_status"}})
+        self.assertEqual(strict_json(tool["result"]["content"][0]["text"])["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_after_a_reset_now_is_not_the_old_week(self) -> None:
+        percent_files(self.NOW, self.RESET - WEEK, start_days=9, running=False)
+        week = self.export()["week"]
+        self.assertIsNone(week["tokens_per_point"]["now"])
+        self.assertEqual(week["tokens_per_point"]["usual"], 6.0)
+        self.assertEqual([r["running"] for r in week["tokens_per_point"]["weeks"]], [False])
+
+    def test_missing_empty_or_edited_files_give_null_and_never_fail(self) -> None:
+        for text in (None, "", "[]", "{", "[" * 100000,
+                     '{"reset": NaN, "now": Infinity, "weeks": 3, "detected": [{"start": 0, "end": 1e400}]}'):
+            with self.subTest(text=(text or "")[:20]):
+                for path in (paths.percent_value_file(), paths.session_history_file()):
+                    if text is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_text(text)
+                paths.budget_file().unlink(missing_ok=True)
+                if text == "[" * 100000:
+                    paths.session_history_file().unlink()  # the forecast's own reading of it is another matter
+                week = self.export()["week"]
+                self.assertIsNone(week["percent_change"])
+                values = week["tokens_per_point"]
+                self.assertTrue(values is None or (values["now"] is None and values["weeks"] == []), values)
+                self.assertIsNone(self.budget()["week"]["percent_change"])
+
+    def test_switched_off_the_change_goes_at_once_also_when_nothing_could_be_derived(self) -> None:
+        self.budget()
+        usagehours._open().close()
+        with mock.patch.object(usagehours, "refresh_changes", return_value="busy"):
+            app.set_config("detected_periods", "off")
+        week = strict_json(app.export_json(None, self.NOW, costs=False))["week"]
+        self.assertIsNone(week["percent_change"])
+        self.assertEqual([r["changed"] for r in week["tokens_per_point"]["weeks"]], [None])
+        self.assertEqual(week["tokens_per_point"]["usual"], 6.0)
+        self.assertIsNone(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"])
+        app.set_config("detected_periods", "on")
+        self.assertEqual(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_a_new_change_is_written_to_budget_json_within_the_interval(self) -> None:
+        percent_files(self.NOW, self.RESET, start_days=40)  # too long to be a change
+        app._update_budget(app.load_snapshot(), self.NOW, Config())
+        percent_files(self.NOW, self.RESET)
+        app._update_budget(app.load_snapshot(), self.NOW + 60, Config())
+        self.assertEqual(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_collect_writes_budget_json_again_after_it_has_derived_anew(self) -> None:
+        for outcome, expected in (("ok", self.CHANGE), ("fresh", None)):
+            with self.subTest(outcome=outcome):
+                percent_files(self.NOW, self.RESET, start_days=40)
+                paths.budget_file().unlink(missing_ok=True)
+
+                def harvest(*_args: object, **_kw: object) -> str:
+                    percent_files(self.NOW, self.RESET)
+                    return outcome
+
+                with mock.patch.object(usagehours, "harvest", side_effect=harvest), \
+                        mock.patch("tokentempo.installer.sync_fallback_copy"):
+                    app.collect(force=True, config=Config(), now=self.NOW)
+                written = json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"]
+                self.assertEqual(written, expected)
+
+
 class DetectedPeriodsSwitchTests(TempHomeTestCase):
     """`config detected_periods` acts at once."""
 
@@ -1081,10 +1204,11 @@ class JsonContractTests(TempHomeTestCase):
         for k in range(1, 4):
             for ts, used, r in synthetic_week(int(self.now + 3 * DAY) - k * WEEK, 70 + k):
                 store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
+        percent_files(self.NOW, int(self.now + 3 * DAY))
         with_history = self.export()
         self.assertNotIn("source", with_history["rhythm"])
         paths.database_file().unlink()
-        write_json_atomic(paths.session_history_file(), {"start_hour": int(self.now // 3600) - 48, "values": [1.0] * 48})
+        percent_files(self.NOW, int(self.now + 3 * DAY))
         from_logs = self.export()
         self.assertEqual(from_logs["rhythm"]["source"], "logs")
         return [with_history, from_logs]
@@ -1103,6 +1227,16 @@ class JsonContractTests(TempHomeTestCase):
         data = self.exports()
         exported = set().union(*(exported_fields(d, MAPS["json"]) for d in data))
         self.check(exported, documented_fields(doc_section("json", r"^## ")), "`json`")
+
+    def test_the_percent_change_of_budget_json_matches_its_table(self) -> None:
+        percent_files(self.NOW, int(self.now + 3 * DAY))
+        week = json.loads(app.budget_json(Config(), self.now))["windows"]["week"]
+
+        def change(names: "set[str]") -> "set[str]":
+            return {name for name in names if "percent_change" in name}
+
+        self.check(change(exported_fields(week, ())),
+                   change(documented_fields(doc_section("budget --json", r"^## "))), "`budget --json`")
 
     def test_metering_and_the_pace_ratio_match_their_tables(self) -> None:
         def metering_fields(names: "set[str]") -> "set[str]":

@@ -68,6 +68,11 @@ def session_history_file() -> Path:
     return data_dir() / "session_history.json"
 
 
+def percent_value_file() -> Path:
+    """What a percent of the week limit brought, derived from the usage per hour (JSON)."""
+    return data_dir() / "percent_value.json"
+
+
 def pending_drop_file() -> Path:
     """Unconfirmed large drops (possible early resets) waiting for a second reading."""
     return data_dir() / "pending_drop.json"

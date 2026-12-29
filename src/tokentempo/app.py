@@ -350,7 +350,8 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
     except Exception:
         _harvest(current, backlog=not force)
         raise
-    _harvest(current, backlog=not force)
+    if _harvest(current, backlog=not force) == "ok":
+        _update_budget(load_snapshot(), current, config)  # what was just derived, not only the next run
     return outcome
 
 
@@ -557,6 +558,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "past_weeks": [[r, round(v, 1)] for r, v in fc.past_weeks],
         "estimated_weeks": [[r, round(v, 1)] for r, v in fc.estimated_weeks],
         "metering": fc.metering_state,
+        "percent_change": None, "tokens_per_point": None,  # the week only, filled by the caller
     }
 
 
@@ -598,7 +600,9 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
         _update_budget(snapshot, current, config, forecasts=(week, five))
         if week:
             w = snapshot.windows[SEVEN_DAY]
-            result["week"] = _forecast_dict(week, w.resets_at, w.starts_at)
+            result["week"] = {**_forecast_dict(week, w.resets_at, w.starts_at),
+                              "percent_change": usagehours.current_percent_change(config, w.starts_at, current),
+                              "tokens_per_point": usagehours.current_tokens_per_point(config, w.resets_at)}
         if five:
             w = snapshot.windows[FIVE_HOUR]
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)

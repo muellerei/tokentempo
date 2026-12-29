@@ -693,6 +693,55 @@ class FindingTests(HarvestTestCase):
                     usagehours.refresh_changes(self.store(*args))
                     self.assertEqual([e for e in self.detected() if e["running"]], [])
 
+    def values(self) -> dict:
+        return json.loads(paths.percent_value_file().read_text())
+
+    def test_the_values_are_written_with_the_series(self) -> None:
+        now = self.halved()
+        usagehours.refresh_changes(now)
+        saved = self.values()
+        self.assertEqual(saved["generated_at"], int(now))
+        self.assertEqual({r["changed"] for r in saved["weeks"]}, {None, "more"})
+        # Tokens without the model weight: 360 million a week for 60 points, 12 where the tariff was halved.
+        self.assertTrue(5 < saved["usual"] < 7, saved["usual"])
+
+    def test_fast_mode_is_no_part_of_the_values(self) -> None:
+        gains, tokens = trajectory(1, 21)
+        usagehours.refresh_changes(self.store(gains, tokens))
+        plain = self.values()
+        usagehours.refresh_changes(self.store(gains, tokens, fast=tokens))
+        self.assertEqual(self.values()["weeks"], plain["weeks"])
+
+    def test_switched_off_the_values_stay_and_nothing_is_marked_or_split(self) -> None:
+        # Off the week borders, so that the finding splits weeks.
+        now = self.store(*trajectory(1, 49, lambda d: .5 if 31 <= d < 45 else 1.0))
+        usagehours.refresh_changes(now)
+        marked = self.values()
+        save_config(Config(detected_periods=False))
+        usagehours.refresh_changes(now + 60)
+        plain = self.values()
+        self.assertEqual({r["changed"] for r in plain["weeks"]}, {None})
+        resets = [r["reset"] for r in plain["weeks"]]
+        self.assertEqual(len(resets), len(set(resets)))
+        self.assertLess(len(resets), len(marked["weeks"]))
+        self.assertEqual(plain["course"][:-20], marked["course"][:-20])
+
+    def test_values_that_were_not_written_are_made_up_in_the_same_hour(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 10, "one"))
+        self.assertEqual(self.harvest(NOW), "ok")
+        paths.percent_value_file().unlink()
+        self.assertEqual(self.harvest(NOW + 60), "ok")
+        self.assertEqual(self.values()["generated_at"], int(NOW + 60))
+        self.assertEqual(self.harvest(NOW + 120), "fresh")
+
+    def test_a_failing_evaluation_keeps_the_series_and_is_made_up(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 10, "one"))
+        with mock.patch.object(changes, "percent_values", side_effect=ZeroDivisionError("broken values")):
+            self.assertEqual(self.harvest(NOW), "failed")
+        self.assertTrue(paths.session_history_file().exists())
+        self.assertEqual(self.harvest(NOW + 60), "ok")
+        self.assertTrue(paths.percent_value_file().exists())
+
     def test_a_finding_survives_a_run_that_stops_after_the_transaction(self) -> None:
         now = self.halved()
         with mock.patch.object(usagehours, "write_json_atomic", side_effect=OSError("disk full")):

@@ -4,7 +4,7 @@ Claude Code deletes its logs after a while; what is not kept here is missing fro
 Only counters and names are stored, raw and unweighted, never message text, prompts, tool input or session ids.
 The names can be switched off (`collect_names`) and removed again.
 What the forecast reads about the logs (`session_history.json`) is derived from here, with the periods found
-in the stored usage.
+in the stored usage, and what a percent brought (`percent_value.json`).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from . import changes, locking, paths, sessionlogs
-from .config import load_config
+from .config import Config, load_config
 from .forecasts import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY
@@ -161,19 +161,24 @@ def refresh_changes(now: float) -> str:
                 detected = _search(conn, now)
             except Exception as exc:  # noqa: BLE001 - the forecast needs the series whatever the search does
                 failure = exc
-            _write_history(conn, now, detected)
+            written = _write_history(conn, now, detected)
+            if written is not None:
+                _write_values(conn, now, written)
             if failure is not None:
                 raise failure
     return "ok"
 
 
 def _is_behind(conn: sqlite3.Connection, last: int) -> bool:
-    """Whether the series is older than the usage it is derived from."""
+    """Whether a derived file is older than the usage it is derived from."""
     if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
         return False
-    saved = read_json(paths.session_history_file())
-    generated = saved.get("generated_at") if isinstance(saved, dict) else None
-    return not isinstance(generated, (int, float)) or generated < last
+    for path in (paths.session_history_file(), paths.percent_value_file()):
+        saved = read_json(path)
+        generated = saved.get("generated_at") if isinstance(saved, dict) else None
+        if not isinstance(generated, (int, float)) or generated < last:
+            return True
+    return False
 
 
 def _open() -> sqlite3.Connection:
@@ -394,11 +399,12 @@ def _saved_hours(saved: object) -> Dict[int, float]:
         return {}
 
 
-def _write_history(conn: sqlite3.Connection, now: float, detected: Optional[List[Dict[str, object]]]) -> None:
+def _write_history(conn: sqlite3.Connection, now: float,
+                   detected: Optional[List[Dict[str, object]]]) -> Optional[List[Dict[str, object]]]:
     """``session_history.json``: the weighted tokens of every hour of the last weeks, in hours since the epoch,
-    and the detected periods; ``None`` keeps those of the file."""
+    and the detected periods; ``None`` keeps those of the file. Returns the periods written, None without a write."""
     if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
-        return  # an empty table says nothing, an older file still does
+        return None  # an empty table says nothing, an older file still does
     complete = conn.execute("SELECT complete_from FROM harvest").fetchone()[0] // HOUR
     current = int(now) // HOUR
     since = int(now - sessionlogs.HISTORY_WEEKS * 7 * 86400) // HOUR
@@ -412,13 +418,61 @@ def _write_history(conn: sqlite3.Connection, now: float, detected: Optional[List
         hour = stored // HOUR
         values[hour] = max(weighted / 10, values.get(hour, 0.0))
     start = min((hour for hour, value in values.items() if value > 0 and hour <= current), default=current)
+    detected = changes.read_detected(saved if detected is None else {"detected": detected})
     write_json_atomic(paths.session_history_file(), {
         "generated_at": int(now), "start_hour": start,
         "values": [round(values.get(hour, 0.0), 1) for hour in range(start, current + 1)],
-        "detected": changes.read_detected(saved) if detected is None else detected})
+        "detected": detected})
+    return detected
+
+
+# ---------------------------------------------------------------- what a percent brought
+
+def _write_values(conn: sqlite3.Connection, now: float, detected: List[Dict[str, object]]) -> None:
+    complete = conn.execute("SELECT complete_from FROM harvest").fetchone()[0]
+    since = _search_since(now)
+    store = Store(paths.database_file())
+    values = changes.percent_values(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
+                                    _tokens(conn, since), complete, detected, now)
+    write_json_atomic(paths.percent_value_file(), {"generated_at": int(now), **values})
+
+
+def current_percent_change(config: Config, week_start: float, now: float) -> Optional[Dict[str, object]]:
+    if not config.detected_periods:  # the file may not have been written again yet
+        return None
+    detected = changes.read_detected(read_json(paths.session_history_file()))
+    return changes.percent_change(detected, week_start, now)
+
+
+def current_tokens_per_point(config: Config, reset: float) -> Optional[Dict[str, object]]:
+    try:
+        saved = read_json(paths.percent_value_file())
+    except RecursionError:  # deep nesting, which only an edit produces
+        return None
+    values = changes.read_values(saved, reset)
+    if values is not None and not config.detected_periods:
+        for row in values["weeks"]:
+            row["changed"] = None
+    return values
 
 
 # ---------------------------------------------------------------- detected periods
+
+def _search_since(now: float) -> int:
+    # A week more than is searched, so that the oldest week has its first measurement.
+    return int(now - (HISTORY_DAYS + 7) * 86400)
+
+
+def _tokens(conn: sqlite3.Connection, since: int) -> List[Tuple[int, Optional[str], float]]:
+    """(epoch hour, model, weighted tokens) from `since` on, without fast mode.
+
+    Fast mode is paid from credits only: its tokens cost no percent.
+    """
+    return [(hour // HOUR, model, weighted / 10) for hour, model, weighted in conn.execute(
+        f"SELECT hour, (SELECT text FROM names WHERE id = model), SUM({_WEIGHT_SQL}) FROM usage_hours "
+        "WHERE hour >= ? AND COALESCE(speed, -1) NOT IN (SELECT id FROM names WHERE text = 'fast') "
+        "GROUP BY hour, model", (since,))]
+
 
 def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
     """Search the stored usage, keep the findings to hold on to and return all that hold now.
@@ -428,16 +482,10 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
     row = conn.execute("SELECT complete_from FROM harvest").fetchone()
     if row is None or not load_config().detected_periods:
         return []
-    # A week more than is searched, so that the oldest week has its first measurement.
-    since = int(now - (HISTORY_DAYS + 7) * 86400)
+    since = _search_since(now)
     store = Store(paths.database_file())
-    # Fast mode is paid from credits only: its tokens cost no percent.
-    tokens = [(hour // HOUR, model, weighted / 10) for hour, model, weighted in conn.execute(
-        f"SELECT hour, (SELECT text FROM names WHERE id = model), SUM({_WEIGHT_SQL}) FROM usage_hours "
-        "WHERE hour >= ? AND COALESCE(speed, -1) NOT IN (SELECT id FROM names WHERE text = 'fast') "
-        "GROUP BY hour, model", (since,))]
     first, gains, spent = changes.measured_hours(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
-                                                 tokens, row[0], now)
+                                                 _tokens(conn, since), row[0], now)
     held = [changes.Finding(start // HOUR, end // HOUR, factor) for start, end, factor in
             conn.execute("SELECT start_at, end_at, factor FROM findings ORDER BY start_at")]
     listed, kept = changes.update(first, gains, spent, int(now) // HOUR, held)

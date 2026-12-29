@@ -223,7 +223,7 @@ test("switch: picking last week shows both sections of last week, with the real 
   assert.match(html, new RegExp(`Bremse: ${d.guard_stats_previous.starts} Subagent-Starts in der Vorwoche \\(${from} bis ${until}\\)`));
   assert.match(html, new RegExp(`Vorwoche \\(${from} bis ${until}\\): <span class="num">${d.costs_previous.total_weighted.toLocaleString("de-DE")}</span> gewichtete Tokens`));
   assert.match(html, /<button type="button" id="weekPreviousBtn" aria-pressed="true">Vorwoche<\/button>/);
-  assert.doesNotMatch(html, /Seit /);
+  assert.doesNotMatch(html, /Seit [A-Z][a-z] \d/); // the heading of this week, with weekday and time
   assert.equal(p.log.calls.length, 0, "no call to the core");
   p.el("weekCurrentBtn").onclick();
   await p.settle();

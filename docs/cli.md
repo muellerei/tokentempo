@@ -194,8 +194,10 @@ The app starts only these calls, each as one entry of a fixed list in the shell 
 | `collect --force` | query the sources now |
 | `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
 | `config language auto`, `config language de`, `config language en` | set the language of the core, the statusline and the app |
+| `config detected_periods on`, `config detected_periods off` | switch the search for [detected periods](forecast.md#detected-periods) |
+| `config collect_names on`, `config collect_names off` | switch the storing of [names](privacy.md#usage-per-hour) |
 
-Any other argument list, also another value for `language`, is refused by the shell without starting a process.
+Any other argument list, also another value for one of these settings, is refused by the shell without starting a process.
 
 ## `budget --json`: contract for agents
 

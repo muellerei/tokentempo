@@ -16,6 +16,10 @@ const ALLOWED: &[&[&str]] = &[
     &["config", "language", "auto"],
     &["config", "language", "de"],
     &["config", "language", "en"],
+    &["config", "detected_periods", "on"],
+    &["config", "detected_periods", "off"],
+    &["config", "collect_names", "on"],
+    &["config", "collect_names", "off"],
 ];
 
 pub const LIMIT_DEFAULT: Duration = Duration::from_secs(30);
@@ -172,6 +176,19 @@ mod tests {
         }
         let entries = ALLOWED.iter().filter(|a| a.len() == 3 && a[1] == "language").count();
         assert_eq!(entries, 3);
+    }
+
+    #[test]
+    fn switches_of_the_analysis_are_allowed_with_on_and_off_only() {
+        for key in ["detected_periods", "collect_names"] {
+            for value in ["on", "off"] {
+                assert!(allowed(&v(&["config", key, value])), "{key} {value}");
+            }
+            assert!(!allowed(&v(&["config", key])), "{key}");
+            assert!(!allowed(&v(&["config", key, "maybe"])), "{key}");
+            assert!(!allowed(&v(&["config", key, "on", "x"])), "{key}");
+        }
+        assert!(!allowed(&v(&["collect", "--forget-names"])));
     }
 
     #[test]

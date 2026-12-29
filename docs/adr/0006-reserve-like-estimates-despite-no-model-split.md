@@ -10,6 +10,10 @@ A share of the limit is deliberately not given as a measured value. The calibrat
 
 The factor "percent of the limit per week" comes from the calibration of the forecast; without it the result would only be a share of an average week, not of the limit. "Typical" is the median of the reconstructed earlier weeks (up to 8), converted with the same `k` as the hatched earlier weeks of the forecast (measured hours of finished weeks; in the cold start the current week).
 
+## Points per project in `json`
+
+`costs.projects` in `json` shares the points measured in a week out over the projects, by their weighted tokens in the [usage per hour](../privacy.md#usage-per-hour). The measured points stay what they are, and no cost is turned into a measured percentage: each project's figure is an estimate and is marked as one (`estimate: true`), for the reasons above and with the same two gaps. Usage on claude.ai and in the desktop app is spread over all projects, and projects with much Opus tend to come out too low. The week is cut where a percent brought another amount of tokens (a detected period or a converted one), so that the gap does not move points from one time into another. Under 10 measured points there is no figure. `costs --json` and the MCP server do not carry it.
+
 ## Considered Options
 
 **Giving no number at all** until the calibration weights by model was rejected: the estimate is enough for a yes-or-no decision on whether work fits.

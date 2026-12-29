@@ -64,7 +64,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
 | `rhythm.own_days` | number | present only with `"logs"`, see `rhythm`: fields |
 | `guard_stats` | object or `null` | look back at the guard over `window_days` up to now, schema in the section `guard-stats`, plus `since`, `until` and `basis` (see "Field `costs` in `json`"); `null` if the report fails |
-| `costs` | object or `null` | compact cost report over `window_days` up to now, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
+| `costs` | object or `null` | compact cost report over `window_days` up to now, schema and caching under "Field `costs` in `json`", with the estimated points per project in `projects`; `null` also with `--no-costs` |
 | `guard_stats_previous` | object or `null` | the same look back over the week before the current one (`[week.starts_at − 7 d, week.starts_at)`), same fields as `guard_stats`; `null` without `week` (`basis: "last_7_days"`) or if the report fails |
 | `costs_previous` | object or `null` | the same cost report over that previous week, same fields as `costs`; `null` without `week`, if the report fails, and also with `--no-costs` |
 
@@ -342,6 +342,12 @@ one that actually ran according to the transcript, not the requested one.
 | `features_total`, `features_omitted` | number of all feature items and how many are missing because of `limit` |
 | `roles_total`, `roles_omitted` | the same for `roles[]` |
 | `features_omitted_weighted`, `roles_omitted_weighted` | only in `json` (`costs` and `costs_previous`): the weighted tokens (whole number) of the rows left out of `features[]` and `roles[]`, summed over the full list before the cut; `0` if nothing is left out. `costs --json` and the MCP tool `costs` do not carry them |
+| `projects[]` | only in `json` (`costs` and `costs_previous`): points of the weekly limit per project, an estimate, see "Points per project" under "Field `costs` in `json`"; at most 50 entries, descending by `weighted`; `null` without any project name and if the usage per hour cannot be read |
+| `projects[].project` | [project](../GLOSSARY.md#project) of the usage per hour, control and bidi characters replaced by `?`; `null` for the hours stored without a name |
+| `projects[].weighted` | weighted tokens (whole number) of the project stored for the week, fast mode included |
+| `projects[].points` | estimated percentage points of the weekly limit, three decimals; `null` under 10 measured points in the week |
+| `projects[].estimate` | always `true` |
+| `projects_omitted_weighted` | only in `json`: the weighted tokens (whole number) of the projects left out of `projects[]`; `0` if nothing is left out. `costs --json` and the MCP tool `costs` carry neither of the two fields |
 | `features[]` | per project and branch, descending by `weighted` |
 | `features[].project` | working directory of the session (`cwd`), `null` if unknown |
 | `features[].feature` | branch name, `null` for `no_feature` and `no_branch` |
@@ -495,6 +501,19 @@ then lag by up to 15 minutes. If a report fails (histories or cache not readable
 before end), `"costs": null` appears; an invalid current period leaves the previous week as it is. `json --no-costs` does not build or read the reports at all and always gives
 `"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
 hidden and while the costs are off in its settings, because only the window shows the costs. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list).
+
+**Points per project.** `costs.projects` and `costs_previous.projects` do not come from the cost report but from the
+[usage per hour](privacy.md#usage-per-hour) the collector keeps. They are computed at every call that carries the costs,
+are not part of `costs-cache.json`, and lag behind by up to one run of the collector. Their tokens therefore need not add
+up to `total_weighted`. The points of a week are those measured in its hours, as far as the search for
+[detected periods](forecast.md#detected-periods) counts them (the running hour, hours after a full weekly or 5-hour
+limit and hours before all logs were there are left out). Each project gets the share of its weighted tokens in these
+hours, without fast mode. A detected period and every start or end of a period that the forecast converts cut the week,
+and each part is shared out by its own tokens; a part with points but no tokens goes to all in proportion. So the
+points of all projects, the left-out ones too, add up to the points measured. It is an estimate: usage on claude.ai and
+in the desktop app is spread over all projects, and the split does not weigh models, so projects with much Opus tend to
+come out too low ([ADR 0006](adr/0006-reserve-like-estimates-despite-no-model-split.md)). `json --no-costs`
+computes none of it.
 
 ## `guard-stats`: looking back at the guard
 

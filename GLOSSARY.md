@@ -59,7 +59,11 @@ What the tokens of each hour were used for, kept from the session logs for 400 d
 _Avoid_: hourly history, harvest (the run that fills it), session history (that is `session_history.json`)
 
 <a id="project"></a>**project**:
-In the usage per hour, the repository a working directory belongs to: the nearest folder upwards with `.git`, for a worktree its main repository, else the folder itself. The cost report still groups by working directory.
+In the usage per hour, the repository a working directory belongs to: the nearest folder upwards with `.git`, for a worktree its main repository, else the folder itself. The cost report still groups by working directory; its field `projects` in `json` groups by project and estimates for each its **points per project**.
+
+<a id="points-per-project"></a>**points per project**:
+The estimated share of the percentage points measured in a week that falls to one **project**, by its **weighted tokens** (`costs.projects[].points` in `json`). Always an estimate (`estimate`), none under 10 measured points.
+_Avoid_: project usage, cost in percent
 
 ## Forecast
 

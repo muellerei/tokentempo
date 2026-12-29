@@ -567,5 +567,39 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(changes.read_detected(saved), [])
 
 
+class ProjectPointsTests(unittest.TestCase):
+    """The points of a week shared out over the projects, by their tokens in each part of the week."""
+
+    FIRST = H0
+
+    def share(self, gains, tokens, bounds=(), span=None):
+        rows = [(self.FIRST + h, project, amount) for h, project, amount in tokens]
+        return changes.project_points(self.FIRST, gains, rows, span or range(self.FIRST, self.FIRST + len(gains)),
+                                      [self.FIRST + b for b in bounds])
+
+    def test_each_part_of_the_week_is_shared_out_for_itself(self) -> None:
+        gains = [30, 15]
+        tokens = [(0, "a", 120), (0, "b", 60), (1, "a", 60), (1, "b", 120)]
+        self.assertEqual(self.share(gains, tokens, bounds=[1]), {"a": 25, "b": 20})
+        self.assertEqual(self.share(gains, tokens), {"a": 22.5, "b": 22.5})
+
+    def test_under_ten_points_there_is_none(self) -> None:
+        self.assertIsNone(self.share([4, 5], [(0, "a", 1)]))
+        self.assertEqual(self.share([4, 6], [(0, "a", 1)]), {"a": 10})
+
+    def test_only_measured_hours_of_the_week_count(self) -> None:
+        gains = [50, 10, None, 20]
+        tokens = [(0, "before", 9), (1, "a", 1), (2, "unmeasured", 9), (3, "b", 2)]
+        result = self.share(gains, tokens, span=range(self.FIRST + 1, self.FIRST + 4))
+        self.assertEqual(result, {"a": 10, "b": 20})
+
+    def test_points_of_a_part_without_tokens_go_to_all_in_proportion(self) -> None:
+        result = self.share([30, 15], [(0, "a", 2), (0, "b", 1)], bounds=[1])
+        self.assertEqual({k: round(v, 9) for k, v in result.items()}, {"a": 30, "b": 15})
+
+    def test_points_without_any_tokens_are_given_to_nobody(self) -> None:
+        self.assertIsNone(self.share([30, 15], []))
+
+
 if __name__ == "__main__":
     unittest.main()

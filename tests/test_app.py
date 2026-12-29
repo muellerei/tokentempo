@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -1366,6 +1367,11 @@ class JsonContractTests(TempHomeTestCase):
             for ts, used, r in synthetic_week(int(self.now + 3 * DAY) - k * WEEK, 70 + k):
                 store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
         percent_files(self.NOW, int(self.now + 3 * DAY))
+        with closing(usagehours._open()) as conn:  # without rows `costs.projects` would be null
+            conn.execute("INSERT INTO names (text) VALUES ('/work/app')")
+            conn.execute("INSERT INTO usage_hours (hour, project, input_tokens, output_tokens, cache_creation_tokens, "
+                         "cache_read_tokens) VALUES (?, 1, 1, 1, 1, 1)", ((int(self.now - DAY) // 3600) * 3600,))
+            conn.execute("INSERT INTO harvest VALUES (1, ?, ?)", (self.NOW, self.NOW - WEEK))
         with_history = self.export()
         self.assertNotIn("source", with_history["rhythm"])
         paths.database_file().unlink()

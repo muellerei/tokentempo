@@ -19,7 +19,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import changes, locking, paths, sessionlogs
+from . import changes, locking, metering, paths, sessionlogs
 from .config import Config, load_config
 from .forecast import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
@@ -456,6 +456,72 @@ def current_tokens_per_point(config: Config, reset: float) -> Optional[Dict[str,
         for row in values["weeks"]:
             row["changed"] = None
     return values
+
+
+# ---------------------------------------------------------------- points per project
+
+ProjectRow = Tuple[Optional[str], float, Optional[float]]  # (project, weighted tokens, points)
+
+
+def project_usage(spans: Sequence[Optional[Tuple[float, float]]], now: float, periods: Sequence[metering.Period],
+                  config: Config) -> List[Optional[List[ProjectRow]]]:
+    """For every span of a week the weighted tokens and points of each project, the largest first; never raises.
+
+    `weighted` counts everything stored in the span. The points are shared out over the measured hours without
+    fast mode, cut where `periods` or a detected period begins or ends. A span without any project name gives
+    None, as does every span if the history cannot be read.
+    """
+    try:
+        return _project_usage(spans, now, periods, config)
+    except Exception as exc:  # noqa: BLE001 - an estimate on the side must never stop `json`
+        print(f"tokentempo: could not read the usage per project: {safe_text(exc)}", file=sys.stderr)
+        return [None] * len(spans)
+
+
+def _project_usage(spans: Sequence[Optional[Tuple[float, float]]], now: float, periods: Sequence[metering.Period],
+                   config: Config) -> List[Optional[List[ProjectRow]]]:
+    result: List[Optional[List[ProjectRow]]] = [None] * len(spans)
+    path = paths.database_file()
+    if not path.exists():
+        return result
+    hours: List[Optional[range]] = []
+    for span in spans:
+        if span is None:
+            hours.append(None)
+            continue
+        begin = metering.first_hour(int(span[0]))
+        # The running week reaches the running hour, the one before ends where the next begins.
+        end = metering.first_hour(int(span[1])) if span[1] < int(now) else int(now) // HOUR + 1
+        hours.append(range(begin, end))
+    # Read only and with a short wait: the interface is waiting for `json`.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+        row = conn.execute("SELECT complete_from FROM harvest").fetchone()
+        if row is None:
+            return result
+        stored = [None if wanted is None else conn.execute(
+            f"SELECT hour, (SELECT text FROM names WHERE id = project), SUM({_WEIGHT_SQL}), "
+            f"SUM(CASE WHEN COALESCE(speed, -1) IN (SELECT id FROM names WHERE text = 'fast') THEN 0 "
+            f"ELSE {_WEIGHT_SQL} END) FROM usage_hours WHERE hour >= ? AND hour < ? GROUP BY hour, project",
+            (wanted.start * HOUR, wanted.stop * HOUR)).fetchall() for wanted in hours]
+    since = _search_since(now)
+    store = Store(path)
+    first, gains, _ = changes.measured_hours(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since), [],
+                                             row[0], now)
+    bounds = [edge // HOUR for period in periods for edge in (period.start, period.end)]
+    if config.detected_periods:
+        for entry in changes.read_detected(read_json(paths.session_history_file())):
+            bounds += [int(entry["start"] // HOUR), -int(-entry["end"] // HOUR)]  # type: ignore[operator]
+    for i, (wanted, rows) in enumerate(zip(hours, stored)):
+        if wanted is None or all(name is None for _, name, _, _ in rows):
+            continue
+        weighted: Dict[Optional[str], float] = {}
+        for _, name, amount, _ in rows:
+            weighted[name] = weighted.get(name, 0.0) + amount / 10
+        points = changes.project_points(first, gains, [(hour // HOUR, name, slow / 10) for hour, name, _, slow in rows],
+                                        wanted, bounds)
+        result[i] = [(name, amount, None if points is None else points.get(name, 0.0))
+                     for name, amount in sorted(weighted.items(), key=lambda item: (-item[1], str(item[0])))]
+    return result
 
 
 # ---------------------------------------------------------------- detected periods

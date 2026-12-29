@@ -110,7 +110,7 @@ class JsonCommandTests(TempHomeTestCase):
         with mock.patch("tokentempo.app.costs_detail", return_value=({"x": 1}, None)) as spy:
             data = json.loads(run("json"))
         self.assertEqual(spy.call_count, 1)
-        self.assertEqual(data["costs"], {"x": 1})
+        self.assertEqual(data["costs"]["x"], 1)
 
     def test_an_unknown_entry_in_config_is_ignored(self) -> None:
         removed = "removed_setting"
@@ -120,7 +120,7 @@ class JsonCommandTests(TempHomeTestCase):
         with mock.patch("tokentempo.app.costs_detail", return_value=({"x": 1}, None)) as spy:
             data = json.loads(run("json"))
         self.assertEqual(spy.call_count, 1)
-        self.assertEqual(data["costs"], {"x": 1})
+        self.assertEqual(data["costs"]["x"], 1)
 
     def test_config_refuses_an_unknown_setting(self) -> None:
         with self.assertRaises(SystemExit) as raised:

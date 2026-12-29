@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from bisect import bisect_right
 from typing import Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import metering
@@ -384,6 +385,40 @@ def percent_values(samples: Sequence[Sample], five_hour: Sequence[Sample],
     return {"reset": current, "now": latest, "usual": _per_point(*sums(usual), NOW_POINTS),
             "weeks": [row for rows in weeks[-VALUE_WEEKS:] for row in rows],
             "course": course, "usual_range": usual_range}
+
+
+def project_points(first: int, gains: Hours, tokens: Iterable[Tuple[int, Optional[str], float]], span: range,
+                   bounds: Sequence[int]) -> Optional[Dict[Optional[str], float]]:
+    """The points measured in the hours of `span`, shared out over the projects; None under `NOW_POINTS`.
+
+    `gains` are the hours of `measured_hours` from `first` on, `tokens` holds (epoch hour, project, weighted
+    tokens). The hours in `bounds` cut the span where a percent brought another amount of tokens: each part is
+    shared out by its own tokens. Points of a part without tokens go to all in proportion, so that the sum
+    stays that of the points measured.
+    """
+    measured = {first + i: gain for i, gain in enumerate(gains) if gain is not None and first + i in span}
+    total = sum(measured.values())
+    if round(total, 6) < NOW_POINTS:
+        return None
+    cuts = sorted(bounds)
+    points: Dict[int, float] = {}
+    for hour, gain in measured.items():
+        part = bisect_right(cuts, hour)
+        points[part] = points.get(part, 0.0) + gain
+    parts: Dict[int, Dict[Optional[str], float]] = {}
+    for hour, project, amount in tokens:
+        if hour in measured:
+            found = parts.setdefault(bisect_right(cuts, hour), {})
+            found[project] = found.get(project, 0.0) + amount
+    shares: Dict[Optional[str], float] = {}
+    for part, found in parts.items():
+        used = sum(found.values())
+        for project, amount in found.items():
+            shares[project] = shares.get(project, 0.0) + (points[part] * amount / used if used > 0 else 0.0)
+    given = sum(shares.values())
+    if given <= 0:
+        return None
+    return {project: share * total / given for project, share in shares.items()}
 
 
 def _amount(value: object) -> bool:

@@ -83,6 +83,10 @@ off first. Names remain elsewhere: in the session logs of Claude Code, in `costs
 
 `tokentempo teardown --purge` deletes all of it with the data folder.
 
+`tokentempo json` reads the project names and their sums from it for `costs.projects` and `costs_previous.projects`
+([points per project](cli.md#field-costs-in-json)), with control and bidi characters in a name replaced; `costs --json`
+and the MCP server do not carry them.
+
 ## Files of the Mac app
 
 | Place | Contents |

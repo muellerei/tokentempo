@@ -524,6 +524,25 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
     return (current["data"] if current else None), (previous["data"] if previous else None)
 
 
+def _add_projects(reports: "tuple", spans: "tuple", now: float, config: Config) -> None:
+    """`projects` and `projects_omitted_weighted` in the cost reports of `json`.
+
+    Added after the cache was written: they come from the usage per hour, which costs no time to read.
+    """
+    wanted = [None if report is None else span for report, span in zip(reports, spans)]
+    if not any(wanted):
+        return
+    found = usagehours.project_usage(wanted, now, effective_periods(config, now).converting, config)
+    for report, rows in zip(reports, found):
+        if report is None:
+            continue
+        report["projects"] = None if rows is None else [
+            {"project": None if name is None else safe_text(name), "weighted": round(weighted),
+             "points": _json_number(points), "estimate": True}
+            for name, weighted, points in rows[:COSTS_DETAIL_LIMIT]]
+        report["projects_omitted_weighted"] = round(sum(row[1] for row in (rows or [])[COSTS_DETAIL_LIMIT:]))
+
+
 def guard_stats_detail(now: float, period: Optional["tuple[float, float]"] = None) -> Optional[Dict[str, object]]:
     """Guard statistics for `json` over the same period as the costs; an invalid period gives no section."""
     try:
@@ -622,6 +641,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     result["guard_stats"] = guard_stats_detail(current, period)
     result["guard_stats_previous"] = guard_stats_detail(current, previous) if previous else None
     result["costs"], result["costs_previous"] = costs_detail(current, period) if costs else (None, None)
+    _add_projects((result["costs"], result["costs_previous"]), (detail_spans(current, period)[0], previous),
+                  current, config)
     return json.dumps(result, ensure_ascii=False)
 
 

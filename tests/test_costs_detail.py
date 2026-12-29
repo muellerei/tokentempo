@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, TempHomeTestCase, response
+from helpers import DAY, WEEK, TempHomeTestCase, response
 
+from test_changes import T0, week_samples
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, paths
+from tokentempo import app, costs, metering, paths, usagehours
 from tokentempo.config import Config
+from tokentempo.jsonio import write_json_atomic
+from tokentempo.model import Snapshot, Window
+
+HOUR = 3600
 
 
 def detail(now: float, period: "tuple | None" = None) -> "dict | None":
@@ -83,6 +91,8 @@ class CostsDetailTests(LogsTestCase):
 
     def test_json_export_has_the_costs(self) -> None:
         data = json.loads(app.export_json(Config(), self.now))
+        for added in ("projects", "projects_omitted_weighted"):  # from the usage per hour, not from the cache
+            del data["costs"][added]
         self.assertEqual(data["costs"], detail(self.now))
         self.assertEqual(data["costs"]["window_days"], 7)
         self.assertEqual(sorted(data["costs"]["main"]["families"]), ["opus", "sonnet"])
@@ -368,3 +378,173 @@ class PreviousWeekTests(LogsTestCase):
     def test_a_failing_report_gives_nothing(self) -> None:
         with mock.patch("tokentempo.costs.report_periods", side_effect=OSError("unreadable")):
             self.assertEqual(self.pair(), (None, None))
+
+
+class ProjectsTests(TempHomeTestCase):
+    """`costs.projects` and `costs_previous.projects`: the week's points per project, from the usage per hour.
+
+    Two weeks of measurement, the running one from `T0 + WEEK` on; now is 100 hours into it.
+    """
+
+    START = T0 + WEEK
+    NOW = float(T0 + WEEK + 100 * HOUR)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gains = [0.0] * 336
+        app.save_snapshot(Snapshot(int(self.NOW), "statusline",
+                                   {"seven_day": Window("seven_day", 45, self.START + WEEK)}), None)
+
+    def gain(self, first: int, hours: int, points: float) -> None:
+        """`points` per hour from hour `first` of the running week on (negative: the week before)."""
+        for hour in range(168 + first, 168 + first + hours):
+            self.gains[hour] = points
+
+    def store(self, rows: list) -> None:
+        """`rows` are (hour of the running week, project, millions of tokens[, speed])."""
+        with closing(usagehours._open()) as conn:
+            conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                             "VALUES (?, 'seven_day', ?, ?, 'statusline')", week_samples(self.gains))
+            texts = {t for row in rows for t in (row[1], row[3] if len(row) > 3 else None) if t}
+            conn.executemany("INSERT OR IGNORE INTO names (text) VALUES (?)", [(t,) for t in texts])
+            number = dict(conn.execute("SELECT text, id FROM names"))
+            conn.executemany(
+                "INSERT INTO usage_hours (hour, project, speed, input_tokens, output_tokens, cache_creation_tokens, "
+                "cache_read_tokens) VALUES (?, ?, ?, ?, 0, 0, 0)",
+                [(self.START + row[0] * HOUR, number.get(row[1]),
+                  number.get(row[3]) if len(row) > 3 else None, round(row[2] * 1e6)) for row in rows])
+            conn.execute("INSERT INTO harvest VALUES (1, ?, ?)", (int(self.NOW), T0))
+
+    def export(self, **kw: object) -> dict:
+        return json.loads(app.export_json(Config(**kw), self.NOW))
+
+    def projects(self, **kw: object) -> "dict | None":
+        rows = self.export(**kw)["costs"]["projects"]
+        return None if rows is None else {r["project"]: r["points"] for r in rows}
+
+    def found(self, start: int, end: int) -> None:
+        write_json_atomic(paths.session_history_file(), {"detected": [
+            {"start": self.START + start * HOUR, "end": self.START + end * HOUR, "factor": 2.0, "running": True}]})
+
+    def two_tariffs(self) -> None:
+        self.gain(1, 10, 3.0)
+        self.gain(20, 10, 1.5)
+        self.store([(h, "a", 12) for h in range(1, 11)] + [(h, "b", 6) for h in range(1, 11)]
+                   + [(h, "a", 6) for h in range(20, 30)] + [(h, "b", 12) for h in range(20, 30)])
+
+    def test_a_finding_splits_the_week(self) -> None:
+        self.two_tariffs()
+        self.found(20, 30)
+        self.assertEqual(self.projects(), {"a": 25, "b": 20})
+
+    def test_an_announced_period_splits_the_week(self) -> None:
+        self.two_tariffs()
+        period = metering.Period(self.START + 20 * HOUR, self.START + 30 * HOUR, 0.5)
+        with mock.patch("tokentempo.metering.ANNOUNCED", (period,)):
+            self.assertEqual(self.projects(), {"a": 25, "b": 20})
+            self.assertEqual(self.projects(announced_periods=False), {"a": 22.5, "b": 22.5})
+
+    def test_with_detection_off_a_finding_does_not_split(self) -> None:
+        self.two_tariffs()
+        self.found(20, 30)
+        self.assertEqual(self.projects(detected_periods=False), {"a": 22.5, "b": 22.5})
+
+    def test_the_rows_have_their_fields_and_fast_mode_gets_no_points(self) -> None:
+        self.gain(1, 10, 2.0)
+        self.store([(1, "a", 3), (2, "b", 1), (3, "b", 100, "fast")])
+        costs_ = self.export()["costs"]
+        self.assertEqual(costs_["projects"], [
+            {"project": "b", "weighted": 101_000_000, "points": 5.0, "estimate": True},
+            {"project": "a", "weighted": 3_000_000, "points": 15.0, "estimate": True}])
+        self.assertEqual(costs_["projects_omitted_weighted"], 0)
+
+    def test_the_week_before_has_its_own(self) -> None:
+        self.gain(-100, 10, 2.0)
+        self.gain(1, 10, 4.0)
+        self.store([(-100, "old", 5), (-99, "old", 5), (1, "new", 7)])
+        data = self.export()
+        self.assertEqual([(r["project"], r["weighted"], r["points"]) for r in data["costs_previous"]["projects"]],
+                         [("old", 10_000_000, 20.0)])
+        self.assertEqual([(r["project"], r["points"]) for r in data["costs"]["projects"]], [("new", 40.0)])
+
+    def test_in_the_first_hour_after_a_reset_the_week_before_ends_at_the_reset(self) -> None:
+        self.gain(-100, 10, 2.0)
+        self.store([(-100, "old", 5), (0, "new", 7)])
+        now = self.START + 600.0
+        rows = usagehours.project_usage([(self.START, now), (self.START - WEEK, self.START)], now, (), Config())
+        self.assertEqual([[row[0] for row in found] for found in rows], [["new"], ["old"]])
+
+    def test_under_ten_points_a_project_has_tokens_but_no_points(self) -> None:
+        self.gain(1, 9, 1.0)
+        self.store([(1, "a", 3)])
+        self.assertEqual(self.projects(), {"a": None})
+
+    def test_rows_without_a_name_come_together_and_only_such_rows_give_no_list(self) -> None:
+        self.gain(1, 10, 2.0)
+        self.store([(1, None, 1), (2, None, 1), (3, "a", 2)])
+        self.assertEqual(self.projects(), {None: 10, "a": 10})
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn, conn:
+            conn.execute("UPDATE usage_hours SET project = NULL")
+        data = self.export()["costs"]
+        self.assertIsNone(data["projects"])
+        self.assertEqual(data["projects_omitted_weighted"], 0)
+
+    def test_names_carry_no_control_or_bidi_character(self) -> None:
+        self.gain(1, 10, 2.0)
+        self.store([(1, "<img onerror>\u202e\x1b'; DROP", 1)])
+        self.assertEqual(list(self.projects()), ["<img onerror>??'; DROP"])
+
+    def test_all_points_of_a_week_with_a_finding_and_a_tariff_change_are_shared_out(self) -> None:
+        self.gain(1, 10, 3.0)
+        self.gain(20, 10, 1.5)
+        self.gain(40, 7, 0.7)
+        self.found(20, 30)
+        self.store([(h, f"p{i:02d}", 1 + i * (h % 3)) for h in (1, 5, 22, 41, 44) for i in range(60)])
+        period = metering.Period(self.START + 40 * HOUR, self.START + 50 * HOUR, 0.5)
+        with mock.patch("tokentempo.metering.ANNOUNCED", (period,)):
+            (full,) = usagehours.project_usage([(self.START, self.NOW)], self.NOW,
+                                               app.effective_periods(Config(), self.NOW).converting, Config())
+            data = self.export()["costs"]
+        self.assertEqual(len(full), 60)
+        self.assertAlmostEqual(sum(row[2] for row in full), 30 + 15 + 4.9)
+        self.assertEqual(len(data["projects"]), app.COSTS_DETAIL_LIMIT)
+        self.assertEqual([r["project"] for r in data["projects"]], [row[0] for row in full[:50]])
+        self.assertEqual(data["projects_omitted_weighted"], round(sum(row[1] for row in full[50:])))
+        self.assertGreater(data["projects_omitted_weighted"], 0)
+
+    def test_nothing_of_it_is_cached_or_computed_without_costs(self) -> None:
+        self.gain(1, 10, 2.0)
+        self.store([(1, "a", 1)])
+        self.export()
+        self.assertNotIn('"projects"', paths.costs_cache_file().read_text())
+        with mock.patch("tokentempo.usagehours.project_usage") as spy:
+            data = json.loads(app.export_json(Config(), self.NOW, costs=False))
+        self.assertEqual(spy.call_count, 0)
+        self.assertIsNone(data["costs"])
+        self.assertNotIn('"projects_omitted_weighted"', app.costs_json(now=self.NOW))
+
+    def test_an_empty_table_gives_no_list(self) -> None:
+        self.store([])
+        self.assertIsNone(self.projects())
+
+    def test_without_a_history_file_none_is_made(self) -> None:
+        paths.state_file().unlink()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as warnings:
+            data = self.export()
+        self.assertEqual(warnings.getvalue(), "")
+        self.assertIsNone(data["costs"]["projects"])
+        self.assertFalse(paths.database_file().exists())
+
+    def test_a_damaged_database_does_not_stop_json(self) -> None:
+        paths.state_file().unlink()  # without a state nothing before this reads the database
+        paths.database_file().write_bytes(b"not a database" * 100)
+        self.assertIsNone(self.export()["costs"]["projects"])
+
+    def test_a_locked_database_does_not_stop_json(self) -> None:
+        self.store([(1, "a", 1)])
+        paths.state_file().unlink()
+        with closing(sqlite3.connect(str(paths.database_file()), isolation_level=None)) as other:
+            other.execute("BEGIN EXCLUSIVE")
+            started = time.monotonic()
+            self.assertIsNone(self.export()["costs"]["projects"])
+            self.assertLess(time.monotonic() - started, 4)

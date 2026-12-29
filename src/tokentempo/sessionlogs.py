@@ -1,16 +1,13 @@
-"""Reader for Claude Code session logs, and the cold start built on it.
+"""Reader for Claude Code session logs.
 
 Only timestamps, token counts and metadata (the fields of ``UsageEntry``) are taken
 from the logs; message contents are never stored or analysed.
-The cold start rebuilds an hourly weighting of activity, used as an early guess of
-the weekly rhythm until enough real usage weeks are recorded.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import time
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set
 
@@ -157,23 +154,3 @@ def unique_usage(paths: Iterable[Path], since: float, until: float) -> Iterable[
                     continue
                 seen.add(entry.key)
             yield entry
-
-
-def build_history(now: Optional[float] = None, roots: Optional[List[Path]] = None) -> Optional[Dict[str, object]]:
-    """Hourly activity of the last weeks, or None if no session logs exist."""
-    current = now if now is not None else time.time()
-    since = current - HISTORY_WEEKS * 7 * 86400
-    hours: Dict[int, float] = {}
-    paths = list(iter_log_files(roots if roots is not None else log_roots(), since))
-    for entry in unique_usage(paths, since, current):
-        hour = entry.ts // 3600
-        hours[hour] = hours.get(hour, 0.0) + entry.weight
-    if not hours:
-        return None
-    first, last = min(hours), int(current // 3600)
-    return {
-        "generated_at": int(current),
-        "files": len(paths),
-        "start_hour": first,
-        "values": [round(hours.get(h, 0.0), 1) for h in range(first, last + 1)],
-    }

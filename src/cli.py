@@ -6,7 +6,7 @@ Subcommands:
   collect [--force] run one background collector cycle (launchd)
   collect --forget-names  remove the stored names from the usage per hour
   json              print all data as JSON (desktop app)
-  bootstrap         rebuild a start history from Claude Code session logs
+  bootstrap         read the Claude Code session logs now and write the hourly history
   config KEY VALUE  change a setting
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
@@ -89,8 +89,9 @@ def main(argv: "list[str] | None" = None) -> int:
                                    "the usage per hour, the numbers stay (needs config collect_names off)")
     json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
     json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost reports (\"costs\" and \"costs_previous\" are null)")
-    boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
-    boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
+    boot = command("bootstrap", "Read the Claude Code session logs now, however far behind, and write the hourly "
+                                "history of the forecast (the collector does this once an hour).")
+    boot.add_argument("--force", action="store_true", help="read all logs again, not only what is new; no hour shrinks")
     config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
@@ -175,7 +176,9 @@ def main(argv: "list[str] | None" = None) -> int:
             return code
         print(app.collect(force=args.force))
     elif args.command == "bootstrap":
-        print(app.bootstrap(force=args.force))
+        outcome = app.bootstrap(force=args.force)
+        print(outcome)
+        return 1 if outcome == "failed" else 0
     elif args.command == "json":
         print(app.export_json(costs=not args.no_costs))
     elif args.command == "config":

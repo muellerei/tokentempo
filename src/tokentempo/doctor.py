@@ -35,7 +35,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "skill": {"ok": OK, "missing": WARNING},
     "log": {"ok": OK, "none": OK, "restart": WARNING},
     "retention": {"ok": OK, "missing": WARNING, "short": WARNING},
-    "history": {"ok": OK, "failed": WARNING},
+    "history": {"ok": OK, "failed": WARNING, "missing": WARNING, "stale": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
@@ -254,9 +254,17 @@ def check_retention(ctx: Context) -> Dict[str, Any]:
 
 
 def check_history(ctx: Context) -> Dict[str, Any]:
-    """Did the last collection of the usage per hour fail? The stored error text stays out of the output."""
+    """Is the hourly history there and current? The stored error text stays out of the output."""
     state = read_json(paths.collector_state_file(), default=None)
-    return _result("history", "failed" if isinstance(state, dict) and state.get("bootstrap_error") else "ok")
+    if isinstance(state, dict) and state.get("bootstrap_error"):
+        return _result("history", "failed")
+    history = read_json(paths.session_history_file(), default=None)
+    if not isinstance(history, dict):
+        return _result("history", "missing")
+    written = history.get("generated_at")
+    # The collector writes it once an hour; a day covers a Mac that was asleep overnight.
+    current = isinstance(written, (int, float)) and ctx.now - written <= 86400
+    return _result("history", "ok" if current else "stale")
 
 
 def _last_log_ts() -> Optional[float]:

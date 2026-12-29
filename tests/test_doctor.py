@@ -630,7 +630,40 @@ class HistoryTests(DoctorTestCase):
             self.assertIn("collector.log", text)
             self.assertNotIn("broken", text)
 
+    def series(self, content: object) -> None:
+        paths.session_history_file().write_text(json.dumps(content))
+
+    def test_a_missing_and_an_old_series_are_warnings(self) -> None:
+        def code() -> str:
+            return self.check("history")["code"]
+
+        self.assertEqual((code(), self.check("history")["status"]), ("missing", "warning"))
+        self.series({"generated_at": self.now - 86400, "values": []})
+        self.assertEqual(code(), "ok")
+        self.series({"generated_at": self.now - 86401, "values": []})
+        self.assertEqual((code(), self.check("history")["status"]), ("stale", "warning"))
+        for broken in ({}, {"generated_at": "now"}, {"generated_at": True}):
+            self.series(broken)
+            self.assertEqual(code(), "stale", broken)
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken"}))
+        self.assertEqual(code(), "failed")
+
+    def test_missing_and_stale_say_what_to_do(self) -> None:
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            for content in (None, {"generated_at": 0}):
+                if content is not None:
+                    self.series(content)
+                code, text = app.doctor(home=self.home, now=self.now)
+                self.assertEqual(code, 0)
+                self.assertIn("tokentempo bootstrap", text)
+                self.assertNotIn("doctor.history", text)
+            paths.session_history_file().unlink()
+
     def test_without_an_error_it_is_ok(self) -> None:
+        self.series({"generated_at": self.now})
         for content in (None, {}, {"last_run": 1}, ["x"]):
             if content is not None:
                 paths.collector_state_file().write_text(json.dumps(content))

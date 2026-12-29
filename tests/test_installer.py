@@ -125,7 +125,6 @@ class InstallerTestCase(unittest.TestCase):
         self.runner.claude_json = self.home / ".claude.json"
         self.origin = self.make_origin(self.root / "clone")
         self.pythons = [self.make_python(self.root / "py1"), self.make_python(self.root / "py2")]
-        self.bootstrap_calls = 0
 
     # ---- fixtures
 
@@ -145,15 +144,9 @@ class InstallerTestCase(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
-    def fake_bootstrap(self) -> str:
-        self.bootstrap_calls += 1
-        (self.lay.data).mkdir(parents=True, exist_ok=True)
-        (self.lay.data / "session_history.json").write_text("{}")
-        return "rebuilt from 0 session files"
-
     def setup(self, **kw) -> installer.Result:
         args = dict(origin=self.origin, running_core=None, runner=self.runner, uid=os.getuid(), admin_gid=80,
-                    candidates=self.pythons, probe=lambda path: True, bootstrap=self.fake_bootstrap, now=1000.0)
+                    candidates=self.pythons, probe=lambda path: True, now=1000.0)
         args.update(kw)
         names = ("no_statusline", "core_only", "dry_run", "guard", "mcp", "skill_link", "replace_collector")
         args["options"] = installer.Options(**{name: args.pop(name) for name in names if name in args})
@@ -228,10 +221,30 @@ class SetupBasicsTest(InstallerTestCase):
         self.assertFalse((self.lay.claude / "skills").exists())
         self.assertFalse([c for c in self.runner.calls if c[0] == "claude"])
 
-    def test_history_is_built_once_and_launchctl_is_called(self) -> None:
-        self.setup()
-        self.assertEqual(self.bootstrap_calls, 1)
+    def history_line(self, result: installer.Result) -> installer.Line:
+        labels = [x.label for x in result.lines]
+        self.assertGreater(labels.index("history"), labels.index("collector"))
+        return [x for x in result.lines if x.label == "history"][0]
+
+    def test_setup_reads_no_logs_and_leaves_the_first_run_to_the_collector(self) -> None:
+        line = self.history_line(self.setup())
+        self.assertEqual(line.status, "skipped")
+        self.assertIn("background", line.text)
+        self.assertFalse((self.lay.data / "session_history.json").exists())
         self.assertEqual([c[1] for c in self.runner.writes()], ["bootstrap"])
+
+    def test_without_a_collector_the_history_names_the_command(self) -> None:
+        self.runner.bootstrap_rc = 5
+        line = self.history_line(self.setup())
+        self.assertEqual(line.status, "skipped")
+        self.assertIn("tokentempo bootstrap", line.text)
+        self.assertNotIn("background", line.text)
+
+    def test_an_existing_history_is_left_as_it_is(self) -> None:
+        self.lay.data.mkdir(parents=True)
+        (self.lay.data / "session_history.json").write_text("old")
+        self.assertEqual(self.history_line(self.setup()).status, "unchanged")
+        self.assertEqual((self.lay.data / "session_history.json").read_text(), "old")
 
     def test_a_failing_launchctl_bootstrap_is_a_warning_with_code_0(self) -> None:
         self.runner.bootstrap_rc = 5
@@ -248,7 +261,6 @@ class SetupBasicsTest(InstallerTestCase):
         self.assertTrue((self.lay.data / "install.json").is_file())
         self.assertTrue((self.lay.data / "bin/tokentempo").is_file())
         self.assertEqual(self.runner.calls, [])
-        self.assertEqual(self.bootstrap_calls, 0)
         self.assertFalse(self.lay.claude.exists())
         self.assertFalse((self.home / "Library/LaunchAgents").exists())
 
@@ -262,6 +274,7 @@ class SetupBasicsTest(InstallerTestCase):
 class IdempotencyTest(InstallerTestCase):
     def test_second_run_changes_nothing(self) -> None:
         self.setup()
+        (self.lay.data / "session_history.json").write_text("{}")  # the collector's first run
         before = snapshot(self.home)
         calls_before = len(self.runner.calls)
         result = self.setup(now=5000.0)
@@ -270,7 +283,6 @@ class IdempotencyTest(InstallerTestCase):
         steps = [x for x in result.lines if x.label and x.label not in ("python", "origin", "app")]
         self.assertEqual([x.status for x in steps], ["unchanged"] * len(steps), [x.text for x in result.lines])
         self.assertEqual([c for c in self.runner.calls[calls_before:] if c[1] != "print"], [])
-        self.assertEqual(self.bootstrap_calls, 1)
 
     def test_a_changed_file_in_the_origin_is_copied_without_a_new_version(self) -> None:
         self.setup()
@@ -403,7 +415,6 @@ class DryRunTest(InstallerTestCase):
         planned = self.setup(dry_run=True)
         self.assertEqual(list(self.home.rglob("*")), [])
         self.assertEqual(self.runner.writes(), [])
-        self.assertEqual(self.bootstrap_calls, 0)
         self.assertTrue(all(x.status.startswith("would") or x.status in ("ok", "", "skipped")
                             for x in planned.lines if x.label),
                         [x.text for x in planned.lines])
@@ -754,11 +765,9 @@ class StatuslineTest(InstallerTestCase):
     def test_takeover_after_a_first_run_interrupted_before_the_statusline(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
 
-        def interrupted() -> str:
-            raise KeyboardInterrupt
-
-        with self.assertRaises(KeyboardInterrupt):
-            self.setup(bootstrap=interrupted)
+        with mock.patch.object(installer, "step_collector", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.setup()
         self.setup()
         self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
         self.assertNotIn("statusline_pending", self.record())
@@ -1340,18 +1349,19 @@ class SyncFallbackCopyTest(HomebrewTestCase):
             with mock.patch.object(locking, "_acquire", side_effect=wait_on_old_lock):
                 collector = pool.submit(self.sync)
 
-                def bootstrap():
+                def during_setup(*args) -> list:
                     # Setup holds the new lock and has already written the new install record.
                     (self.cellar / module).write_text("X = 2\n")
                     resume.set()
                     self.assertEqual(collector.result(timeout=5), "busy")
                     self.assertEqual((self.lay.app / module).read_text(), "X = 1\n")
-                    return "checked"
+                    return [installer.Line("collector", "unchanged")]
 
                 try:
                     self.assertTrue(opened.wait(5))
                     self.assertEqual(self.teardown(purge=True).code, 0)
-                    self.assertEqual(self.setup_from_brew(bootstrap=bootstrap).code, 0)
+                    with mock.patch.object(installer, "step_collector", side_effect=during_setup):
+                        self.assertEqual(self.setup_from_brew().code, 0)
                 finally:
                     resume.set()
 
@@ -1460,6 +1470,7 @@ class AppBundleStepTest(HomebrewTestCase):
     def test_teardown_keeps_the_bundle_without_purge_and_removes_it_with_purge(self) -> None:
         self.make_bundle(self.cellar)
         self.bundle_step()
+        (self.lay.data / "history.sqlite3").write_text("x")  # the collector's first run
         self.teardown()
         self.assertTrue((self.home / "Applications/TokenTempo.app").exists())
         self.teardown(purge=True)

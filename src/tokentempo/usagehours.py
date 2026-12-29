@@ -3,6 +3,7 @@
 Claude Code deletes its logs after a while; what is not kept here is missing from every later evaluation.
 Only counters and names are stored, raw and unweighted, never message text, prompts, tool input or session ids.
 The names can be switched off (`collect_names`) and removed again.
+What the forecast reads about the logs (`session_history.json`) is derived from here.
 """
 
 from __future__ import annotations
@@ -117,7 +118,8 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
             row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
             last, complete = row if row else (None, None)
             if last is not None and not full and last // HOUR == int(now) // HOUR:
-                return "fresh"
+                # A write that failed after the usage was stored is made up here, not only in the next hour.
+                return refresh_changes(now) if _is_behind(conn, last) else "fresh"
             if not backlog and (last is None or now - last > BACKLOG_LIMIT):
                 return "pending"
             bound = _ceil_hour(now - RETENTION_DAYS * 86400)
@@ -136,7 +138,30 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
                 if not held_changes:
                     return "busy"
                 _write(conn, rows, plan, int(now), complete)
+    # Only after the lock is given back: a second open of it would wait for itself.
+    return refresh_changes(now)
+
+
+def refresh_changes(now: float) -> str:
+    """Write what is derived from the stored usage again, without reading any log.
+
+    Returns "ok" or "busy" (another run is writing); database and file errors propagate.
+    """
+    with locking.exclusive(paths.changes_lock_file()) as held:
+        if not held:
+            return "busy"
+        with closing(_open()) as conn:
+            _write_history(conn, now)
     return "ok"
+
+
+def _is_behind(conn: sqlite3.Connection, last: int) -> bool:
+    """Whether the series is older than the usage it is derived from."""
+    if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
+        return False
+    saved = read_json(paths.session_history_file())
+    generated = saved.get("generated_at") if isinstance(saved, dict) else None
+    return not isinstance(generated, (int, float)) or generated < last
 
 
 def _open() -> sqlite3.Connection:
@@ -344,6 +369,38 @@ def _prune(conn: sqlite3.Connection, now: int) -> None:
 def _drop_unused_names(conn: sqlite3.Connection) -> None:
     used = " UNION ".join(f"SELECT {c} FROM usage_hours WHERE {c} IS NOT NULL" for c in TEXT_COLUMNS)
     conn.execute(f"DELETE FROM names WHERE id NOT IN ({used})")
+
+
+# ---------------------------------------------------------------- hourly series
+
+def _saved_hours(saved: object) -> Dict[int, float]:
+    """The hours of an earlier series; nothing from a file of another shape."""
+    try:
+        first = int(saved["start_hour"])  # type: ignore[index]
+        return {first + i: float(v) for i, v in enumerate(saved["values"])}  # type: ignore[index]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {}
+
+
+def _write_history(conn: sqlite3.Connection, now: float) -> None:
+    """``session_history.json``: the weighted tokens of every hour of the last weeks, in hours since the epoch."""
+    if conn.execute("SELECT 1 FROM usage_hours LIMIT 1").fetchone() is None:
+        return  # an empty table says nothing, an older file still does
+    complete = conn.execute("SELECT complete_from FROM harvest").fetchone()[0] // HOUR
+    current = int(now) // HOUR
+    since = int(now - sessionlogs.HISTORY_WEEKS * 7 * 86400) // HOUR
+    # Before the logs are complete an older file may know more, built from logs that are gone since. The first row
+    # of the table is no such bound: a resumed session carries entries from months ago.
+    values = {hour: value for hour, value in _saved_hours(read_json(paths.session_history_file())).items()
+              if since <= hour < complete}
+    for stored, weighted in conn.execute(
+            f"SELECT hour, SUM({_WEIGHT_SQL}) FROM usage_hours WHERE hour >= ? GROUP BY hour", (since * HOUR,)):
+        hour = stored // HOUR
+        values[hour] = max(weighted / 10, values.get(hour, 0.0))
+    start = min((hour for hour, value in values.items() if value > 0 and hour <= current), default=current)
+    write_json_atomic(paths.session_history_file(), {
+        "generated_at": int(now), "start_hour": start,
+        "values": [round(values.get(hour, 0.0), 1) for hour in range(start, current + 1)]})
 
 
 # ---------------------------------------------------------------- forgetting

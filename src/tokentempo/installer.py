@@ -1,8 +1,8 @@
 """Setup and teardown of tokentempo for the logged-in user (``tokentempo setup`` / ``tokentempo teardown``).
 
 One function per step. Everything the steps touch comes in as a parameter: the places (``Layout``), the runner for
-``launchctl``, ``pgrep`` and the app, the owner and the admin group for the trust check, the Python candidates and
-the history builder. Nothing here creates the data folder on its own: ``paths.data_dir()`` does, so the planning
+``launchctl``, ``pgrep`` and the app, the owner and the admin group for the trust check and the Python candidates.
+Nothing here creates the data folder on its own: ``paths.data_dir()`` does, so the planning
 code uses ``paths.data_path()`` and a ``--dry-run`` leaves no trace.
 """
 
@@ -329,6 +329,15 @@ def step_collector(lay: Layout, dry_run: bool, runner: Runner, uid: int, replace
 
 # ---------------------------------------------------------------- setup
 
+def _history_line(lay: Layout, collector: str) -> Line:
+    """Setup reads no logs itself: the first run can take minutes, and launchd starts it when the job is loaded."""
+    if lay.history.exists():
+        return Line("history", "unchanged", "already built")
+    if collector in ("ok", "unchanged", "would write", "would replace"):
+        return Line("history", "skipped", "the first run of the collector builds it in the background")
+    return Line("history", "skipped", "run `tokentempo bootstrap` to build it")
+
+
 def _resolve_origin(lay: Layout, origin: Optional[Path], running_core: Optional[Path],
                     record: Optional[Dict[str, Any]]) -> Optional[Path]:
     if origin is not None:
@@ -392,7 +401,7 @@ class Options:
 def setup(lay: Layout, *, options: Options = Options(), origin: Optional[Path] = None,
           running_core: Optional[Path] = None, runner: Runner = run_command, uid: Optional[int] = None,
           admin_gid: int = ADMIN_GID, candidates: Sequence[str] = PYTHON_CANDIDATES,
-          probe: Callable[[str], bool] = python_ok, bootstrap: Callable[[], str],
+          probe: Callable[[str], bool] = python_ok,
           now: Optional[float] = None) -> Result:
     """Everything ``tokentempo setup`` does, one output line per step."""
     uid = os.getuid() if uid is None else uid
@@ -415,7 +424,7 @@ def setup(lay: Layout, *, options: Options = Options(), origin: Optional[Path] =
             if not got:
                 return Result([Line("setup", "failed", "another setup is running")])
             return Result(lines + _locked_steps(lay, found.origin, found.stable, found.pythons, options, runner, uid,
-                                                bootstrap, now))
+                                                now))
     except OSError as exc:
         if options.dry_run:
             raise
@@ -459,7 +468,7 @@ class _RecordWriter:
 
 
 def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str], options: Options, runner: Runner,
-                  uid: int, bootstrap: Callable[[], str], now: float) -> List[Line]:
+                  uid: int, now: float) -> List[Line]:
     dry_run = options.dry_run
     lines: List[Line] = []
     try:
@@ -512,21 +521,9 @@ def _locked_steps(lay: Layout, origin: Path, stable: Path, pythons: Sequence[str
         return lines
     on_disk = previous if status == "unchanged" else copy.deepcopy(record)
 
-    # history, only while there is none
-    if lay.history.exists():
-        lines.append(Line("history", "unchanged", "already built"))
-    elif dry_run:
-        lines.append(Line("history", "would write"))
-    else:
-        try:
-            outcome = bootstrap()
-        except Exception as exc:  # noqa: BLE001 - one step must not stop the others
-            lines.append(Line("history", "failed", safe_text(exc)))
-        else:
-            lines.append(Line("history", "ok" if lay.history.exists() else "skipped", safe_text(outcome)))
-
-    # collector
-    lines += step_collector(lay, dry_run, runner, uid, options.replace_collector)
+    collector = step_collector(lay, dry_run, runner, uid, options.replace_collector)
+    lines += collector
+    lines.append(_history_line(lay, collector[0].status))
 
     # statusline, hook, MCP server, skill link
     writer = _RecordWriter(lay, record, wrote, on_disk, now, dry_run, lines)

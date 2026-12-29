@@ -128,6 +128,15 @@ class JsonCommandTests(TempHomeTestCase):
         self.assertIn("unknown setting", str(raised.exception))
 
 
+class BootstrapCommandTests(TempHomeTestCase):
+    def test_a_failed_run_ends_with_code_1(self) -> None:
+        for outcome, expected in (("failed", 1), ("busy", 0), ("collected", 0)):
+            with mock.patch.object(app, "bootstrap", return_value=outcome) as boot, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["bootstrap", "--force"]), expected, outcome)
+            self.assertEqual((out.getvalue(), boot.call_args.kwargs), (outcome + "\n", {"force": True}))
+
+
 class ForgetNamesCommandTests(TempHomeTestCase):
     def forget(self) -> "tuple[int, str]":
         out = io.StringIO()

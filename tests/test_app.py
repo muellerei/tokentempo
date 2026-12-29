@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -376,6 +377,72 @@ class HarvestInCollectTests(TempHomeTestCase):
                     self.assertRaises(KeyError):
                 app.collect(config=Config(), now=self.NOW, force=True)
             self.assertEqual(harvest.call_count, 2)
+
+
+class SeriesInCollectTests(TempHomeTestCase):
+    NOW = 1_795_600_000.0
+    HOUR = 3600
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._logs = tempfile.TemporaryDirectory()
+        self.root = Path(self._logs.name)
+        patch = mock.patch.object(sessionlogs, "log_roots", return_value=[self.root])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self._logs.cleanup)
+
+    def log(self, *records: dict) -> None:
+        (self.root / "s.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def series(self) -> dict:
+        return json.loads(paths.session_history_file().read_text())
+
+    def state(self) -> dict:
+        return json.loads(paths.collector_state_file().read_text())
+
+    def test_the_series_comes_from_the_table_also_after_five_own_weeks(self) -> None:
+        store = Store(paths.database_file())
+        for k in range(1, 7):
+            for ts, used, r in synthetic_week(int(self.NOW + 3 * DAY) - k * WEEK, 70):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        app.collect(config=Config(), now=self.NOW)
+        self.assertEqual(sum(self.series()["values"]), 45.0)
+
+    def test_collecting_clears_an_old_error_after_waiting_and_keeps_that_of_this_run(self) -> None:
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000, "bootstrap_error": "old"})
+        self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
+        self.assertNotIn("bootstrap_error", self.state())
+        with mock.patch.object(usagehours, "_write_history", side_effect=OSError("disk full")):
+            app.collect(config=Config(), now=self.NOW + 3600)
+        self.assertEqual(self.state()["bootstrap_error"], "disk full")
+
+    def test_bootstrap_collects_through_the_table(self) -> None:
+        self.assertEqual(app.bootstrap(now=self.NOW), "no-session-logs")
+        self.log(response(self.NOW + 60, "a", "claude-opus-5-5"))
+        self.assertEqual(app.bootstrap(now=self.NOW + 3600), "collected")
+        self.assertEqual(app.bootstrap(now=self.NOW + 3660), "cached")
+        self.assertEqual(sum(self.series()["values"]), 45.0)
+
+    def test_bootstrap_force_reads_everything_again_and_shrinks_no_hour(self) -> None:
+        old, young = response(self.NOW - 50 * self.HOUR, "a", "claude-opus-5-5"), response(self.NOW - self.HOUR, "b",
+                                                                                     "claude-opus-5-5")
+        self.log(young)
+        self.assertEqual(app.bootstrap(now=self.NOW), "collected")
+        self.log(old)  # arrives late, and the log of the other response is gone
+        self.assertEqual(app.bootstrap(now=self.NOW + 60), "cached")
+        self.assertEqual(app.bootstrap(force=True, now=self.NOW + 60), "collected")
+        self.assertEqual(sum(self.series()["values"]), 90.0)
+
+    def test_bootstrap_takes_a_backlog_and_reports_a_busy_or_failed_run(self) -> None:
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        with mock.patch.object(app.usagehours, "harvest", return_value="busy") as harvest:
+            self.assertEqual(app.bootstrap(now=self.NOW), "busy")
+        self.assertTrue(harvest.call_args.kwargs["backlog"])
+        with mock.patch.object(usagehours, "unique_usage", side_effect=RuntimeError("broken")):
+            self.assertEqual(app.bootstrap(now=self.NOW), "failed")
 
 
 class ConfigCommandTests(TempHomeTestCase):

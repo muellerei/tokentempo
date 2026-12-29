@@ -66,13 +66,14 @@ Every Claude Code session reports the values from its own last answer. A session
 
 - `io.github.muellerei.tokentempo.collector`, every 15 minutes, with its own pause on errors (doubled up to 240 min).
 - Reads the caches first (rank 2). Queries nothing on the network if the statusline or the cache is fresh (< 30 min) or the Mac has been unused for more than 30 minutes.
-- Starts the [cold start](../GLOSSARY.md#cold-start) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
+- Adds the [usage per hour](#usage-per-hour) from the session logs and writes the hourly values of the [cold start](../GLOSSARY.md#cold-start) from it.
 - Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, and again when the list of [announced periods](forecast.md#announced-periods) in use changes (an update or the setting `announced_periods`), after every run except "waiting". The file counts only for the list it was computed with. An error or a run of over 5 seconds does not hold up the collector.
 
 ## Usage per hour
 
 The same reader again: after every collector run, also after "waiting", `usagehours.py` adds the hours since the last
 success to `history.sqlite3`, at most once per hour. The first run goes back as far as the logs do, at most 400 days.
+Afterwards `session_history.json` is written from these rows: the weighted sum of every hour of the last 12 weeks.
 A token count that is not a number between 0 and 10⁹ leaves out its response, for every reader of the logs. Stored
 fields and retention: [privacy.md](privacy.md#usage-per-hour).
 

@@ -11,7 +11,7 @@ command shows its options with `--help`.
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
-| `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
+| `bootstrap [--force]` | by hand | reads the session logs now, however far behind, and writes the hourly values of the forecast; `--force` reads all logs again. Prints `collected`, `cached` (already done this hour), `no-session-logs`, `busy` (another run is reading) or `failed` (exit code 1) |
 | `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
 | `budget --json` | agents, hooks | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
@@ -526,7 +526,7 @@ second. Exit code 1 also when the database reports an error; run the command aga
 | `--core-only` | only replace the program files and `install.json` (what `app/build.sh` runs); a statusline from before `setup` is still taken over by the next full run |
 | `--dry-run` | show what would change; writes nothing, takes no lock, creates no folder |
 
-The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the start history (only if `session_history.json` is missing), the LaunchAgent of the collector, the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the LaunchAgent of the collector, the line `history` (`setup` reads no logs: it says `unchanged` when `session_history.json` is there, else that the first run of the collector builds it in the background, or names `tokentempo bootstrap` if the collector could not be scheduled), the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
 
 While the setting `collect_names` is on, the output of `setup` ends with one line that names of projects and branches are stored for up to 400 days and how to switch that off.
 
@@ -540,8 +540,8 @@ origin: <clone> ok
 copy: <data folder>/app would write
 wrapper: <data folder>/bin/tokentempo would write
 record: <data folder>/install.json would write
-history: would write
 collector: would write
+history: skipped (the first run of the collector builds it in the background)
 statusline: would write
 app: skipped (no app built)
 ```
@@ -592,7 +592,7 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
-| `history` | `bootstrap_error` in `collector.json`: did the last try to keep the usage per hour fail? | | `failed` (the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output) |
+| `history` | the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago) |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
 

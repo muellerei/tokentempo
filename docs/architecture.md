@@ -19,8 +19,8 @@ The core gets its numbers in three ways, stores them locally and computes the fo
    ├ caches of other scripts       │   1. caches                   │
    └ usage endpoint (opt-in)       │   2. endpoint (opt-in)        │
                                    │                               │
- ~/.claude/projects/**/*.jsonl ───▶│ bootstrap    (cold start,     │
- (counters and metadata only)      │               weekly rhythm)  │
+ ~/.claude/projects/**/*.jsonl ───▶│ collect      (usage per hour, │
+ (counters and metadata only)      │   once an hour; bootstrap)    │
                                    └───────────────┬───────────────┘
                                                    ▼
                                    ┌───────────────────────────────┐
@@ -83,9 +83,11 @@ pauses when nothing changes.
 
 ### Cold start from the session logs
 
-At the first start there is no history yet, so the [cold start](../GLOSSARY.md#cold-start) reads from the local Claude Code
-logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token counts and builds a rough weekly rhythm from them
-(`session_history.json`). Message content is never read.
+At the first start there is no history yet, so the [cold start](../GLOSSARY.md#cold-start) builds a rough weekly rhythm
+from the local Claude Code logs: the hourly values of the last 12 weeks in `session_history.json`, written from the
+usage per hour (below). The first run of the collector reads the logs that still exist, which can take minutes, so
+`setup` reads none; `tokentempo bootstrap` does the same on demand. Only timestamps, token counts and metadata are
+read, never message content.
 
 ### Usage per hour
 
@@ -96,7 +98,13 @@ response written on several lines can cross into the next hour, and replaces an 
 has not shrunk, so deleted logs take nothing away. A run does nothing if the last success was in the same hour, and
 `collect --force` (the app, with a time limit) leaves a backlog of more than 24 hours to the LaunchAgent. All logs are
 read first, then one transaction writes, so the statusline does not wait. An error is noted as `bootstrap_error` in
-`collector.json` until the next success. Nothing shows these rows yet; forecast and displays do not use them.
+`collector.json` until the next success.
+
+After the rows are stored, `refresh_changes` writes `session_history.json` from them alone, under `changes.lock`: the
+weighted sum of every hour of the last 12 weeks. Before the first hour from which on all logs were still there, an
+hour keeps the higher value of the file as it was and the table, and an empty table writes nothing, so an installation
+that was updated keeps its old values until the first run is done.
+If this write fails, the stored usage stays and the next run writes the file, also within the same hour.
 
 ### Forecast
 
@@ -203,7 +211,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `state.json` | last known state of the limits |
 | `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
-| `session_history.json` | hourly rhythm from the session logs |
+| `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
 | `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
@@ -242,8 +250,8 @@ Outside the data folder the Mac app creates only:
 | `model.py` | `Window`, `Snapshot` |
 | `sources.py` | statusline JSON, credentials, usage endpoint |
 | `store.py` | SQLite history, writes only changes; keeps the database private |
-| `sessionlogs.py` | reader of the session logs (time, token counts and metadata; never content), cold start |
-| `usagehours.py` | usage per hour from the same reader: projects, replacing of hours, retention |
+| `sessionlogs.py` | reader of the session logs (time, token counts and metadata; never content) |
+| `usagehours.py` | usage per hour from the same reader: projects, replacing of hours, retention, the hourly values of the cold start |
 | `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
 | `guard.py` | guard for subagents (PreToolUse hook): effective model, running subagents, decision |
 | `mcp.py` | read-only MCP server on stdio (JSON-RPC with the standard library) over the same functions as the commands |

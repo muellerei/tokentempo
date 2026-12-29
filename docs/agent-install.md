@@ -54,7 +54,7 @@ cd tokentempo
 ./install.sh --dry-run     # tokentempo setup --dry-run
 ```
 
-Then install. `setup` copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Before it first changes `settings.json`, it saves the file as `settings.json.bak-tokentempo`; later runs keep that backup, so it holds the state before tokentempo touched the file. Use `--no-statusline` to leave `settings.json` alone.
+Then install. `setup` copies the core, schedules the collector with launchd (its first run reads the Claude Code session logs in the background, which can take minutes) and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Before it first changes `settings.json`, it saves the file as `settings.json.bak-tokentempo`; later runs keep that backup, so it holds the state before tokentempo touched the file. Use `--no-statusline` to leave `settings.json` alone.
 
 ```bash
 tokentempo setup           # with Homebrew
@@ -69,8 +69,8 @@ origin: /Users/<user>/<clone> ok
 copy: /Users/<user>/Library/Application Support/tokentempo/app ok
 wrapper: /Users/<user>/Library/Application Support/tokentempo/bin/tokentempo ok
 record: /Users/<user>/Library/Application Support/tokentempo/install.json ok
-history: ok
 collector: ok
+history: skipped (the first run of the collector builds it in the background)
 statusline: ok
 app: skipped (no app built)
 
@@ -128,6 +128,7 @@ Statusline                ok       The statusline calls tokentempo.
 Skill link                ok       The link ~/.claude/skills/tokentempo points to a skill.
 Guard log                 ok       No entry yet.
 Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
+Usage per hour            ok       The usage per hour is current.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
 
 To fix:
@@ -153,6 +154,7 @@ What each check means and what to do:
 | `statusline` | the statusline entry calls tokentempo | Warning. Run `tokentempo setup` |
 | `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run `tokentempo setup --skill-link` (step 3) |
 | `retention` | `cleanupPeriodDays` in `~/.claude/settings.json` is at least 84 (12 weeks, what the cold start reads) | Warning when it is missing, not a whole number, or below 84: Claude Code then deletes session logs after 30 days (its default) or the given days, and the cold start sees fewer weeks. Add `"cleanupPeriodDays": 90` to `settings.json`. Logs already deleted do not come back |
+| `history` | the hourly values from the session logs are there and at most a day old, and keeping them did not fail | Warning. `missing` right after the installation means the first run of the collector is still working; wait some minutes. Otherwise run `tokentempo bootstrap` and follow the hint in the finding |
 | `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `wrapper_missing` (warning): the wrapper `bin/tokentempo` is gone or not executable, so the statusline shows nothing; rerun `tokentempo setup`. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
 

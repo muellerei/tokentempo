@@ -15,15 +15,14 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 from . import (__version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths,
                usagehours)
 from .config import Config, load_config, parse_float, save_config
-from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
-from .forecasts import (HISTORY_DAYS, announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
+from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
+from .forecasts import (announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
                         store)
 from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
-from .sessionlogs import build_history
 
 if TYPE_CHECKING:
     from . import installer
@@ -288,10 +287,6 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
             _run_bench(state, current, config=config)
             return outcome
 
-        try:
-            bootstrap(now=current)
-        except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
-            state["bootstrap_error"] = str(exc)
         # Before the "waiting" return, so it runs in every 15-minute cycle.
         try:
             from . import installer  # late: the statusline path does not need it
@@ -350,16 +345,12 @@ def collect(force: bool = False, config: Optional[Config] = None, now: Optional[
         store().record(fresh)
         return finish("changed" if changed else "unchanged", base if changed else interval * 2)
 
-    def harvest() -> None:
-        snapshot = load_snapshot()
-        usagehours.harvest(current, backlog=not force, plan=snapshot.plan if snapshot else None)
-
     try:
         outcome = poll()
     except Exception:
-        harvest()
+        _harvest(current, backlog=not force)
         raise
-    harvest()
+    _harvest(current, backlog=not force)
     return outcome
 
 
@@ -379,23 +370,22 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
 # ---------------------------------------------------------------- forecasts
 
 def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
-    """Start-up run: rebuild a history from Claude Code session logs while own data is thin.
+    """Read the session logs now, however far behind; ``force`` reads all of them again.
 
-    Skipped once enough real weeks are recorded; otherwise refreshed at most daily.
+    Returns "collected", "cached" (already done this hour), "no-session-logs", "busy" or "failed".
     """
     current = now if now is not None else time.time()
-    if not force:
-        weeks = completed_weeks(store().samples(SEVEN_DAY, since=int(current - HISTORY_DAYS * 86400)), current)
-        if len(weeks) >= MIN_WEEKS_STAGE3:
-            return "enough-own-data"
-        cached = read_json(paths.session_history_file())
-        if isinstance(cached, dict) and current - float(cached.get("generated_at", 0)) < 86400:
-            return "cached"
-    history = build_history(now=current)
-    if history is None:
+    outcome = _harvest(current, backlog=True, full=force)
+    if outcome not in ("ok", "fresh"):
+        return outcome
+    if not paths.session_history_file().exists():
         return "no-session-logs"
-    write_json_atomic(paths.session_history_file(), history)
-    return f"rebuilt from {history['files']} session files"
+    return "collected" if outcome == "ok" else "cached"
+
+
+def _harvest(now: float, backlog: bool, full: bool = False) -> str:
+    snapshot = load_snapshot()
+    return usagehours.harvest(now, backlog=backlog, plan=snapshot.plan if snapshot else None, full=full)
 
 
 # ---------------------------------------------------------------- statusline title
@@ -680,7 +670,7 @@ def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: 
     options = installer.Options(no_statusline=no_statusline, core_only=core_only, dry_run=dry_run, guard=guard,
                                 mcp=mcp, skill_link=skill_link, replace_collector=replace_collector)
     result = installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
-                             running_core=_core_root(), bootstrap=lambda: bootstrap())
+                             running_core=_core_root())
     # Loading the config creates the data folder, which a dry run must not do.
     config = load_config() if paths.data_path(home).is_dir() else Config()
     if config.collect_names:

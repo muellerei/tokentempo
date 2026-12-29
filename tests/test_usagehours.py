@@ -16,6 +16,7 @@ from unittest import mock
 from helpers import DAY, SECRET, TempHomeTestCase, response
 from tokentempo import locking, paths, usagehours
 from tokentempo.config import Config, save_config
+from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
 
@@ -251,6 +252,132 @@ class RunTests(HarvestTestCase):
             self.harvest(NOW + step * HOUR, plan=plan)
         self.assertEqual(self.query("SELECT plan, observed_at FROM plans ORDER BY observed_at"),
                          [("Max 5x", int(NOW) + HOUR), ("Max 20x", int(NOW) + 4 * HOUR)])
+
+
+def full_hours(ts: float) -> int:
+    return int(ts) // HOUR
+
+
+class SeriesTests(HarvestTestCase):
+    """The hourly series of the forecast, written from the table."""
+
+    def series(self) -> dict:
+        return json.loads(paths.session_history_file().read_text())
+
+    def by_hour(self) -> dict:
+        data = self.series()
+        return {data["start_hour"] + i: v for i, v in enumerate(data["values"]) if v}
+
+    def saved(self, start: int, values: list, generated_at: float = NOW - 3 * DAY) -> bytes:
+        write_json_atomic(paths.session_history_file(),
+                          {"generated_at": int(generated_at), "files": 3, "start_hour": start, "values": values})
+        return paths.session_history_file().read_bytes()
+
+    def test_the_weighted_sum_of_every_hour_up_to_now(self) -> None:
+        path = self.log("p/s.jsonl", rec(H, "a"), rec(H + 1, "a"), rec(H + 2, "b"), rec(H + 2 * HOUR, "c"))
+        with path.open("a") as handle:
+            handle.write("not json\n")
+        self.assertEqual(self.harvest(), "ok")
+        data = self.series()
+        self.assertEqual(data, {"generated_at": int(NOW), "start_hour": H // HOUR,
+                                "values": [90.0, 0.0, 45.0] + [0.0] * (full_hours(NOW) - H // HOUR - 2)})
+        self.assertNotIn(SECRET, paths.session_history_file().read_text())
+
+    def test_only_the_last_12_weeks(self) -> None:
+        self.log("p/s.jsonl", rec(NOW - 85 * DAY, "old"), rec(NOW - 83 * DAY, "young"))
+        self.harvest()
+        self.assertEqual(self.by_hour(), {full_hours(NOW - 83 * DAY): 45.0})
+
+    def test_written_again_only_after_the_next_collection(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        self.harvest()
+        first = paths.session_history_file().read_bytes()
+        self.assertEqual(self.harvest(NOW + 60), "fresh")
+        self.assertEqual(paths.session_history_file().read_bytes(), first)
+        self.log("p/s.jsonl", rec(NOW + 120, "b"), append=True)
+        self.assertEqual(self.harvest(NOW + HOUR), "ok")
+        self.assertEqual(self.series()["generated_at"], int(NOW) + HOUR)
+        self.assertEqual(self.by_hour(), {H // HOUR: 45.0, full_hours(NOW): 45.0})
+
+    def test_an_empty_table_leaves_the_file_byte_for_byte(self) -> None:
+        before = self.saved(full_hours(NOW) - 100, [7.0] * 100)
+        self.assertEqual(self.harvest(backlog=False), "pending")
+        self.assertEqual(paths.session_history_file().read_bytes(), before)
+        self.assertEqual(self.harvest(), "ok")
+        self.assertEqual(self.harvest(NOW + 60), "fresh")
+        self.assertEqual(paths.session_history_file().read_bytes(), before)
+
+    def test_without_logs_no_file_appears(self) -> None:
+        self.assertEqual(self.harvest(), "ok")
+        self.assertFalse(paths.session_history_file().exists())
+
+    def test_hours_before_the_table_stay_from_the_file(self) -> None:
+        first = H // HOUR
+        start = full_hours(NOW - 90 * DAY)
+        values = [0.0] * (first + 3 - start)
+        kept = full_hours(NOW - 60 * DAY)
+        values[0] = 1.0  # older than 12 weeks
+        values[kept - start] = 2.0
+        values[first - start] = 3.0  # the table knows better
+        values[first + 2 - start] = 4.0  # an hour of the table's time without a row
+        self.saved(start, values)
+        self.log("p/s.jsonl", rec(H, "a"))
+        self.harvest()
+        self.assertEqual(self.by_hour(), {kept: 2.0, first: 45.0})
+        self.harvest(NOW + HOUR)
+        self.assertEqual(self.by_hour(), {kept: 2.0, first: 45.0})
+
+    def test_a_single_old_entry_drops_no_hour_of_the_file(self) -> None:
+        # A resumed session carries entries from long ago, so the table begins far before its logs are complete.
+        start = full_hours(NOW - 70 * DAY)
+        gone, partly, grown = (full_hours(NOW - days * DAY) for days in (60, 40, 35))
+        values = [0.0] * (full_hours(NOW) - start)
+        values[gone - start], values[partly - start], values[grown - start] = 7.0, 100.0, 10.0
+        self.saved(start, values)
+        self.log("p/s.jsonl", rec(NOW - 100 * DAY, "stray"), rec(partly * HOUR, "rest"), rec(grown * HOUR, "more"))
+        self.harvest()
+        self.assertEqual(self.by_hour(), {gone: 7.0, partly: 100.0, grown: 45.0})
+
+    def test_a_file_of_another_shape_is_replaced(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        for step, content in enumerate(({"start_hour": "x", "values": [1]}, {"start_hour": 1, "values": ["x"]}, [1])):
+            with self.subTest(content=content):
+                write_json_atomic(paths.session_history_file(), content)
+                self.assertEqual(self.harvest(NOW + step * HOUR), "ok")
+                self.assertEqual(self.by_hour(), {H // HOUR: 45.0})
+
+    def test_the_series_can_be_written_alone(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        self.harvest()
+        paths.session_history_file().unlink()
+        with mock.patch.object(usagehours, "unique_usage", side_effect=AssertionError("logs read")):
+            self.assertEqual(usagehours.refresh_changes(NOW), "ok")
+        self.assertEqual(self.by_hour(), {H // HOUR: 45.0})
+        with locking.exclusive(paths.changes_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            self.assertEqual(usagehours.refresh_changes(NOW + HOUR), "busy")
+        self.assertEqual(self.series()["generated_at"], int(NOW))
+
+    def test_a_failed_write_keeps_the_usage_and_is_made_up_in_the_same_hour(self) -> None:
+        self.log("p/s.jsonl", rec(H, "a"))
+        real = usagehours.write_json_atomic
+
+        def full_disk(path, data):
+            if path == paths.session_history_file():
+                raise OSError("disk full")
+            real(path, data)
+
+        for before in (False, True):
+            with self.subTest(file_from_before=before):
+                now = NOW + before * HOUR
+                with mock.patch.object(usagehours, "write_json_atomic", full_disk):
+                    self.assertEqual(self.harvest(now), "failed")
+                    self.assertEqual(self.harvest(now + 30), "failed")
+                self.assertEqual(self.per_hour(), {H: one()})
+                self.assertIn("bootstrap_error", json.loads(paths.collector_state_file().read_text()))
+                self.assertEqual(self.harvest(now + 60), "ok")
+                self.assertEqual(self.series()["generated_at"], int(now) + 60)
+                self.assertNotIn("bootstrap_error", json.loads(paths.collector_state_file().read_text()))
+                self.assertEqual(self.harvest(now + 90), "fresh")
 
 
 class ProjectTests(HarvestTestCase):

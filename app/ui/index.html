@@ -474,7 +474,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   function percentCourse(v, change) {
-    const points = v.course, known = points.filter(p => p[1] != null);
+    // The core always sends eight weeks. The time before the first value would only squeeze the line.
+    const points = v.course.slice(Math.max(0, v.course.findIndex(p => p[1] != null))), known = points.filter(p => p[1] != null);
     if (!known.length || !(points[points.length - 1][0] > points[0][0])) return "";
     const W = 360, H = 134, L = 24, R = 4, B = 18, T = 10, x0 = points[0][0], x1 = points[points.length - 1][0];
     const peak = Math.max(...known.map(p => p[1]), v.spread ? v.spread[1] : 0) || 1;
@@ -483,7 +484,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     const p = [];
     for (let i = 0; i * step <= max + step / 2; i++) p.push(`<line x1="${L}" x2="${W - R}" y1="${y(i * step)}" y2="${y(i * step)}" stroke="var(--hair)"/><text x="${L - 5}" y="${y(i * step) + 3}" text-anchor="end">${fmt(i * step, digits)}</text>`);
     if (v.spread) p.push(`<rect x="${L}" y="${y(v.spread[1])}" width="${W - R - L}" height="${y(v.spread[0]) - y(v.spread[1])}" fill="var(--band)"/>`);
-    for (let t = x0 + 4 * 86400; t < x1 - 30 * 3600; t += 7 * 86400) p.push(`<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${I18N.shortDate(new Date(t * 1000))}</text>`);
+    // At most eight dates, whole days apart, over eight weeks one per week; none runs over the right edge.
+    const every = Math.ceil((x1 - x0) / 86400 / 8) * 86400;
+    for (let t = x0 + every * 4 / 7; x(t) < W - R - 14; t += every) p.push(`<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${I18N.shortDate(new Date(t * 1000))}</text>`);
     let run = [];
     const flush = () => {
       if (run.length > 1) p.push(`<polyline points="${run.map(([a, b]) => `${a},${b}`).join(" ")}" fill="none" stroke="var(--fg)" stroke-width="1.6" stroke-linejoin="round"/>`);
@@ -747,11 +750,13 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       if (b) b.onclick = () => { weekView = view; render(data, opts); };
     }
     const fold = $("percentBtn");
-    if (fold) fold.onclick = () => {
+    if (fold) fold.onclick = e => {
       settings.showPercent = settings.showPercent !== true;
       saveSettings();
       render(data, opts);
-      $("percentBtn").focus();
+      // The redraw replaced the button. Only a key press (detail 0) gets its focus back: after a mouse
+      // click WebKit would draw the focus ring around the heading.
+      if (e.detail === 0) $("percentBtn").focus();
     };
     // Opening or folding a list redraws from the data in hand as well.
     for (const key of ["own", "projects", "features", "roles"]) {
@@ -790,7 +795,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "53";
+  const APP_VERSION = "56";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();

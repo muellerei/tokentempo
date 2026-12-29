@@ -139,12 +139,12 @@ test("the closed line copes with a missing value of this week or a missing usual
   assert.doesNotMatch(noUsual, /üblich/);
 });
 
-test("the heading opens and closes it, keeps the focus, and the state outlives a refresh and a restart", async () => {
+test("the heading opens and closes it, keeps the keyboard focus, and the state outlives a refresh and a restart", async () => {
   const d = data("de");
   const page = await runPage(d);
   const out = () => sectionOf(page.el("view").innerHTML);
   page.log.calls.length = 0;
-  page.el("percentBtn").onclick();
+  page.el("percentBtn").onclick({ detail: 0 });
   await page.settle();
   assert.match(out(), /aria-expanded="true"/);
   assert.equal(out().match(/<svg viewBox/g).length, 2, "both charts");
@@ -156,10 +156,11 @@ test("the heading opens and closes it, keeps the focus, and the state outlives a
   assert.match(out(), /aria-expanded="true"/);
   const again = await runPage(d, { stored: page.log.stored });
   assert.match(sectionOf(again.el("view").innerHTML), /aria-expanded="true"/);
-  again.el("percentBtn").onclick();
+  again.el("percentBtn").onclick({ detail: 1 });
   await again.settle();
   assert.match(sectionOf(again.el("view").innerHTML), /aria-expanded="false"/);
   assert.equal(JSON.parse(again.log.stored["tokentempo.settings"]).showPercent, false);
+  assert.equal(again.log.focused, undefined, "a mouse click draws no focus ring");
 });
 
 // -------------------------------------------------------------- the content
@@ -262,6 +263,37 @@ test("open: a course that starts empty, has gaps and lone points draws only what
   assert.equal(out.match(/<circle/g).length, 1);
   assert.equal(out.match(/<rect class="hit"/g).length, 5);
   assert.doesNotMatch(out, BAD);
+});
+
+const chartOf = out => out.match(/<p class="sub">[\s\S]*?<\/svg>/)[0];
+const xs = chart => [...chart.matchAll(/<polyline points="([^"]*)"/g)].flatMap(m => m[1].split(" ").map(p => +p.split(",")[0]));
+const dates = chart => [...chart.matchAll(/y="130" text-anchor="middle">([^<]*)</g)].map(m => m[1]);
+
+test("open: the course begins at the first value and keeps its later gaps", async () => {
+  const measured = course().map(([t, v], i) => [t, i >= 50 && i < 60 ? null : v]);
+  const empty = Array.from({ length: 300 }, (_, i) => [measured[0][0] - (300 - i) * 10800, null]);
+  const chart = chartOf(await opened("de", { tokens_per_point: values({ course: [...empty, ...measured] }) }));
+  assert.equal(xs(chart)[0], 24, "the line begins at the left edge");
+  assert.equal(xs(chart).at(-1), 356);
+  assert.equal(chart.match(/<polyline/g).length, 2, "the later gap stays");
+  assert.equal(chart, chartOf(await opened("de", { tokens_per_point: values({ course: measured }) })));
+});
+
+test("open: the dates of the course fit its length", async () => {
+  const days = n => Array.from({ length: n * 8 + 1 }, (_, i) => [FROM - (n * 8 - i) * 10800, 6]);
+  const chart = async n => chartOf(await opened("de", { tokens_per_point: values({ course: days(n) }) }));
+  const shown = async n => dates(await chart(n));
+  assert.deepEqual(await shown(56), ["30.10", "06.11", "13.11", "20.11", "27.11", "04.12", "11.12", "18.12"]);
+  for (const n of [3, 9, 14, 30, 45]) {
+    const labels = await shown(n);
+    assert.ok(labels.length >= 3 && labels.length <= 8, `${n} days: ${labels}`);
+    assert.equal(new Set(labels).size, labels.length, `${n} days: ${labels}`);
+  }
+  // A date is up to 36 units wide and the drawing ends at 360.
+  for (let n = 1; n <= 56; n += 0.125) {
+    const last = [...(await chart(n)).matchAll(/<text x="([^"]*)" y="130"/g)].at(-1);
+    assert.ok(+last[1] <= 342, `${n} days: the last date stands at ${last[1]}`);
+  }
 });
 
 test("open: an empty or unusable course leaves only the bars", async () => {

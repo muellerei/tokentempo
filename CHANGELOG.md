@@ -4,6 +4,16 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+tokentempo now keeps, per hour, what your tokens were used for, and shows from it what one percent of the weekly limit brings. When a percent suddenly brings clearly more or fewer tokens, the app says so without guessing why. The costs section estimates how many points each project took, and `tokentempo metering add` lets you enter a change of plan yourself. The measured history now heals from a copy, and the app shows its numbers before the costs are ready.
+
+### After updating
+
+- With Homebrew, run `tokentempo setup` once more: it updates the Mac app. If you use `CLAUDE_CONFIG_DIR`, run it with the variable set, so that the collector and the app read the same folder as your sessions.
+- Names of projects and branches are now stored on your Mac for up to 400 days. `tokentempo config collect_names off` stops that, `tokentempo collect --forget-names` removes what is stored; both are in the settings of the app too.
+- The first cost report after the update reads the session logs of this week and last week again, so it takes longer.
+- With `language` on `auto`, the output can change its language, because the macOS list of preferred languages now decides. `tokentempo config language en` or `de` sets it.
+- A script that calls `tokentempo config` with a word it does not know, such as `disable`, now gets exit code 1.
+
 ### Added
 
 - The Mac app names each of your own metering entries under the week bar, three at first and the rest behind "Show more", and while a detected period with less per percent runs, the section "What one percent buys" points to `tokentempo metering add`. App version 56. [docs/features.md](docs/features.md#detail-view-app-window)

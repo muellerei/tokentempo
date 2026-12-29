@@ -35,9 +35,10 @@ the part it measured, and its final value is its last measurement:
 - **Usual at this time:** the [typical level](../GLOSSARY.md#typical-level), the same quantity `S̄` that the blend computes with (section below).
 - **Blend:** every earlier week, measured or estimated, enters with its height per hour. For a late-started week
   the first measured value times the log share of those hours applies before the measurement began, without a log the share
-  of the profile.
+  of the profile. A week the limit stopped goes on beyond the stop (section "Weeks at the limit").
 - **[Accuracy](../GLOSSARY.md#accuracy) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
-  final value and with the heights and the `k` of the weeks before it.
+  final value and with the heights and the `k` of the weeks before it. Exception: a week already at 100 % at
+  mid-week is not checked, and for a week that ended at 100 % any forecast above 100 % counts as a hit.
 
 Only `weeks_of_history` still counts the fully observed weeks alone. The percentage of confidence is internal
 and appears nowhere. What the display shows from when, counted in weeks that measured the respective hour:
@@ -106,6 +107,28 @@ bar compute from `point`; the caution upwards sits in the band alone.
 
 The curve runs from `used` to `point` along the shape of the profile.
 
+## Weeks at the limit
+
+A week that stood at 100 % until its reset (a [stopped week](../GLOSSARY.md#stopped-week)) says what was used up to
+the stop, not what would have been used after it. Read as it is, it claims that nothing more was needed, and someone
+who often hits the limit gets a forecast that is too low. So the heights of such a week go on after the stop with the
+same damped computation as the running week:
+
+`height(h) = blend(height(stop), other weeks, stop, target hour h)`
+
+- **Other weeks** are the last 10 of the same list that did not end at the limit and ended above 0, log weeks
+  included. Without one, an even week that reaches 100 % at its end stands in.
+- **Damping and floor** of the blend apply. The pace up to the stop is the same for every hour after it, so it is
+  computed once per week.
+- **No cap:** After an early limit the continued week can reach several hundred percent (a stop at hour 20 next to
+  quiet weeks up to 60 %: 535 %). The forecast of the running week stays usable.
+- **Unchanged:** `past_weeks`, the end value, the profile, the fair pace and `k` read the reported values. `k` counts
+  a stopped week only up to the stop, because activity after it brought no percent.
+- **Known limit:** A [log week](../GLOSSARY.md#log-week) that reached the limit cannot be recognized, it stays as it
+  is.
+
+Why this computation and not another is in [ADR 0028](adr/0028-weeks-at-the-limit-count-with-their-demand.md).
+
 ## Band: width by days until the reset
 
 The upper edge is `max(share value, point + w)` (the share value only from 10 % of the time and with at least 3 % profile share, otherwise `point + w`), the lower `max(used, point − w)`. The half width
@@ -130,11 +153,14 @@ table is set, not measured. Without a valid benchmark file the table alone appli
 Once a day the collector (`collect`) recomputes in the background how accurately each rule would have hit on your data,
 without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
-the target week. The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
+the target week. A measured week is not checked from an hour at which 100 % were used, and a value of 100 % is
+only a lower bound: a forecast above it counts as a hit (`miss`). Log weeks count activity, not percent, so they keep
+the plain difference. The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
 table.
 
 - **Fixed candidates:** blend (β 0.5), share (β 1), amount (β 0), linear, end value of the previous week and mean of earlier
-  end values. New candidates come only through a spec. The error is relative to the end value, at hours 24 to
+  end values (the mean takes a [stopped week](../GLOSSARY.md#stopped-week) with its continued end, the previous week
+  its reported one). New candidates come only through a spec. The error is relative to the end value, at hours 24 to
   156 in steps of 6 hours, per day of the week and per week.
 - **First day by hour:** The forecast already appears in the first hours of the week (blend, otherwise
   share value). The benchmark computes its error individually for hours 1 to 24, over the same weeks
@@ -150,7 +176,7 @@ table.
 - **Jumps (`jump_share`):** sum of the increases of at least 2 points between two measurements of the same window
   divided by the usage of the week. Upper estimate for usage outside Claude Code (see
   [data-sources.md](data-sources.md)).
-- **Version and age:** The forecast reads the file only if `bench_version` matches and `generated_at` is at most
+- **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches and `generated_at` is at most
   48 hours ago. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.
 
@@ -183,7 +209,7 @@ Everything estimated is visibly marked and is replaced by real measurements.
    or end of the measurement (not hatched). A value is stored only on a change, so a gap after it means "no
    change seen". Only weeks entirely without measurement stay estimated. After about 8 weeks nothing is estimated any more.
 
-The tile "Usual at this time" shows `S̄`, so the same value the blend computes with, without the floor: The tile shows the real value, even if the blend divides with the floor. If an estimated week is part of the mean (reconstructed only from the history or from before its measurement began), "~" stands before the number, as with the earlier weeks in the course.
+The tile "Usual at this time" shows `S̄`, so the same value the blend computes with, without the floor: The tile shows the real value, even if the blend divides with the floor. If an estimated value is part of the mean (a week reconstructed only from the history, or an hour before its measurement began or after it hit the limit), "~" stands before the number, as with the earlier weeks in the course.
 
 ## Rejected for the weekly curve
 

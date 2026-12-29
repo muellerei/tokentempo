@@ -13,12 +13,12 @@ import statistics
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from .forecast import (BLEND_BETA, EARLY_ELAPSED_PCT, MIN_SHARE, MIN_WEEKS_STAGE2, WEEK_HOURS, KnownPast, WeekHistory,
-                       blend, cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks, mix_error,
-                       recent_levels, same_window, upper_edge)
+                       blend, cumulative_activity, finished_groups, first_measured_idx, hourly_series, log_values, measured_weeks,
+                       miss, mix_error, open_at, recent_levels, same_window, upper_edge)
 from .i18n import Translator
 from .store import Sample
 
-BENCH_VERSION = 1
+BENCH_VERSION = 2
 CUTS = tuple(range(24, 157, 6))          # forecast hours of the candidate errors
 GRID = tuple(range(0, WEEK_HOURS + 1, 6))  # start and target hours of the cases by distance
 HINT_BETAS = (0.3, 0.4, 0.6, 0.7)
@@ -123,7 +123,7 @@ def _measured_cases(history: KnownPast, hours: Sequence[int]
             continue
         start = week.resets_at - WEEK_HOURS * 3600
         for h in hours:
-            if not week.measured_at(h):
+            if not week.measured_at(h) or not open_at(week, h):
                 continue
             past = history.levels(i, start, week.hourly, h)
             if len(past) >= MIN_WEEKS_STAGE2:
@@ -154,13 +154,13 @@ def _score_measured_weeks(history: KnownPast, sink: _Sink) -> Dict[float, List[f
         predictions = _case_predictions(history, i, used, h, past)
         for name, point in predictions.items():
             if point is not None:
-                sink.add(name, week.resets_at, h, abs(point - end) / end * 100)
+                sink.add(name, week.resets_at, h, miss(point, end) / end * 100)
         if predictions["blend"] is not None:
             points = week_points.setdefault(i, {beta: [] for beta in point_errors})
             for beta in points:
                 point = blend(used, past, h, beta)
                 if point is not None:
-                    points[beta].append(abs(point - end))
+                    points[beta].append(miss(point, end))
     for i in sorted(week_points):
         if week_points[i][BLEND_BETA]:
             for beta, errors in week_points[i].items():
@@ -196,7 +196,7 @@ def _first_day_by_hour(log_weeks: Sequence[Tuple[int, List[float]]], history: Kn
         weeks[h] += 1
         point = _first_day_value(week.hourly[h], past, h)
         if point is not None:
-            errors[h].append(abs(point - week.end_value) / week.end_value * 100)
+            errors[h].append(miss(point, week.end_value) / week.end_value * 100)
     return [{"h": h, "e": round(_mean(errors[h]), 3) if errors[h] else None, "n": len(errors[h]), "of": weeks[h]}
             for h in hours]
 
@@ -218,13 +218,13 @@ def _share(past: Sequence[Sequence[float]], h: float) -> Optional[float]:
     return _mean(ratios) if ratios else None
 
 
-def _cases_by_distance(resets_at: int, hourly: Sequence[float], first_idx: int, last_h: int,
-                       levels_at: Levels) -> Tuple[List[Case], int]:
+def _cases_by_distance(week: WeekHistory, last_h: int, levels_at: Levels) -> Tuple[List[Case], int]:
     """Every case from a measured start hour to a later measured hour of the same window, and the skipped count."""
+    resets_at, hourly = week.resets_at, week.hourly
     cases: List[Case] = []
     skipped = 0
     for s in GRID:
-        if s >= WEEK_HOURS or s < first_idx or s > last_h:
+        if s >= WEEK_HOURS or s < week.first_idx or s > last_h or not open_at(week, s):
             continue
         past: Optional[List[List[float]]] = None
         for t in GRID:
@@ -241,7 +241,7 @@ def _cases_by_distance(resets_at: int, hourly: Sequence[float], first_idx: int, 
             share_value = None
             if share_start is not None and share_target is not None and share_start >= MIN_SHARE:
                 share_value = used * share_target / share_start
-            cases.append(Case(resets_at, s // 24, math.ceil((t - s) / 24), abs(point - actual), point, actual,
+            cases.append(Case(resets_at, s // 24, math.ceil((t - s) / 24), miss(point, actual), point, actual,
                               share_value))
     return cases, skipped
 
@@ -333,7 +333,7 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
     skipped = 0
     for i, week in enumerate(measured):
         start = week.resets_at - WEEK_HOURS * 3600
-        found, missed = _cases_by_distance(week.resets_at, week.hourly, week.first_idx, WEEK_HOURS,
+        found, missed = _cases_by_distance(week, WEEK_HOURS,
                                            lambda s, i=i, week=week, start=start: history.levels(
                                                i, start, week.hourly, s))
         cases += found
@@ -344,7 +344,7 @@ def run(samples: Sequence[Sample], log_hours: Optional[Dict[str, object]], now: 
         first_idx = first_measured_idx(current_samples, current_start)
         n = len(measured)
         if len(hourly) > first_idx + 1:
-            found, missed = _cases_by_distance(reset, hourly, first_idx, len(hourly) - 1,
+            found, missed = _cases_by_distance(WeekHistory(reset, hourly, first_idx), len(hourly) - 1,
                                                lambda s: history.levels(n, current_start, hourly, s))
             cases += found
             skipped += missed

@@ -10,7 +10,7 @@ from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STAT
                                    status_for, typical_estimated, typical_level, week_levels,
                                    week_levels_sourced)
 from tokentempo.forecast import MAX_BLEND_WEEKS, _interp, measured_weeks
-from tokentempo.forecast import KnownPast, _backtest_errors
+from tokentempo.forecast import KnownPast, _backtest_errors, miss
 from tokentempo import forecast as forecast_module, forecasts, paths
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Window
@@ -330,10 +330,11 @@ class WeekForecastTests(unittest.TestCase):
         now = RESET - WEEK / 2
         window = Window("seven_day", 45.0, RESET)
         full = synthetic_week(RESET - 4 * WEEK, 70) + synthetic_week(RESET - 5 * WEEK, 75)
-        counted = forecast_week(window, full + self._history(60), now)
+        mids = (25.0, 50.0, 90.0)     # a week at the limit by mid-week would not be checked
+        counted = forecast_week(window, full + self._history(60, mids), now)
         self.assertIsNotNone(counted.accuracy)
         self.assertEqual(counted.stage, 3)
-        skipped = forecast_week(window, full + self._history(100), now)
+        skipped = forecast_week(window, full + self._history(100, mids), now)
         self.assertIsNone(skipped.accuracy)
         self.assertEqual(skipped.stage, 2)
 
@@ -401,8 +402,97 @@ class CalibrationTests(unittest.TestCase):
         self.assertIsNone(KnownPast([], log).k_now((start, current[:11], 10.0)))
 
 
+def _readings(resets_at: int, level_at) -> list:
+    """Hourly samples of a finished window reading `level_at(hour)` percent."""
+    start = resets_at - WEEK
+    return [(start + h * 3600, level_at(h), resets_at) for h in range(1, 169)]
+
+
 class WeekLevelsTests(unittest.TestCase):
     PAST = RESET - 3 * WEEK
+
+    def test_the_stop_is_the_first_hour_from_which_the_week_stayed_at_the_limit(self) -> None:
+        def level(h: int) -> float:
+            if h < 80:
+                return min(100.0, 2.0 * h)                  # 100 from hour 50, reset at hour 80
+            return min(100.0, 2.0 * (h - 80))               # 100 again from hour 130
+        week = measured_weeks(_readings(self.PAST, level), RESET)[0]
+        self.assertEqual(week.stop_idx, 130)
+
+    def test_a_week_reset_after_the_limit_that_never_returned_is_not_stopped(self) -> None:
+        samples = _readings(self.PAST, lambda h: min(100.0, 2.0 * h) if h < 80 else 0.0)
+        week = measured_weeks(samples, RESET)[0]
+        self.assertIsNone(week.stop_idx)
+        self.assertEqual(week_levels([week], None, None, RESET - WEEK)[0][1], week.hourly)
+
+    # One point per hour, at the limit from hour 100; beside it an even week that ends at 84 %.
+    def _stopped_beside(self, *others) -> list:
+        stopped = _readings(self.PAST + WEEK, lambda h: min(100.0, float(h)))
+        samples = stopped + [s for n, per_hour in enumerate(others) for s in
+                             _readings(self.PAST - n * WEEK, lambda h, p=per_hour: p * h)]
+        return measured_weeks(samples, RESET)
+
+    def test_a_stopped_week_goes_on_like_a_forecast_made_at_the_stop(self) -> None:
+        for others, at_134, end in (((0.5,), 124.0, 148.1), ((), 126.2, 152.5)):
+            with self.subTest(others=others):
+                weeks = self._stopped_beside(*others)
+                levels = dict(week_levels(weeks, None, None, RESET - WEEK))[self.PAST + WEEK]
+                self.assertEqual(levels[:101], weeks[-1].hourly[:101])
+                self.assertAlmostEqual(levels[134], at_134, delta=0.05)
+                self.assertAlmostEqual(levels[168], end, delta=0.05)
+
+    def test_only_the_last_free_weeks_show_how_a_stopped_week_would_have_gone_on(self) -> None:
+        def forecast_after(older_end: float):
+            free = [older_end] * 15 + [40.0] * 5 + [90.0 if n % 2 else None for n in range(10)]
+            samples = []
+            for n, end in enumerate(free):
+                resets_at = RESET - (len(free) - n) * WEEK
+                samples += (_readings(resets_at, lambda h: min(100.0, float(h))) if end is None
+                            else shaped_week(resets_at, end))
+            now = RESET - WEEK + 84 * 3600
+            levels = week_levels(measured_weeks(samples, now), None, None, RESET - WEEK)
+            fc = forecast_week(Window("seven_day", 45.0, RESET), samples + [(now, 45.0, RESET)], now)
+            stopped_end = levels[-2][1][-1]     # every other week of the last ten, the newest one free
+            return stopped_end, fc.point
+
+        for older_end in (40.0, 5.0):
+            with self.subTest(older_end=older_end):
+                stopped_end, point = forecast_after(older_end)
+                self.assertAlmostEqual(stopped_end, 142.3, delta=0.05)
+                self.assertAlmostEqual(point, 88.1, delta=0.05)
+
+    def test_a_week_that_ends_at_zero_says_nothing_about_the_rest(self) -> None:
+        emptied = measured_weeks(_readings(self.PAST - WEEK, lambda h: 30.0 if h < 100 else 0.0), RESET)
+        levels = dict(week_levels(emptied + self._stopped_beside(0.5), None, None, RESET - WEEK))
+        self.assertAlmostEqual(levels[self.PAST + WEEK][168], 148.1, delta=0.05)
+
+    def test_a_week_known_only_from_the_log_shows_how_a_stopped_week_would_have_gone_on(self) -> None:
+        sourced = week_levels_sourced(self._stopped_beside(), _log(self.PAST, 1, lambda h: 1.0), 0.5, RESET - WEEK)
+        self.assertEqual([entry[2] for entry in sourced], [169, 0])
+        self.assertAlmostEqual(sourced[-1][1][168], 148.1, delta=0.05)
+
+    def test_an_early_limit_does_not_tip_a_quiet_week(self) -> None:
+        def quiet(h: int) -> float:
+            return 2.0 * h / 24 if h <= 24 else 2.0 + 58.0 * (h - 24) / 144
+        samples = [s for n in (4, 3, 2) for s in _readings(RESET - n * WEEK, quiet)]
+        samples += _readings(RESET - WEEK, lambda h: min(100.0, 5.0 * h))
+        now = RESET - WEEK + 12 * 3600
+        fc = forecast_week(Window("seven_day", 1.0, RESET), samples + [(now, 1.0, RESET)], now)
+        self.assertLess(fc.point, 50.0)
+        self.assertEqual(fc.status, STATUS_ROOM)
+
+    def test_the_limit_leaves_end_values_of_past_weeks_and_marks_later_hours_as_estimated(self) -> None:
+        samples = _readings(self.PAST + WEEK, lambda h: min(100.0, float(h)))
+        samples += _readings(self.PAST, lambda h: 0.5 * h)
+        log = _log(self.PAST, 2, lambda h: 1.0)
+        for hour, estimated in ((100, False), (101, True)):
+            with self.subTest(hour=hour):
+                now = RESET - WEEK + hour * 3600
+                fc = forecast_week(Window("seven_day", 10.0, RESET), samples + [(now, 10.0, RESET)], now)
+                self.assertEqual(fc.typical_now_estimated, estimated)
+                self.assertEqual(fc.past_weeks, [(self.PAST, 84.0), (self.PAST + WEEK, 100.0)])
+        # 100 % came in the first 100 units of activity; counting the hours after the stop would give 0.595
+        self.assertAlmostEqual(KnownPast(self._stopped_beside(), log).k_now(None), 1.0, places=3)
 
     def test_measured_hours_keep_their_value_and_unmeasured_weeks_follow_the_log(self) -> None:
         log = _log(self.PAST, 3, lambda h: 1.0)
@@ -423,14 +513,15 @@ class WeekLevelsTests(unittest.TestCase):
         log = _log(self.PAST, 3, lambda h: 1.0)
         measured = [_measured(self.PAST + WEEK, 0.25), _measured(self.PAST + 2 * WEEK, 0.5, first_idx=100)]
         sourced = week_levels_sourced(measured, log, 0.5, RESET - WEEK)
-        by_week = {resets_at: known_from for resets_at, _, known_from in sourced}
+        by_week = {resets_at: known_from for resets_at, _, known_from, _ in sourced}
+        self.assertEqual({entry[3] for entry in sourced}, {168})      # no week here stood at the limit
         self.assertEqual(by_week[self.PAST + WEEK], 0)
         self.assertEqual(by_week[self.PAST + 2 * WEEK], 100)
         self.assertEqual(by_week[self.PAST], 169)   # only from the session log
         self.assertFalse(typical_estimated(sourced[1:2], 84.0))
         self.assertTrue(typical_estimated(sourced, 84.0))
-        self.assertFalse(typical_estimated([(1, [0.0], 100)], 100.0))
-        self.assertTrue(typical_estimated([(1, [0.0], 100)], 99.0))
+        self.assertFalse(typical_estimated([(1, [0.0], 100, 168)], 100.0))
+        self.assertTrue(typical_estimated([(1, [0.0], 100, 168)], 99.0))
 
     def test_hours_before_the_first_measurement_follow_the_log_share(self) -> None:
         # Activity is 1/h up to hour 50, then nothing until hour 100: share at 50 is half of that at 100.
@@ -597,11 +688,29 @@ class BacktestTests(unittest.TestCase):
         self.assertIsNotNone(base.k)
 
 
+    def test_beyond_the_limit_there_is_nothing_to_miss(self) -> None:
+        self.assertEqual((miss(130.0, 100.0), miss(90.0, 100.0)), (0.0, 10.0))
+        self.assertEqual((miss(130.0, 80.0), miss(90.0, 80.0)), (50.0, 10.0))
+
+    def _errors_after_two_even_weeks(self, level_at) -> list:
+        samples = [s for n in (3, 2) for s in shaped_week(RESET - n * WEEK, 80.0)]
+        return _backtest_errors(KnownPast(measured_weeks(samples + _readings(RESET - WEEK, level_at), RESET), None))
+
+    def test_a_week_that_ended_at_the_limit_is_hit_by_any_forecast_above_it(self) -> None:
+        # at mid-week 75 % are used, the forecast is far above 100
+        self.assertEqual(self._errors_after_two_even_weeks(lambda h: min(100.0, h * 75.0 / 84)), [0.0])
+
+    def test_a_week_already_at_the_limit_at_mid_week_is_not_checked(self) -> None:
+        self.assertEqual(self._errors_after_two_even_weeks(lambda h: min(100.0, 2.0 * h)), [])
+        # at the limit at mid-week and reset afterwards: nothing was left to foresee there either
+        self.assertEqual(self._errors_after_two_even_weeks(lambda h: min(100.0, 2.0 * h) if h < 100 else 30.0), [])
+
+
 class BenchBandTests(TempHomeTestCase):
     NOW = 1_800_000_000
 
     def write(self, **overrides) -> None:
-        data = {"bench_version": 1, "generated_at": self.NOW - 3600, "by_distance": {"1": {"e": 16.0, "n": 7}}}
+        data = {"bench_version": 2, "generated_at": self.NOW - 3600, "by_distance": {"1": {"e": 16.0, "n": 7}}}
         data.update(overrides)
         write_json_atomic(paths.benchmark_file(), data)
 
@@ -615,7 +724,7 @@ class BenchBandTests(TempHomeTestCase):
         self.assertIsNotNone(forecasts.read_bench(self.NOW))                    # exactly 48 hours still counts
         self.write(generated_at=self.NOW - 172801)
         self.assertIsNone(forecasts.read_bench(self.NOW))                       # 48 hours and a second
-        self.write(bench_version=2)
+        self.write(bench_version=1)          # measured with the former error measure
         self.assertIsNone(forecasts.read_bench(self.NOW))
         self.write(generated_at="gestern")
         self.assertIsNone(forecasts.read_bench(self.NOW))

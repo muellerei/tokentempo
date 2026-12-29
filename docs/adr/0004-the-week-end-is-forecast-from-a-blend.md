@@ -30,4 +30,4 @@ A rough forecast with a wide band is intended; a jumping point is not, because d
 
 ## Consequences
 
-The week has no value only while nothing is used and the typical level is under the floor, or when there are no comparable earlier weeks (then the share value serves, from 10 % of the time and 3 % share on). The width of the band, which absorbs the caution upwards, is in [ADR 0005](0005-the-band-narrows-by-days-until-the-reset.md).
+The week has no value only while nothing is used and the typical level is under the floor, or when there are no comparable earlier weeks (then the share value serves, from 10 % of the time and 3 % share on). An earlier week that stopped at the limit enters the blend continued beyond the stop ([ADR 0028](0028-weeks-at-the-limit-count-with-their-demand.md)). The width of the band, which absorbs the caution upwards, is in [ADR 0005](0005-the-band-narrows-by-days-until-the-reset.md).

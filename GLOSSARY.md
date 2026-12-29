@@ -92,7 +92,7 @@ _Avoid_: proportion
 The benchmark candidate that adds the typical rest to the usage so far and ignores how this week runs (the blend with beta 0).
 
 <a id="typical-level"></a>**typical level**:
-The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that a week behind it was not measured at that hour, `typical_weeks` over how many weeks it is the mean.
+The mean height of the past weeks at the current hour (`typical_now`), the value the blend divides by (with a floor, see **blend**). `typical_now_estimated` says that the value of a week behind it is estimated at that hour (before its measurement began, or after it hit the limit, see **stopped week**), `typical_weeks` over how many weeks it is the mean. After a stopped week the level can exceed 100.
 _Avoid_: usual, typical share
 
 <a id="fair-pace"></a>**fair pace**:
@@ -120,8 +120,12 @@ A past window with at least one sample of its own; its end is its last measureme
 _Avoid_: observed week, real week
 
 <a id="log-week"></a>**log week**:
-A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**. At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week in the **rhythm** (`LOG_WEEK_WEIGHT`); the **typical level** and the **blend** count it like a measured week. Its end appears in `estimated_weeks`.
+A past week without measurement, rebuilt from session logs (`log_weeks`): activity times **k**. At most `MAX_LOG_WEEKS` (8) count, each at half the weight of a measured week in the **rhythm** (`LOG_WEEK_WEIGHT`); the **typical level** and the **blend** count it like a measured week. Its end appears in `estimated_weeks`. A log week that reached the limit cannot be told apart from one that did not, so it is never a **stopped week**.
 _Avoid_: estimated week (the list name only)
+
+<a id="stopped-week"></a>**stopped week**:
+A measured week that stood at 100 % from some hour to its end (`stop_idx`); after a reset in mid-week the last such stretch counts. What it would have used after the stop is unknown, so the typical level and the **blend** continue it from there like a forecast made at that hour. Its end in `past_weeks` stays the reported 100 %.
+_Avoid_: full week, capped week
 
 <a id="k"></a>**k**:
 The percent of the limit one unit of session-log activity costs, taken from measured hours of finished weeks. It turns log activity into percent for log weeks and for the typical level.
@@ -136,7 +140,7 @@ How much evidence the learned rhythm rests on, from 0 to 1: `evidence / (evidenc
 _Avoid_: trust, certainty, probability
 
 <a id="accuracy"></a>**accuracy**:
-The mean absolute error, in points, of the blend made at mid-week, checked against the real ends of earlier measured weeks (`accuracy`). It is `null` until `MIN_BACKTEST_ERRORS` (3) weeks can be checked; the first two measured weeks are never checked, so this takes at least five. It gates **upgrade_allowed**.
+The mean absolute error, in points, of the blend made at mid-week, checked against the real ends of earlier measured weeks (`accuracy`). A week that ended at 100 % counts any forecast above 100 % as a hit, and a week already at 100 % at mid-week is not checked. It is `null` until `MIN_BACKTEST_ERRORS` (3) weeks can be checked; the first two measured weeks are never checked, so this takes at least five. It gates **upgrade_allowed**.
 _Avoid_: backtest error, hit rate
 
 <a id="stage"></a>**stage**:

@@ -111,7 +111,7 @@ class DistanceTests(unittest.TestCase):
         # the reading is 10 at hour 6 and 0 at every other hour (an idle session sent an old value)
         hourly = [0.0] * 169
         hourly[6] = 10.0
-        cases, skipped = _cases_by_distance(1, hourly, 0, 30, lambda s: [[0.5 * h for h in range(169)]])
+        cases, skipped = _cases_by_distance(WeekHistory(1, hourly), 30, lambda s: [[0.5 * h for h in range(169)]])
         table = _distance_table(cases)
         # from hour 6 the forecast for hour t is 10 + 0.5 * (t - 6) * sqrt(10 / 3), the target is 0, so the
         # error is the forecast itself; nine cases start on day 0 (the other six have used 0 and forecast 0)
@@ -170,6 +170,47 @@ class LeakageTests(unittest.TestCase):
         b = KnownPast([week], log).levels(0, start, later.hourly, 48)
         self.assertEqual(a, b)
         self.assertGreater(len(a), 0)
+
+
+class LimitTests(unittest.TestCase):
+    """A week that ended at the limit is only known to have needed at least 100 %."""
+
+    FIRST = RESET - 3 * WEEK
+
+    def _history(self, level_at) -> KnownPast:
+        """Two even weeks to 80 %, then one reading `level_at(hour)` percent."""
+        samples = [s for n in (2, 1) for s in shaped_week(self.FIRST - n * WEEK, 80)]
+        samples += [(self.FIRST - WEEK + h * 3600, level_at(h), self.FIRST) for h in range(1, 169)]
+        return KnownPast(measured_weeks(samples, RESET), None)
+
+    def test_candidates_and_the_beta_hint_count_a_forecast_beyond_the_limit_as_a_hit(self) -> None:
+        history = self._history(lambda h: min(100.0, float(h)))     # at the limit from hour 100
+        sink = benchmark._Sink()
+        points = benchmark._score_measured_weeks(history, sink)
+        self.assertEqual(sink.by_week("blend"), {str(self.FIRST): 0.0})
+        self.assertEqual(points[0.5], [0.0])
+
+    def test_the_first_day_counts_a_forecast_beyond_the_limit_as_a_hit(self) -> None:
+        history = self._history(lambda h: min(100.0, float(h)))
+        day = benchmark._first_day_by_hour([], history)
+        self.assertEqual((day[-1]["e"], day[-1]["n"]), (0.0, 1))
+
+    def test_cases_by_distance_count_a_forecast_beyond_the_limit_as_a_hit(self) -> None:
+        history = self._history(lambda h: min(100.0, float(h)))
+        week = history.measured[2]
+        cases, _ = _cases_by_distance(week, 168, lambda s: history.levels(2, self.FIRST - WEEK, week.hourly, s))
+        late = [c for c in cases if c.actual == 100.0]
+        self.assertTrue(any(c.point > 100.0 for c in late))
+        self.assertEqual({c.error for c in late if c.point >= 100.0}, {0.0})
+
+    def test_a_forecast_from_an_hour_at_the_limit_counts_nowhere(self) -> None:
+        history = self._history(lambda h: min(100.0, 10.0 * h))     # at the limit from hour 10
+        day = benchmark._first_day_by_hour([], history)
+        self.assertEqual([(e["n"], e["of"]) for e in day[8:10]], [(1, 1), (0, 0)])
+        week = history.measured[2]
+        cases, _ = _cases_by_distance(week, 168, lambda s: history.levels(2, self.FIRST - WEEK, week.hourly, s))
+        self.assertEqual({c.day for c in cases}, {0})     # start hour 6, the only one with something used
+        self.assertEqual(len(cases), len(range(12, 169, 6)))
 
 
 class CandidateLeakageTests(unittest.TestCase):

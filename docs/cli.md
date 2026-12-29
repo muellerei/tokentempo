@@ -87,10 +87,10 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.daily_budget`, `five.daily_budget` | number or `null` | percentage points per remaining day until the limit is reached; `week` only |
 | `week.pace_24h`, `five.pace_24h` | number or `null` | usage of the last 24 hours in percentage points; `week` only |
 | `week.pace_avg_24h`, `five.pace_avg_24h` | number or `null` | mean usage per 24 hours since the start of the window; `week` only, from one hour of window time |
-| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; `null` without earlier weeks; `week` only |
+| `week.typical_now`, `five.typical_now` | number or `null` | the [typical level](../GLOSSARY.md#typical-level) now (percent), measured or estimated from the history; the same quantity `S̄` that the blend computes with; can be above 100, because a week that hit the limit is [continued](forecast.md#weeks-at-the-limit) beyond it; `null` without earlier weeks; `week` only |
 | `week.typical_weeks`, `five.typical_weeks` | whole number or `null` | over how many weeks `typical_now` is the mean (the last weeks the blend uses, at most `MAX_BLEND_WEEKS`); the app names it on the tile "Usual at this time"; `null` without `typical_now`; `week` only |
-| `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history or from before its measurement began); the display then puts "~" before the number; without `typical_now` `false` |
-| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
+| `week.typical_now_estimated`, `five.typical_now_estimated` | boolean | `true` if `typical_now` contains at least one week that did not measure this hour (reconstructed only from the Claude Code history, or from before its measurement began, or from after it hit the limit); the display then puts "~" before the number; without `typical_now` `false` |
+| `week.accuracy`, `five.accuracy` | number or `null` | the [accuracy](../GLOSSARY.md#accuracy): mean error of the blend (`point`) in percentage points, checked on earlier weeks, each only at mid-week and only if it measured that hour and was below 100 % then; for a week that ended at 100 % a forecast above it counts as a hit; `null` as long as fewer than three weeks can be checked (at least five weeks with measurement); `week` only |
 | `week.weeks_of_history`, `five.weeks_of_history` | number | number of finished, fully observed [measured weeks](../GLOSSARY.md#measured-week) (weeks begun mid-week feed into `confidence`, `measured_days` and `accuracy` but are not counted here) |
 | `week.confidence`, `five.confidence` | number | the [confidence](../GLOSSARY.md#confidence) from 0 to 1; the display does not name it, it only controls the budget decision (the band width does not depend on it) |
 | `week.measured_days`, `five.measured_days` | number | measured days the forecast learns from: sum of the own measured hours of all past weeks in the profile (from the first measured value, a full week 7.0) divided by 24, one decimal; the current week does not count; `five` always 0 |
@@ -446,10 +446,11 @@ to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--j
 start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
 time limit, under a second on real data. The collector writes the same object once a day to
 `benchmark.json` in the data folder, numbers only. New fields are optional, a reader ignores the unknown.
+Errors and counts treat 100 % as a lower bound and leave out hours already at 100 % ([forecast.md](forecast.md#benchmark-how-well-would-each-rule-have-hit)).
 
 | Field | Meaning |
 |---|---|
-| `bench_version` | version of the case formation and error measure, 1; the forecast reads only this version |
+| `bench_version` | version of the case formation and error measure, 2; the forecast reads only this version |
 | `generated_at` | time of the computation (Unix seconds); the forecast discards files that are more than 48 hours old |
 | `by_distance` | per distance `"1"` to `"7"` (whole days between start and target hour, only distances with cases): `e` mean error in points, `n` number of start days; `error_for_day` reads only these two fields, a missing distance means `n` = 0 |
 | `candidates` | per candidate `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 values, day 1 to 6 = hour ÷ 24, mean error in percent of the end value), `by_week` (reset time as text, mean error of the week) and for `blend`, `share`, `amount`, `linear` additionally `by_day_log` (log weeks only) |
@@ -460,7 +461,7 @@ time limit, under a second on real data. The collector writes the same object on
 | `first_day_by_hour` | 24 entries for hour 1 to 24 of the week: `h`, `e` (mean error of the forecast in percent of the end value, `null` without a value), `n` (weeks with a value), `of` (scored weeks); the value of a week is the blend with a floor as in the forecast (without usage no value); the share value applies only without comparable weeks and from 10 % of the week's time (from hour 17). The forecast does not read the field |
 
 ```json
-{"bench_version": 1, "generated_at": 1796835600,
+{"bench_version": 2, "generated_at": 1796835600,
  "by_distance": {"1": {"e": 1.4, "n": 7}, "2": {"e": 2.9, "n": 6}},
  "candidates": {"blend": {"by_day": [41.0, 17.2], "by_week": {"1796230800": 6.1}}},
  "coverage_by_day": [0.83, 0.9], "skipped": 3, "hint": null,

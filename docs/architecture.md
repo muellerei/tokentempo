@@ -223,7 +223,7 @@ Outside the data folder the Mac app creates only:
 | `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
 | `guard.py` | guard for subagents (PreToolUse hook): effective model, running subagents, decision |
 | `mcp.py` | read-only MCP server on stdio (JSON-RPC with the standard library) over the same functions as the commands |
-| `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks, reconstruction, estimates, rhythm |
+| `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks (continued past the limit), accuracy, reconstruction, estimates, rhythm |
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |

@@ -249,6 +249,7 @@ The decisions behind it, most of them out of a defect or a measurement. Each is 
 - [Identifiers follow the GitHub account](docs/adr/0018-identifiers-follow-the-github-account.md): there is no domain of its own.
 - [No migration code](docs/adr/0019-no-migration-code-in-the-repository.md): one machine had old data.
 - [The app's language comes from the core](docs/adr/0020-the-apps-language-comes-from-the-core.md): one source, so statusline and app cannot disagree.
+- [Weeks at the limit count with their demand](docs/adr/0028-weeks-at-the-limit-count-with-their-demand.md): a week that stopped at 100 % is not one that needed nothing more; continuing it lowered the error of later weeks by 21 to 25 % in a simulated history with twice the usage.
 
 ## Contributing
 

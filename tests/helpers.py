@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
@@ -30,13 +31,25 @@ def save_config(config) -> None:
     write_json_atomic(paths.config_file(), config.to_dict())
 
 
+def fill_samples(path: Path) -> None:
+    """Enough measured values that the history has pages to damage."""
+    with closing(sqlite3.connect(str(path))) as conn, conn:
+        conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                         "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+
+
+def remember_claude_dir(value: object) -> None:
+    """Note Claude Code's folder in ``install.json`` of the data folder, as ``setup`` does."""
+    from tokentempo import paths
+    (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": value}, default=str))
+
+
 def damage_history(path: Path, kind: str) -> None:
     """Make the history unreadable, as a failing disk or an interrupted copy would."""
     from tokentempo.store import Store
     path.unlink(missing_ok=True)
-    with closing(Store(path).connect()) as conn, conn:
-        conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
-                         "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+    Store(path).connect().close()
+    fill_samples(path)
     damage_file(path, kind)
 
 

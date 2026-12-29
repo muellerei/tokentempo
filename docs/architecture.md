@@ -94,8 +94,9 @@ read, never message content.
 
 ### Usage per hour
 
-Before anything else, `collect` (and `bootstrap`, and `collect --forget-names`) brings back a history that is damaged,
-gone or empty (`historycopy.py`, [when and how](cli.md#restoring-the-history)). The copy it restores from is made
+Before anything else, `collect` brings back a history that is damaged, gone or empty, and whoever writes into the
+history (the gathering below, `collect --forget-names`) does so again under `usage.lock` and writes nothing while that
+is still due (`historycopy.py`, [when and how](cli.md#restoring-the-history)). The copy it restores from is made
 with SQLite's backup after each run that read the logs, checked, and only then put in the place of the old copy. The
 decision: [ADR 0032](adr/0032-the-history-heals-from-an-hourly-copy.md).
 

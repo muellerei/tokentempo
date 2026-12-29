@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
-               metering, ownentries, paths, usagehours)
+               locking, metering, ownentries, paths, usagehours)
 from .config import (FLOAT_RANGES, LANGUAGE_VALUES, TEXT_VALUES, Config, ConfigError, load_config, read_raw_config,
                      valid_value)
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
@@ -381,22 +381,23 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
     t = Translator(detect_language(config.language))
     if config.collect_names:  # the next run would bring the names back
         return 1, t("forget.names_on")
-    historycopy.heal(time.time())  # a damaged history could not be cleaned, and the copy would keep the names
     try:
-        outcome = usagehours.forget_names()
-        if outcome != "busy":
+        # One lock for all the files: a collection in between would copy names again or write over the copy.
+        with locking.exclusive(paths.usage_lock_file()) as held:
+            if not held:
+                return 1, t("forget.busy")
+            outcome = usagehours.forget_names()
             # It holds names too, and with the costs off nothing would ever write it again.
             paths.costs_cache_file().unlink(missing_ok=True)
+            try:
+                historycopy.forget(outcome == "ok")
+            except historycopy.CopyKept:
+                raise
+            except (OSError, sqlite3.Error) as exc:
+                return 1, t("forget.copy_failed", error=safe_text(exc))
     except (OSError, sqlite3.Error) as exc:
         return 1, t("forget.failed", error=safe_text(exc))
-    if outcome != "busy":
-        try:
-            historycopy.forget(outcome == "ok")
-        except historycopy.CopyKept as exc:
-            return 1, t("forget.failed", error=safe_text(exc))
-        except (OSError, sqlite3.Error) as exc:
-            return 1, t("forget.copy_failed", error=safe_text(exc))
-    return (1 if outcome == "busy" else 0), t(f"forget.{outcome}")
+    return 0, t(f"forget.{outcome}")
 
 
 # ---------------------------------------------------------------- forecasts
@@ -408,7 +409,6 @@ def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
     noted cannot be listed), "busy" or "failed".
     """
     current = now if now is not None else time.time()
-    historycopy.heal(current)
     outcome = _harvest(current, backlog=True, full=force)
     if outcome not in ("ok", "fresh"):
         return outcome

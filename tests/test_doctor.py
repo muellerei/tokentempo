@@ -13,12 +13,12 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_history
+from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_history, remember_claude_dir
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import app, doctor, historycopy, paths  # noqa: E402
+from tokentempo import app, doctor, historycopy, paths, store  # noqa: E402
 from tokentempo import __version__  # noqa: E402
 from tokentempo.config import Config, load_config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
@@ -706,7 +706,7 @@ class HistoryTests(DoctorTestCase):
     def test_a_locked_history_is_not_damaged(self) -> None:
         self.series({"generated_at": self.now})
         Store(paths.database_file()).connect().close()
-        with locked_history(paths.database_file()):
+        with locked_history(paths.database_file()), mock.patch.object(store, "READ_WAIT_SECONDS", 0.05):
             self.assertEqual(self.check("history")["code"], "ok")
 
     def collected(self) -> None:
@@ -979,9 +979,6 @@ class ReportTests(DoctorTestCase):
 
 
 class ConfigDirTests(DoctorTestCase):
-    def remember(self, folder: Path) -> None:
-        (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": str(folder)}))
-
     def code(self) -> str:
         return self.check("config_dir")["code"]
 
@@ -996,7 +993,7 @@ class ConfigDirTests(DoctorTestCase):
     def test_the_variable_against_the_remembered_folder(self) -> None:
         link = self.home / "link"
         link.symlink_to(self.claude)
-        self.remember(self.claude)
+        remember_claude_dir(self.claude)
         self.assertEqual(self.code(), "ok")
         for same in (self.claude, link):
             os.environ["CLAUDE_CONFIG_DIR"] = str(same)
@@ -1006,7 +1003,7 @@ class ConfigDirTests(DoctorTestCase):
         self.assertEqual((result["status"], result["code"]), ("warning", "differs"))
 
     def test_an_unreachable_folder_is_a_warning_in_both_languages(self) -> None:
-        self.remember(self.home / "gone\u202e")
+        remember_claude_dir(self.home / "gone\u202e")
         result = self.check("config_dir")
         self.assertEqual((result["status"], result["code"]), ("warning", "unreachable"))
         for language in ("de", "en"):

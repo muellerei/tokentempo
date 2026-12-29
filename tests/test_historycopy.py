@@ -16,9 +16,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAMAGE_KINDS, damage_file, locked_history
+from helpers import DAMAGE_KINDS, damage_file, fill_samples, locked_history
 from test_usagehours import H, HOUR, NOW, HarvestTestCase, rec
-from tokentempo import app, historycopy, locking, paths, usagehours
+from tokentempo import app, historycopy, locking, paths, store, usagehours
 from tokentempo.config import Config, load_config
 from tokentempo.i18n import Translator, detect_language
 from tokentempo.jsonio import read_json, write_json_atomic
@@ -57,9 +57,7 @@ class CopyTestCase(HarvestTestCase):
         """A collected history with enough pages to damage, and its copy."""
         self.log("p/s.jsonl", *[rec(H - i * HOUR, f"m{i}", branch=f"geheimzweig-{i}") for i in range(200)])
         self.assertEqual(self.harvest(), "ok")
-        with closing(sqlite3.connect(str(self.db))) as conn, conn:
-            conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
-                             "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+        fill_samples(self.db)
         if copy:
             historycopy.write_copy()
 
@@ -179,7 +177,7 @@ class HealTests(CopyTestCase):
             conn.execute("DELETE FROM samples")
         before = self.db.read_bytes()
         self.assertEqual(self.heal(), "")
-        with locked_history(self.db):
+        with locked_history(self.db), mock.patch.object(store, "READ_WAIT_SECONDS", 0.05):
             self.assertEqual(self.heal(), "")
         self.db.chmod(0)
         try:
@@ -287,12 +285,13 @@ class PendingHealTests(CopyTestCase):
         elif how == "uncollected":
             Store(self.db).connect().close()
 
-    def fails_once(self):
+    def fails(self, times: int = 1):
+        """The first `times` attempts to restore fail."""
         real, calls = historycopy._backup, []
 
         def backup(source: Path, target: Path) -> None:
             calls.append(1)
-            if len(calls) == 1:
+            if len(calls) <= times:
                 raise sqlite3.OperationalError("database or disk is full")
             real(source, target)
 
@@ -314,7 +313,7 @@ class PendingHealTests(CopyTestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             return app.forget_names()
 
-    def assert_refused(self, before: bytes, cache_kept: bool = True) -> None:
+    def assert_refused(self, before: bytes, cache_kept: bool = True) -> str:
         cache = paths.costs_cache_file()
         cache.write_text("{}")
         code, text = self.forget()
@@ -323,26 +322,58 @@ class PendingHealTests(CopyTestCase):
         self.assertIn(start.split(":")[0], text)
         self.assertEqual(self.copy.read_bytes(), before)
         self.assertEqual(cache.exists(), cache_kept)
+        return text
 
     def test_a_failed_healing_collects_nothing_over_the_copy(self) -> None:
         self.collected()
         before = self.copy.read_bytes()
         for how in self.GONE:
-            with self.subTest(how), self.fails_once():
+            with self.subTest(how), self.fails(2):
                 self.lose(how)
                 self.collect()
                 self.assertEqual(self.copy.read_bytes(), before)
-                self.assertIn("copy", self.error())
+                self.assertIn("disk is full", self.error())
                 self.collect(NOW + HOUR)
                 self.assertEqual(self.samples(), 2000)
                 self.assertIsNone(self.error())
                 self.copy.write_bytes(before)
 
+    def test_the_same_run_heals_again_before_it_collects(self) -> None:
+        self.collected()
+        for how in self.GONE:
+            with self.subTest(how), self.fails():
+                self.lose(how)
+                self.collect()
+                self.assertIsNone(self.error())
+                self.assertEqual(self.samples(), 2000)
+                self.assertEqual(self.samples(self.copy), 2000)
+
+    def test_a_healing_that_only_fails_to_note_itself_does_not_stop_the_collection(self) -> None:
+        self.collected()
+        self.lose("missing")
+        with mock.patch.object(historycopy, "write_json_atomic", side_effect=OSError("disk full")), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.harvest(NOW + HOUR), "ok")
+        self.assertIn("could not restore the history: disk full", err.getvalue())
+        self.assertEqual(self.samples(), 2000)
+
+    def test_a_locked_history_is_waited_for_as_long_as_it_takes_to_write(self) -> None:
+        self.collected()
+        with closing(sqlite3.connect(str(self.db), isolation_level=None, check_same_thread=False)) as holder:
+            holder.execute("BEGIN EXCLUSIVE")
+            release = threading.Timer(0.6, holder.execute, ("ROLLBACK",))
+            release.start()
+            try:
+                with mock.patch.object(store, "READ_WAIT_SECONDS", 0.05):
+                    self.assertEqual(self.harvest(NOW + HOUR), "ok")
+            finally:
+                release.join()
+
     def test_bootstrap_after_a_failed_healing_fails_and_keeps_the_copy(self) -> None:
         self.collected()
         before = self.copy.read_bytes()
         for how in self.GONE:
-            with self.subTest(how), self.fails_once():
+            with self.subTest(how), self.fails():
                 self.lose(how)
                 self.assertEqual(self.bootstrap(), "failed")
                 self.assertEqual(self.copy.read_bytes(), before)
@@ -354,16 +385,21 @@ class PendingHealTests(CopyTestCase):
         self.collected()
         before = self.copy.read_bytes()
         self.lose("empty")
-        real = historycopy.heal
         with closing(sqlite3.connect(str(self.db), isolation_level=None)) as holder:
-            holder.execute("BEGIN EXCLUSIVE")
-
-            def heal_then_release(now: float) -> None:
-                real(now)
-                holder.execute("ROLLBACK")
+            def locked(real):
+                """Held during both attempts to heal, free for everything else the run reads."""
+                def call(now: float) -> None:
+                    holder.execute("BEGIN EXCLUSIVE")
+                    try:
+                        real(now)
+                    finally:
+                        holder.execute("ROLLBACK")
+                return call
 
             with mock.patch.object(historycopy, "WAIT_SECONDS", 0.1), \
-                 mock.patch.object(historycopy, "heal", heal_then_release):
+                 mock.patch.object(store, "READ_WAIT_SECONDS", 0.1), \
+                 mock.patch.object(historycopy, "heal", locked(historycopy.heal)), \
+                 mock.patch.object(historycopy, "restore", locked(historycopy.restore)):
                 self.collect()
         self.assertEqual(self.copy.read_bytes(), before)
         self.assertIsNotNone(self.error())
@@ -374,9 +410,9 @@ class PendingHealTests(CopyTestCase):
         self.collected()
         before = self.copy.read_bytes()
         for how in self.GONE:
-            with self.subTest(how), self.fails_once():
+            with self.subTest(how), self.fails():
                 self.lose(how)
-                self.assert_refused(before)
+                self.assertIn("disk is full", self.assert_refused(before))
 
     def test_forgetting_leaves_a_damaged_history_that_could_not_be_healed(self) -> None:
         self.collected()

@@ -17,9 +17,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-from . import locking, paths
+from . import locking, paths, store
 from .jsonio import read_json, safe_text, write_json_atomic
-from .store import Store, is_damaged, keep_private
+from .store import Store, has_table, is_damaged, keep_private, open_read_only
 
 WAIT_SECONDS = 5  # for a lock of another process
 NOTE = "history_restored"  # in ``collector.json``
@@ -52,7 +52,7 @@ def write_copy() -> None:
                 raise sqlite3.DatabaseError("the new copy is damaged")
         # Checked on what would take its place: the history can vanish after its collection, and the statusline
         # starts an empty one.
-        if has_collected(new) is not True and usable_copy() is not False:
+        if _behind_the_copy(new):
             raise sqlite3.OperationalError("the history holds no finished collection, the copy of before stays")
         os.replace(new, target)
     finally:
@@ -70,6 +70,25 @@ def heal(now: float) -> None:
                 _heal(now)
     except Exception as exc:  # noqa: BLE001 - neither the poll nor the collection may depend on this
         print(f"tokentempo: could not restore the history: {safe_text(exc)}", file=sys.stderr)
+
+
+def restore(now: float) -> None:
+    """`heal` for a caller that holds the usage lock and is about to write: raises while a healing is still due.
+
+    What it would write otherwise could later replace the copy, or make a damaged file whole without its values.
+    """
+    failure = None
+    try:
+        _heal(now)
+    except Exception as exc:  # noqa: BLE001 - what counts is the state it leaves
+        failure = exc
+    history = paths.database_file()
+    # A history that is only locked must not fail here earlier than the write that follows would.
+    if is_damaged(history) or _behind_the_copy(history, WAIT_SECONDS):
+        raise failure or sqlite3.OperationalError("the history is not restored from its copy yet, nothing was "
+                                                  "changed; the next run tries again")
+    if failure is not None:
+        print(f"tokentempo: could not restore the history: {safe_text(failure)}", file=sys.stderr)
 
 
 def keep_note(state: Dict[str, object]) -> None:
@@ -98,40 +117,42 @@ def name_files() -> Tuple[Tuple[Path, ...], Tuple[Path, ...]]:
 def forget(has_history: bool) -> None:
     """Remove every file that may still hold forgotten names and copy the history anew.
 
-    Raises if the copy cannot be written again, also while the logs are being read; the old one is gone then.
+    The caller holds the usage lock. Raises if the copy cannot be written again; the old one is gone then.
     Raises `CopyKept` instead if the history was lost or damaged meanwhile: the old copy is all there is.
     """
-    with locking.exclusive(paths.usage_lock_file()) as held:
-        history = paths.database_file().resolve()
-        copy, aside = paths.history_copy_file(), paths.history_damaged_file()
-        for leftover in (_beside(history, ".new"), _beside(history, ".empty"), _beside(copy, ".new"),
-                         _beside(aside, ".new"), aside):
+    history, copy = paths.database_file().resolve(), paths.history_copy_file()
+    readable, damaged = name_files()
+    for leftover in (*readable, *damaged, _beside(history, ".empty")):
+        if leftover != copy:
             _remove(leftover)
-        try:
-            if not has_history:
-                _remove(copy)
-            elif held:
-                write_copy()
-            else:
-                raise OSError("the logs are being read")
-        except BaseException as exc:
-            if (is_damaged(history) or has_collected(history) is False) and usable_copy() is not False:
-                raise CopyKept(str(exc)) from exc
+    try:
+        if has_history:
+            write_copy()
+        else:
             _remove(copy)
-            raise
+    except BaseException as exc:
+        if (is_damaged(history) or has_collected(history) is False) and usable_copy() is not False:
+            raise CopyKept(str(exc)) from exc
+        _remove(copy)
+        raise
 
 
-def has_collected(path: Path) -> Optional[bool]:
+def has_collected(path: Path, wait: Optional[float] = None) -> Optional[bool]:
     """Whether the history holds a finished collection; None if that cannot be told right now."""
     try:
         if not path.exists() or path.stat().st_size == 0:
             return False
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'harvest'").fetchone() is None:
+        with closing(open_read_only(path, wait)) as conn:
+            if not has_table(conn, "harvest"):
                 return False
             return conn.execute("SELECT 1 FROM harvest WHERE last_success IS NOT NULL").fetchone() is not None
     except (sqlite3.Error, OSError):
         return None
+
+
+def _behind_the_copy(history: Path, wait: Optional[float] = None) -> bool:
+    """Whether `history` holds no finished collection while the copy may: then it must not take its place."""
+    return has_collected(history, wait) is not True and usable_copy() is not False
 
 
 def _heal(now: float) -> None:
@@ -184,7 +205,7 @@ def _roll_back(history: Path) -> None:
     if not (history.exists() and _beside(history, "-journal").exists()):
         return
     try:
-        with closing(sqlite3.connect(str(history), timeout=1)) as conn:
+        with closing(sqlite3.connect(str(history), timeout=store.READ_WAIT_SECONDS)) as conn:
             conn.execute("PRAGMA schema_version")
     except sqlite3.Error:
         pass
@@ -201,7 +222,7 @@ def _set_aside(history: Path) -> None:
         _remove_journal(aside)  # of an earlier damage: SQLite would play it into this file
         os.replace(new, aside)
     finally:
-        _unlink(new)
+        new.unlink(missing_ok=True)
 
 
 def _backup(source: Path, target: Path) -> None:
@@ -212,7 +233,7 @@ def _backup(source: Path, target: Path) -> None:
         if status in (_BUSY, _LOCKED) and time.monotonic() > deadline:
             raise sqlite3.OperationalError("database is locked")
 
-    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=WAIT_SECONDS)) as reader, \
+    with closing(open_read_only(source, WAIT_SECONDS)) as reader, \
          closing(sqlite3.connect(str(target), timeout=WAIT_SECONDS)) as writer:
         reader.backup(writer, progress=give_up, sleep=0.05)
 
@@ -221,20 +242,13 @@ def _beside(path: Path, suffix: str) -> Path:
     return path.with_name(path.name + suffix)
 
 
-def _unlink(path: Path) -> None:
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-
-
 def _remove_journal(path: Path) -> None:
-    _unlink(_beside(path, "-journal"))
+    _beside(path, "-journal").unlink(missing_ok=True)
 
 
 def _remove(path: Path) -> None:
     """A database file of our own together with its journal."""
-    _unlink(path)
+    path.unlink(missing_ok=True)
     _remove_journal(path)
 
 

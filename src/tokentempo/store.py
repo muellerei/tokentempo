@@ -22,6 +22,8 @@ MIN_CHANGE_PCT = 0.5
 RESET_TOLERANCE_SECONDS = 15 * 60
 # History older than this is pruned.
 RETENTION_DAYS = 400
+# The interface and `doctor` wait for a look into the history: a longer lock counts as "cannot be told".
+READ_WAIT_SECONDS = 1.0
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS samples (
@@ -59,12 +61,24 @@ def keep_private(path: Path) -> None:
             pass  # a file of another owner: the hooks still have to work
 
 
+def open_read_only(path: Path, timeout: Optional[float] = None) -> sqlite3.Connection:
+    """A connection that neither writes nor creates the file."""
+    wait = READ_WAIT_SECONDS if timeout is None else timeout
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)
+
+
+def has_table(conn: sqlite3.Connection, name: str) -> bool:
+    """The statusline creates the history with its samples only; the other tables come with the first collection."""
+    found = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
+    return found is not None
+
+
 def is_damaged(path: Path) -> bool:
     """Whether the history is broken itself; locked, no permission or no file is not. Reads only."""
     try:
         if not path.exists():
             return False
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+        with closing(open_read_only(path)) as conn:
             return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
     # The class is all that tells them apart before Python 3.11, and OperationalError is a DatabaseError.
     except (sqlite3.OperationalError, OSError):

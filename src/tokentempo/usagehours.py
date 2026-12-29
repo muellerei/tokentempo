@@ -15,6 +15,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -25,7 +26,7 @@ from .forecast import HISTORY_DAYS
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY
 from .sessionlogs import unique_usage
-from .store import RETENTION_DAYS, Store, is_damaged
+from .store import RETENTION_DAYS, Store, has_table, open_read_only
 
 HOUR = 3600
 BACKLOG_LIMIT = 24 * HOUR  # a longer one takes minutes to read, which only a run without a time limit may do
@@ -130,10 +131,9 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
     with locking.exclusive(paths.usage_lock_file()) as held:
         if not held:
             return "busy"
+        historycopy.restore(now)
         with closing(_open()) as conn:
             row = conn.execute("SELECT last_success, complete_from FROM harvest").fetchone()
-            if row is None:
-                _refuse_over_the_copy()
             last, complete = row if row else (None, None)
             roots = roots if roots is not None else sessionlogs.log_roots()
             resolved = {_encodable(str(root.resolve())) for root in roots}
@@ -163,14 +163,6 @@ def _run(now: float, backlog: bool, plan: Optional[str], full: bool, roots: Opti
                 _write(conn, rows, plan, int(now), complete, resolved)
     # Only after the lock is given back: a second open of it would wait for itself.
     return refresh_changes(now)
-
-
-def _refuse_over_the_copy() -> None:
-    """For a history that never finished a collection: the healing is still due, and what would be written here
-    would later replace the copy it needs."""
-    if historycopy.usable_copy() is not False:
-        raise sqlite3.OperationalError("the history is not restored from its copy yet, nothing was changed; "
-                                       "the next run tries again")
 
 
 def unreachable_folder() -> Optional[Path]:
@@ -532,9 +524,8 @@ def _project_usage(spans: Sequence[Optional[Tuple[float, float]]], now: float, p
         end = metering.first_hour(int(span[1])) if span[1] < int(now) else int(now) // HOUR + 1
         hours.append(range(begin, end))
     # Read only and with a short wait: the interface is waiting for `json`.
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
-        # The statusline creates the file; the table is only there once the logs have been gathered.
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'harvest'").fetchone() is None:
+    with closing(open_read_only(path)) as conn:
+        if not has_table(conn, "harvest"):
             return result
         row = conn.execute("SELECT complete_from FROM harvest").fetchone()
         if row is None:
@@ -656,11 +647,10 @@ def _holds_names(path: Path) -> bool:
     if not path.exists():
         return False
     # Read only and with a short wait: the interface is waiting for `json`.
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+    with closing(open_read_only(path)) as conn:
         if conn.execute("PRAGMA user_version").fetchone()[0] == NAMES_PENDING:
             return True
-        # The statusline creates the history; the table is only there once the logs have been gathered.
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_hours'").fetchone() is None:
+        if not has_table(conn, "usage_hours"):
             return False
         named = " OR ".join(f"{c} IS NOT NULL" for c in NAME_COLUMNS)
         return conn.execute(f"SELECT 1 FROM usage_hours WHERE {named} LIMIT 1").fetchone() is not None
@@ -669,45 +659,36 @@ def _holds_names(path: Path) -> bool:
 def forget_names() -> str:
     """Remove the stored names from the rows and from the bytes of the file; the sums stay.
 
-    Returns "ok", "none" (there is no history) or "busy" (the logs are being read); database errors propagate,
+    The caller holds the usage lock. Returns "ok" or "none" (there is no history); database errors propagate,
     also for a history that first has to be healed.
     """
-    history = paths.database_file()
-    with locking.exclusive(paths.usage_lock_file()) as held:
-        if not held:
-            return "busy"
-        # A rebuild can turn a damaged file into a whole one that lacks values, which would then replace the copy.
-        if is_damaged(history):
-            raise sqlite3.DatabaseError("the history is damaged and could not be restored")
-        if not history.exists():
-            _refuse_over_the_copy()
-            return "none"
-        with closing(_open()) as conn:
-            if conn.execute("SELECT 1 FROM harvest").fetchone() is None:
-                _refuse_over_the_copy()
-            grouped = [c for c in _COLUMNS[:12] if c not in NAME_COLUMNS]
-            fields = [f"NULL AS {c}" if c in NAME_COLUMNS else c if c in grouped else f"SUM({c}) AS {c}"
-                      for c in _COLUMNS]
-            # Overwrites what is deleted from here on, so that a failing rebuild leaves none of these names.
-            conn.execute("PRAGMA secure_delete = ON")
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(f"CREATE TEMP TABLE bare AS SELECT {', '.join(fields)} FROM usage_hours "
-                             f"GROUP BY {', '.join('usage_hours.' + c for c in grouped)}")
-                conn.execute("DELETE FROM usage_hours")
-                conn.execute("INSERT INTO usage_hours SELECT * FROM bare")
-                _drop_unused_names(conn)
-                # Deleting single rows leaves copies in pages that stay in use; emptying the table overwrites them all.
-                conn.execute("CREATE TEMP TABLE kept AS SELECT * FROM names")
-                conn.execute("DELETE FROM names")
-                conn.execute("INSERT INTO names SELECT * FROM kept")
-                conn.execute(f"PRAGMA user_version = {NAMES_PENDING}")
-                conn.execute("COMMIT")
-            except BaseException:
-                conn.execute("ROLLBACK")
-                raise
-            # Deleted values stay in free pages until the file is rebuilt. Also without any name left,
-            # so that a run after a failed VACUUM finishes the job.
-            conn.execute("VACUUM")
-            conn.execute("PRAGMA user_version = 0")
+    historycopy.restore(time.time())  # a damaged history could not be cleaned, and the copy would keep the names
+    if not paths.database_file().exists():
+        return "none"
+    with closing(_open()) as conn:
+        grouped = [c for c in _COLUMNS[:12] if c not in NAME_COLUMNS]
+        fields = [f"NULL AS {c}" if c in NAME_COLUMNS else c if c in grouped else f"SUM({c}) AS {c}"
+                  for c in _COLUMNS]
+        # Overwrites what is deleted from here on, so that a failing rebuild leaves none of these names.
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(f"CREATE TEMP TABLE bare AS SELECT {', '.join(fields)} FROM usage_hours "
+                         f"GROUP BY {', '.join('usage_hours.' + c for c in grouped)}")
+            conn.execute("DELETE FROM usage_hours")
+            conn.execute("INSERT INTO usage_hours SELECT * FROM bare")
+            _drop_unused_names(conn)
+            # Deleting single rows leaves copies in pages that stay in use; emptying the table overwrites them all.
+            conn.execute("CREATE TEMP TABLE kept AS SELECT * FROM names")
+            conn.execute("DELETE FROM names")
+            conn.execute("INSERT INTO names SELECT * FROM kept")
+            conn.execute(f"PRAGMA user_version = {NAMES_PENDING}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        # Deleted values stay in free pages until the file is rebuilt. Also without any name left,
+        # so that a run after a failed VACUUM finishes the job.
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA user_version = 0")
     return "ok"

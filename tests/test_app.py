@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_file, damage_history, locked_history,
-                     response, save_config, synthetic_week)
+                     remember_claude_dir, response, save_config, synthetic_week)
 from test_costs import write_lines, write_meta
 from tokentempo import app, historycopy, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
@@ -1749,7 +1749,7 @@ class BootstrapUnreachableTests(TempHomeTestCase):
 
         import cli
         gone = Path(self._tmp.name) / "gone\u202e"
-        (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": str(gone)}))
+        remember_claude_dir(gone)
         self.assertEqual(app.bootstrap(), "unreachable")
         for language, word in (("de", "nicht erreichbar"), ("en", "cannot be reached")):
             paths.config_file().write_text(json.dumps({"language": language}))

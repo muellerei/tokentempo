@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import TempHomeTestCase  # noqa: F401  (sets sys.path)
+from helpers import TempHomeTestCase, remember_claude_dir  # noqa: F401  (sets sys.path)
 from tokentempo.jsonio import read_json, read_jsonl
 from tokentempo import paths, sessionlogs
 from tokentempo.sessionlogs import iter_usage
@@ -75,16 +75,12 @@ class LogRootsTests(unittest.TestCase):
     def roots(self) -> "list[str]":
         return [str(root.relative_to(self.home)) for root in LOG_ROOTS()]
 
-    def remember(self, value: object) -> None:
-        (self.home / "data").mkdir(exist_ok=True)
-        (self.home / "data" / "install.json").write_text(json.dumps({"claude_config_dir": value}))
-
     def test_the_variable_counts_while_nothing_is_remembered(self) -> None:
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
         self.assertEqual(self.roots(), ["session/projects", ".claude/projects", ".config/claude/projects"])
 
     def test_a_remembered_folder_goes_before_the_variable(self) -> None:
-        self.remember(str(self.home / "kept"))
+        remember_claude_dir(str(self.home / "kept"))
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
         self.assertEqual(self.roots(), ["kept/projects", ".claude/projects", ".config/claude/projects"])
         self.assertEqual(paths.claude_dir(), self.home / "kept")
@@ -93,7 +89,7 @@ class LogRootsTests(unittest.TestCase):
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
         for value in (None, "", "kept", "~/kept", 3, ["/x"], "/a\0b"):
             with self.subTest(value=value):
-                self.remember(value)
+                remember_claude_dir(value)
                 self.assertEqual(paths.claude_dir(), self.home / "session")
         for content in ("{broken", "[1]"):
             with self.subTest(content=content):
@@ -102,7 +98,7 @@ class LogRootsTests(unittest.TestCase):
 
 
     def test_a_folder_that_may_not_be_read_drops_out_without_an_error(self) -> None:
-        self.remember(str(self.home / "kept"))
+        remember_claude_dir(str(self.home / "kept"))
         for name in ("kept", ".claude"):
             (self.home / name / "projects" / "p").mkdir(parents=True)
             (self.home / name / "projects" / "p" / "s.jsonl").write_text("{}\n")

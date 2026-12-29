@@ -37,17 +37,19 @@ reports a [damaged](#doctor-checking-the-setup) file, and the next `collect` [re
 
 The measured percentages are stored only in `history.sqlite3`. After each run that read the session logs (`collect`,
 `bootstrap`), tokentempo copies it to `history-copy.sqlite3`; a copy that fails SQLite's quick check or cannot be
-written leaves the older one in place and does not make the run fail. `collect`, `bootstrap` and
-`collect --forget-names` first restore the history when it is damaged, or when it is missing, empty or has never
-finished a collection while the copy has. A damaged file is copied to `history-damaged.sqlite3` before; without a
-usable copy the history then starts empty. A locked file and one without permission are left alone. What was measured
-after the copy was made is lost, usually a value or none; the collection then reads the logs since the copy again.
-`collector.json` notes it as `history_restored`, and `doctor` tells it for seven days.
+written leaves the older one in place and does not make the run fail. The history is restored when it is damaged, or
+when it is missing, empty or has never finished a collection while the copy has: by `collect` before anything else,
+and by whoever is about to write into it (the collection of `collect` and `bootstrap`, `collect --forget-names`),
+under the same lock as the writing, so that a `collect` whose first attempt failed tries again. A damaged file is
+copied to `history-damaged.sqlite3` before; without a usable copy the history then starts empty. A locked file and one
+without permission are left alone. What was measured after the copy was made is lost, usually a value or none; the
+collection then reads the logs since the copy again. `collector.json` notes it as `history_restored`, and `doctor`
+tells it for seven days.
 
 While a restore is still due, nothing is written over the copy. If it fails (a lock, a full disk) or the copy cannot
-be read at the moment, a history that has never finished a collection collects nothing: the run notes
-`bootstrap_error`, `doctor` reports `failed`, `bootstrap` fails, and the next run tries the restore again. Such a
-history also never replaces the copy.
+be read at the moment, a history that is damaged or has never finished a collection collects nothing: the run notes
+the cause as `bootstrap_error`, `doctor` reports `failed`, `bootstrap` fails, and the next run tries the restore
+again. Such a history also never replaces the copy.
 
 ## `json`: all data for the interface
 

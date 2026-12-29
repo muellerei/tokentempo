@@ -14,11 +14,10 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, SECRET, TempHomeTestCase, response, save_config
+from helpers import DAY, SECRET, TempHomeTestCase, remember_claude_dir, response, save_config
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
 from tokentempo import app, changes, forecasts, historycopy, locking, metering, ownentries, paths, sessionlogs, usagehours
-from tokentempo.config import Config, load_config
-from tokentempo.i18n import Translator, detect_language
+from tokentempo.config import Config
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
@@ -638,23 +637,18 @@ class ForgetNamesTests(NameTestCase):
         self.assertFalse(paths.history_copy_file().exists())
         self.assert_no_name_anywhere()
 
-    def test_a_lock_taken_after_forgetting_leaves_no_copy_with_names(self) -> None:
+    def test_the_logs_stay_unread_until_the_copy_is_written(self) -> None:
         self.stored_with_leftovers()
-        real = usagehours.forget_names
+        real, free = historycopy.forget, []
 
-        def forget_then_lock() -> str:
-            outcome = real()
-            holder = locking.exclusive(paths.usage_lock_file())
-            holder.__enter__()
-            self.addCleanup(holder.__exit__, None, None, None)
-            return outcome
+        def forget(has_history: bool) -> None:
+            with locking.exclusive(paths.usage_lock_file()) as held:
+                free.append(held)
+            real(has_history)
 
-        with mock.patch.object(usagehours, "forget_names", forget_then_lock), \
-             mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
-            code, text = app.forget_names()
-        self.assertEqual(code, 1)
-        self.assertNotIn(Translator(detect_language(load_config().language))("forget.busy"), text)
-        self.assert_no_name_anywhere()
+        with mock.patch.object(historycopy, "forget", forget), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            self.assertEqual(app.forget_names()[0], 0)
+        self.assertEqual(free, [False])
 
     def test_without_a_history_no_file_stays(self) -> None:
         names = self.stored_with_leftovers()
@@ -675,8 +669,9 @@ class ForgetNamesTests(NameTestCase):
         self.log("p/s.jsonl", named(H, "a"))
         self.harvest()
         before = paths.database_file().read_bytes()
+        save_config(Config(collect_names=False))
         with locking.exclusive(paths.usage_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
-            self.assertEqual(usagehours.forget_names(), "busy")
+            self.assertEqual(app.forget_names()[0], 1)
         self.assertEqual(paths.database_file().read_bytes(), before)
 
     def test_without_a_history_nothing_is_created(self) -> None:
@@ -1151,9 +1146,6 @@ class RootTestCase(HarvestTestCase):
         records = [rec(H + hour * HOUR + i, f"{folder.name}-{hour}-{i}") for i in range(count)]
         self.log(str(folder / "projects" / "p" / f"{hour}.jsonl"), *records)
 
-    def remember(self, folder: object) -> None:
-        write_json_atomic(paths.data_dir() / "install.json", {"claude_config_dir": str(folder)})
-
     def run_at(self, hour: int, backlog: bool = True, **kw: object) -> str:
         return usagehours.harvest(H + hour * HOUR + 1800, backlog=backlog, places=self.places, **kw)
 
@@ -1172,7 +1164,7 @@ class RootTestCase(HarvestTestCase):
 
 class RememberedFolderTests(RootTestCase):
     def test_a_run_without_the_variable_reads_the_remembered_folder(self) -> None:
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         for hour in range(10):
             self.used(self.own, hour)
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
@@ -1182,7 +1174,7 @@ class RememberedFolderTests(RootTestCase):
         self.assertEqual(self.responses(), 10)
 
     def test_the_variable_of_another_account_adds_nothing(self) -> None:
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         for hour in range(10):
             self.used(self.own, hour)
             self.used(self.foreign, hour, count=2)  # would show in the sum
@@ -1198,12 +1190,12 @@ class RememberedFolderTests(RootTestCase):
             self.used(self.own if hour >= 3 else self.standard, hour)
         self.assertEqual(self.run_at(7), "ok")  # the collector after an upgrade, nothing remembered yet
         self.assertEqual(self.responses(), 3)
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.assertEqual(self.run_at(9), "ok")
         self.assertEqual(self.responses(), 10)
 
     def test_nothing_is_read_while_the_folder_cannot_be_reached(self) -> None:
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.used(self.standard, 0)
         self.used(self.own, 0)
         self.assertEqual(self.run_at(0), "ok")
@@ -1222,7 +1214,7 @@ class RememberedFolderTests(RootTestCase):
         self.assertEqual(self.responses(), 8)
 
     def test_a_folder_that_may_not_be_listed_is_not_reachable(self) -> None:
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.used(self.own, 0)
         for locked in (self.own, self.own / "projects"):
             with self.subTest(locked=locked.name):
@@ -1236,7 +1228,7 @@ class RememberedFolderTests(RootTestCase):
             self.assertEqual(self.run_at(0), "unreachable")
 
     def test_a_folder_without_projects_is_reachable(self) -> None:
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.own.mkdir()
         self.used(self.standard, 0)
         self.assertEqual(self.run_at(0), "ok")
@@ -1247,10 +1239,10 @@ class ReadFolderTests(RootTestCase):
     def test_the_stored_folders_are_those_of_the_last_successful_run(self) -> None:
         self.used(self.standard, 0)
         self.used(self.own, 0)
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.run_at(0)
         self.assertEqual(self.stored_roots(), self.resolved(self.standard, self.own))
-        self.remember(self.standard)
+        remember_claude_dir(self.standard)
         self.run_at(1)
         self.assertEqual(self.stored_roots(), self.resolved(self.standard))
 
@@ -1271,7 +1263,7 @@ class ReadFolderTests(RootTestCase):
         self.run_at(0)
         before = self.state()
         self.used(self.own, 0)
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.assertEqual(self.run_at(0, backlog=False), "fresh")
         self.assertEqual(self.run_at(1, backlog=False), "pending")
         self.assertEqual((self.state(), self.responses()), (before, 1))
@@ -1280,7 +1272,7 @@ class ReadFolderTests(RootTestCase):
         self.used(self.standard, 0)
         self.run_at(0)
         self.used(self.own, 0)
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.assertEqual(self.run_at(0), "ok")
         self.assertEqual(self.responses(), 2)
 
@@ -1289,7 +1281,7 @@ class ReadFolderTests(RootTestCase):
         self.run_at(5)
         self.assertEqual(self.state()[1], H + 5 * HOUR)
         self.used(self.own, 1)
-        self.remember(self.own)
+        remember_claude_dir(self.own)
         self.run_at(6)
         self.assertEqual(self.state()[1], H + HOUR)
 

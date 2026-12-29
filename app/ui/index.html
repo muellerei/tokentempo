@@ -797,7 +797,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "57";
+  const APP_VERSION = "58";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -1009,7 +1009,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         fillSettings();
         return;
       }
-      else if (t.name === "fallback") { await toggleFallback(t.checked); return; }
+      else if (t.name === "fallback") { await toggleCoreSwitch("api_fallback", t.checked); return; }
       else if (Object.hasOwn(CORE_SWITCHES, t.name)) { await toggleCoreSwitch(t.name, t.checked); return; }
       saveSettings();
       preview();
@@ -1202,11 +1202,6 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     }
     lastStatus = main.status;
     try { localStorage.setItem("tokentempo.lastStatus", main.status); } catch (e) { /* storage unavailable */ }
-  }
-
-  async function toggleFallback(on) {
-    try { await core(["config", "api_fallback", on ? "on" : "off"]); } catch (e) { console.warn(e); }
-    refresh(false);
   }
 
   // Only a visible window shows the costs, and reading them is the slow part of `json`.

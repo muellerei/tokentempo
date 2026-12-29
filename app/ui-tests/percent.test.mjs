@@ -372,6 +372,28 @@ for (const name of SWITCHES) {
   });
 }
 
+test("api_fallback: a refused call is reported as masked text and the switch keeps the state of the core", async () => {
+  for (const before of [false, true]) {
+    const { page, dialog } = await settingsPage({ api_fallback: before }, { onConfig: () => { throw new Error("config <b>unreadable</b>"); } });
+    await flip(page, "fallback", !before);
+    assert.match(dialog(), /role="alert">Die Einstellung konnte nicht geändert werden: config &lt;b&gt;unreadable&lt;\/b&gt;</);
+    assert.equal(!!box(dialog(), "fallback")[1], before);
+  }
+});
+
+test("api_fallback: an accepted call reads again and reports nothing", async () => {
+  const { page, d, dialog } = await settingsPage({ api_fallback: false }, {
+    onConfig: args => { d.api_fallback = args[2] === "on"; },
+  });
+  for (const on of [true, false]) {
+    page.log.calls.length = 0;
+    await flip(page, "fallback", on);
+    assert.deepEqual(page.log.calls.map(a => a.join(" ")), [`config api_fallback ${on ? "on" : "off"}`, "json --no-costs"]);
+    assert.equal(!!box(dialog(), "fallback")[1], on);
+    assert.doesNotMatch(dialog(), /role="alert"/);
+  }
+});
+
 test("switching off takes badge, sentence and colours back at once", async () => {
   const d = { ...data("de", { percent_change: change("running", 1.8) }), detected_periods: true, collect_names: true };
   const page = await runPage(() => d, {

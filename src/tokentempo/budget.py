@@ -109,6 +109,7 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
         "confidence": round(forecast.confidence, 2),
         "accuracy": _finite(forecast.accuracy),
         "limit_at": _limit_at(forecast, reset_at),
+        "metering": forecast.metering_state,
     }
 
 
@@ -168,7 +169,7 @@ def _significant(data: Optional[Dict[str, Any]]) -> Any:
     for key, entry in (data.get("windows") or {}).items():
         if entry:
             windows[key] = (entry.get("level"), entry.get("hint"), entry.get("used_pct"),
-                            round(entry.get("forecast_pct") or 0))
+                            round(entry.get("forecast_pct") or 0), entry.get("metering"))
     return (data.get("status"), data.get("tightest"), data.get("decision_allowed"),
             data.get("upgrade_allowed"), windows)
 
@@ -194,7 +195,7 @@ def update_budget(snapshot: Optional[Snapshot], now: float, config: Config, chan
         if previous is not None and recent and not changed:
             return previous
         if snapshot is not None and forecasts is None:
-            week, five, _ = build_forecasts(snapshot, now)
+            week, five, _ = build_forecasts(snapshot, now, config)
         else:
             week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
         result = compute_budget(snapshot, week, five, previous, config, now)
@@ -291,7 +292,9 @@ def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapsho
     """(weighted tokens, % of the weekly limit) of a typical past week, from the calibration of the forecast.
 
     The calibration (``estimate_log_weeks``) converts the session-log activity of past weeks into percent of
-    the limit with the forecast's ``k``, so both read the same value. Both sides are medians over the same weeks. None without calibration.
+    the limit with the forecast's ``k``, so both read the same value. The percent are those of the tariff that
+    holds now, which is what the tokens of a planned use would cost. Both sides are medians over the same weeks.
+    None without calibration.
     """
     window = snapshot.windows.get(SEVEN_DAY) if snapshot else None
     if window is None or week is None or not log_hours:
@@ -306,7 +309,7 @@ def typical_week(log_hours: Optional[Dict[str, Any]], snapshot: Optional[Snapsho
         total = sum(values[offset:offset + WEEK_HOURS])
         if total > 0 and percent > 0:
             tokens.append(total)
-            percents.append(percent)
+            percents.append(percent * week.tariff_now)
     if not tokens:
         return None
     return statistics.median(tokens), statistics.median(percents)

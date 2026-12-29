@@ -45,6 +45,7 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `agent_min_confidence` | below this [confidence](../GLOSSARY.md#confidence) (0 to 1) the budget does not influence the model choice | `0.5` |
 | `agent_max_accuracy_error` | upgrade only if the [accuracy](../GLOSSARY.md#accuracy) (`accuracy`) is at most this many percentage points (0 to 100) | `10.0` |
 | `statusline_warning` | warning segment in the Claude Code statusline when things get tight | `true` |
+| `announced_periods` | count Anthropic's [announced usage periods](forecast.md#announced-periods), all of them or none | `true` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
 comma-separated, `none` empties them.
@@ -52,6 +53,13 @@ comma-separated, `none` empties them.
 `statusline_warning` controls the statusline warning (see [features.md](features.md)), the `agent_*` switches
 the guard (see [cli.md](cli.md), section `guard`). `agent_guard_enabled` is the guard's emergency off, without touching
 `settings.json`; it also decides whether the warning says "brake on" or only "tight".
+
+Switch `announced_periods` off when an announced period does not apply to your account or runs differently there:
+`tokentempo config announced_periods off`. It switches off all periods of the list at once, past and coming, and
+tokentempo then computes as if the list were empty. `on` brings them back. The change takes effect at once, in
+`budget.json` too; only the level there keeps its usual hysteresis. The daily [benchmark](forecast.md#benchmark-how-well-would-each-rule-have-hit)
+of the other list is ignored right away, and until the next run of the collector that is not waiting, the built-in
+error table applies.
 
 Example:
 

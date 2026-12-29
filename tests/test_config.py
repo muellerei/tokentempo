@@ -6,8 +6,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import cli
 from helpers import TempHomeTestCase
-from tokentempo import app, config as config_module
+from tokentempo import app, config as config_module, paths
 from tokentempo.config import Config, load_config
+from tokentempo.jsonio import write_json_atomic
 
 
 class DefaultSharedCachesTests(unittest.TestCase):
@@ -18,6 +19,18 @@ class DefaultSharedCachesTests(unittest.TestCase):
 
     def test_fresh_config_has_no_shared_caches(self) -> None:
         self.assertEqual(Config().shared_caches, [])
+
+
+class AnnouncedPeriodsSettingTests(TempHomeTestCase):
+    def test_a_missing_key_or_an_invalid_value_means_on(self) -> None:
+        for name, raw in (("no file", None), ("old file", {"language": "de"}),
+                          ("text", {"announced_periods": "off"}), ("number", {"announced_periods": 0})):
+            with self.subTest(name):
+                if raw is not None:
+                    write_json_atomic(paths.config_file(), raw)
+                self.assertIs(load_config().announced_periods, True)
+        write_json_atomic(paths.config_file(), {"announced_periods": False})
+        self.assertIs(load_config().announced_periods, False)
 
 
 class LanguageSettingTests(TempHomeTestCase):

@@ -35,9 +35,11 @@ the part it measured, and its final value is its last measurement:
 - **Usual at this time:** the [typical level](../GLOSSARY.md#typical-level), the same quantity `S̄` that the blend computes with (section below).
 - **Blend:** every earlier week, measured or estimated, enters with its height per hour. For a late-started week
   the first measured value times the log share of those hours applies before the measurement began, without a log the share
-  of the profile.
+  of the profile. A week the limit stopped goes on beyond the stop (section "Weeks at the limit").
 - **[Accuracy](../GLOSSARY.md#accuracy) (`accuracy`):** each week is checked only at mid-week, only if it measured that hour, against its
-  final value and with the heights and the `k` of the weeks before it.
+  final value and with the heights and the `k` of the weeks before it. Exception: a week already at 100 % at
+  mid-week is not checked, and for a week that ended at 100 % any forecast above 100 % counts as a hit. It is
+  measured in the normal tariff (section "Figures in the normal tariff").
 
 Only `weeks_of_history` still counts the fully observed weeks alone. The percentage of confidence is internal
 and appears nowhere. What the display shows from when, counted in weeks that measured the respective hour:
@@ -106,6 +108,93 @@ bar compute from `point`; the caution upwards sits in the band alone.
 
 The curve runs from `used` to `point` along the shape of the profile.
 
+## Weeks at the limit
+
+A week that stood at 100 % until its reset (a [stopped week](../GLOSSARY.md#stopped-week)) says what was used up to
+the stop, not what would have been used after it. Read as it is, it claims that nothing more was needed, and someone
+who often hits the limit gets a forecast that is too low. So the heights of such a week go on after the stop with the
+same damped computation as the running week:
+
+`height(h) = blend(height(stop), other weeks, stop, target hour h)`
+
+- **Other weeks** are the last 10 of the same list that did not end at the limit and ended above 0, log weeks
+  included. Without one, an even week that reaches 100 % at its end stands in, spread over its hours by the tariff of
+  the running week (section "Announced periods").
+- **Damping and floor** of the blend apply. The pace up to the stop is the same for every hour after it, so it is
+  computed once per week.
+- **No cap:** After an early limit the continued week can reach several hundred percent (a stop at hour 20 next to
+  quiet weeks up to 60 %: 535 %). The forecast of the running week stays usable.
+- **Unchanged by this rule:** `past_weeks`, the end value, the profile, the fair pace and `k` do not see the
+  continuation. `k` counts a stopped week only up to the stop, because activity after it brought no percent. The
+  forecast reads the stop from the reported 100 %, never from a converted value. The figures that are measured in the
+  normal tariff also stop a week that goes beyond 100 % there (section "Figures in the normal tariff").
+- **Known limit:** A [log week](../GLOSSARY.md#log-week) that reached the limit cannot be recognized, it stays as it
+  is.
+
+Why this computation and not another is in [ADR 0028](adr/0028-weeks-at-the-limit-count-with-their-demand.md).
+
+## Announced periods
+
+Anthropic sometimes announces that usage counts differently for a while, for example at half rate over the holidays.
+tokentempo ships a list of these [announced periods](../GLOSSARY.md#announced-period), each with its start, end and
+factor. The tariff of an hour is the factor of the period that holds it, otherwise 1. A week at half rate looks like a
+quiet week, so read as reported it makes the forecast too low once the period is over, and earlier normal weeks make it
+too high while the period runs.
+
+Before the forecast reads the past, every earlier week is converted to the tariff of the running week, hour by hour:
+
+`gain'(h) = gain(h) / tariff(own week, h) · tariff(running week, h)`
+
+`activity'(h) = tokens(h) · tariff(running week, h)`
+
+- **Known end:** The running week's tariff includes its remaining hours. A period that ends on Thursday already counts
+  on Monday.
+- **First value:** The first value of a week holds all hours before it, measured or not. It is converted by the log
+  activity of those hours. Without logs that cover all of them, every hour counts the same.
+- **Fall:** Where a week falls (a reset in mid-week), the converted value falls in the same proportion, and 0 stays 0.
+- **`k`** is read from the converted log series, so it stays the percent per activity at the normal rate. Weeks known
+  only from the logs get the running week's tariff from the same series.
+- **Unchanged:** A week whose hours all have the same tariff as the running week's passes as it is. Without a period in
+  sight the forecast is bit for bit the same.
+- **Shown as it was:** `used` and `past_weeks` are what Claude reported. `estimated_weeks` weighs every hour with its
+  own tariff. `--reserve-like` uses the tariff that holds now.
+- **Known weakness:** While a period runs and usage is very high, the forecast can miss by up to 2 points more than
+  without the conversion, as long as weeks known only from the logs count. A log week cannot be recognized as stopped at the
+  limit.
+
+`json` and `budget --json` report what is in effect: `week.metering` holds the tariff of the running hour, the periods
+that touch the running week with their phase and how many measured weeks were converted
+([fields](cli.md#week-and-five-fields-of-the-forecast)).
+
+`tokentempo config announced_periods off` switches all periods off, for example when one does not apply to your
+account: everything then computes as with an empty list ([settings](settings.md#in-the-core-tokentempo-config-key-value)).
+
+Why the weeks are converted this way is in [ADR 0029](adr/0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md).
+
+### Figures in the normal tariff
+
+The forecast uses the tariff of the running week. The figures that say how good it is, and those that compare your
+own hours with each other, use the normal tariff. Otherwise they would change just because a period ran. One point of
+error is then always one point at the normal rate, so the limit `agent_max_accuracy_error` and figures from different
+months stay comparable.
+
+- **Accuracy and benchmark:** every week, the running one too, is converted once to the normal tariff and the log
+  series is read without any tariff. Then they compute as before. All periods of the list count, also for weeks
+  before tokentempo knew them, because the figures measure the method, not whether an update arrived in time.
+- **A week beyond 100 %** in the normal tariff would have stopped there: every hour above is held at 100, and the
+  [stopped week](../GLOSSARY.md#stopped-week) begins at the hour from which it stays there to its end. The forecast
+  itself does not cap, because it needs the demand beyond 100 %.
+- **A week that stopped below 100 %** in the normal tariff (usage counted more than normal) is only a lower bound, as
+  100 % is: a forecast above it counts as a hit, and nothing is checked from the hours after the stop.
+- **Jumps** count only hours in the normal tariff (section "Benchmark"), they are not converted.
+- **Rhythm from measurements:** every increase is divided by the tariff of the hour it happened in, otherwise the
+  hours of a period at half rate would look half as busy. The rhythm from the session logs counts tokens and needs
+  nothing.
+- **Pace of the last 24 hours:** `pace_ratio` is the usage of the last 24 hours divided by the mean per 24 hours of
+  this week, both in the normal tariff and not capped ([field](cli.md#week-and-five-fields-of-the-forecast)). Without it, the same work after the end of a period at half rate
+  looks faster than the week's average. There is none in the first 24 hours of a week or without usage.
+  `pace_24h`, `pace_avg_24h` and `daily_budget` stay the points Claude reported.
+
 ## Band: width by days until the reset
 
 The upper edge is `max(share value, point + w)` (the share value only from 10 % of the time and with at least 3 % profile share, otherwise `point + w`), the lower `max(used, point − w)`. The half width
@@ -121,20 +210,28 @@ measured day the measured error of the benchmark (`by_distance`) mixes in:
 
 `e(h) = (n · e_measured + 7 · table(7 − h) · point) / (n + 7)`
 
-`n` counts start days with this distance, `e_measured` is their mean error in points. The weight 7 for the
-table is set, not measured. Without a valid benchmark file the table alone applies. The confidence
+`n` counts start days with this distance, `e_measured` is their mean error in points. The benchmark measures it in
+the normal tariff, so around an [announced period](../GLOSSARY.md#announced-period) it first counts with the mean
+tariff of the hours still to come (a period at half rate that ends at hour 84 makes it 0.75 at hour 0 and 1 from
+hour 84 on). The table is a share of `point` and is in the right tariff already. The weight 7 for the
+table is set, not measured. A benchmark file is valid while it has the current `bench_version`, is at most 48 hours
+old and was computed with the announced periods in use. Without a valid file the table alone applies. The confidence
 (`confidence`) no longer enters the width.
 
 ## Benchmark: how well would each rule have hit
 
-Once a day the collector (`collect`) recomputes in the background how accurately each rule would have hit on your data,
+Once a day, and again when the list of announced periods in use changes, the collector (`collect`) recomputes in the
+background how accurately each rule would have hit on your data,
 without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
-the target week. The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
+the target week. A measured week is not checked from an hour at which 100 % were used, and a value of 100 % is
+only a lower bound: a forecast above it counts as a hit (`miss`). Log weeks count activity, not percent, so they keep
+the plain difference. All errors are points of the normal tariff (section "Figures in the normal tariff"). The result is `benchmark.json` (format in [cli.md](cli.md)); `tokentempo benchmark` shows it as a
 table.
 
 - **Fixed candidates:** blend (β 0.5), share (β 1), amount (β 0), linear, end value of the previous week and mean of earlier
-  end values. New candidates come only through a spec. The error is relative to the end value, at hours 24 to
+  end values (the mean takes a [stopped week](../GLOSSARY.md#stopped-week) with its continued end, the previous week
+  its end without the continuation). New candidates come only through a spec. The error is relative to the end value, at hours 24 to
   156 in steps of 6 hours, per day of the week and per week.
 - **First day by hour:** The forecast already appears in the first hours of the week (blend, otherwise
   share value). The benchmark computes its error individually for hours 1 to 24, over the same weeks
@@ -149,9 +246,11 @@ table.
   weeks by more than 2 points, it appears in the result. β stays fixed; the hint changes no computation.
 - **Jumps (`jump_share`):** sum of the increases of at least 2 points between two measurements of the same window
   divided by the usage of the week. Upper estimate for usage outside Claude Code (see
-  [data-sources.md](data-sources.md)).
-- **Version and age:** The forecast reads the file only if `bench_version` matches and `generated_at` is at most
-  48 hours ago. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
+  [data-sources.md](data-sources.md)). Only hours in the normal tariff count, in the jumps and in the usage: at half
+  rate every step of one whole point would become a jump of two. An increase that holds an hour of a period is left
+  out, also the first reading of a week, which holds every hour before it. A week wholly inside a period does not appear.
+- **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches, `generated_at` is at most
+  48 hours ago and `periods` equals the announced periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.
 
 ## Sentence under the bar
@@ -178,12 +277,12 @@ Everything estimated is visibly marked and is replaced by real measurements.
 
 1. **Start of the week before the measurement began:** If the measurement begins in the middle of the week, the course before is reconstructed from the Claude Code activity of that week (otherwise from the profile) and scaled to the first real value. Drawn thinner and lighter, legend "estimated before the measurement began". Applies only if the first value is ≥ 1 %.
 2. **Pace of the last 24 h:** uses this reconstruction and then carries the note "partly estimated".
-3. **Earlier weeks without measurement:** activity of the week times [`k`](../GLOSSARY.md#k), the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
+3. **Earlier weeks without measurement:** activity of the week times [`k`](../GLOSSARY.md#k), the percent per unit of Claude Code activity. `k` is the sum of the measured increases divided by the activity of the same hours, over all finished measured weeks, each on its own and from its first measurement (a drop and its compensation cancel out, the jump at the reset never counts). Around an [announced period](../GLOSSARY.md#announced-period) both are converted to the running week's tariff first, so `k` stays the percent per activity at the normal rate, and each estimated week is shown in the tariff of its own hours. So these weeks no longer drift when the current week gets measured values. Only without such a week, and as long as no finished measured week delivers log activity with an increase, the current week calibrates (`used / activity`, from 5 % usage and 24 h of data); then `k` moves with every hour. Drawn hatched with "~". Where usage in claude.ai and the desktop app is missing, the values are too low.
 4. **Replacing:** Every week with at least one measurement has its last measurement as its final value, without a limit on the start
    or end of the measurement (not hatched). A value is stored only on a change, so a gap after it means "no
    change seen". Only weeks entirely without measurement stay estimated. After about 8 weeks nothing is estimated any more.
 
-The tile "Usual at this time" shows `S̄`, so the same value the blend computes with, without the floor: The tile shows the real value, even if the blend divides with the floor. If an estimated week is part of the mean (reconstructed only from the history or from before its measurement began), "~" stands before the number, as with the earlier weeks in the course.
+The tile "Usual at this time" shows `S̄`, so the same value the blend computes with, without the floor: The tile shows the real value, even if the blend divides with the floor. If an estimated value is part of the mean (a week reconstructed only from the history, or an hour before its measurement began or after it hit the limit), "~" stands before the number, as with the earlier weeks in the course.
 
 ## Rejected for the weekly curve
 

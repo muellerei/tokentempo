@@ -210,6 +210,12 @@ class EffectiveModelTests(GuardTestCase):
         self.main_model("claude-opus-5-5", "<synthetic>")
         self.assertEqual(self.decision(self.run_guard()), "ask")
 
+    def test_a_transcript_line_nested_too_deeply_is_skipped(self) -> None:
+        self.main_model("claude-opus-5-5")
+        with Path(self.transcript).open("a") as handle:
+            handle.write('{"model": ' + "[" * 100000 + "\n")
+        self.assertEqual(guard.main_session_model(str(self.transcript)), "claude-opus-5-5")
+
     def test_explore_is_haiku(self) -> None:
         self.main_model("claude-opus-5-5")
         self.assertEqual(self.decision(self.run_guard(subagent_type="Explore")), "hint")

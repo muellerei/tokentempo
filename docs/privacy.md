@@ -22,8 +22,8 @@
 | `state.json` | last state of the limits |
 | `history.sqlite3` | history (time, window, percent, reset, source) |
 | `session_history.json` | hourly activity sums from the Claude Code histories |
-| `collector.json` | state of the collector (beat, last run, errors, day and outcome of the benchmark run) |
-| `benchmark.json` | error of the forecast rules per day and week, coverage, jump share: numbers only, no fields from the logs |
+| `collector.json` | state of the collector (beat, last run, errors, day, announced periods and outcome of the benchmark run) |
+| `benchmark.json` | error of the forecast rules per day and week, coverage, jump share, the announced periods of the shipped list it was computed with: numbers only, no fields from the logs, no personal data |
 | `pending_drop.json` | unconfirmed big drop (possible early reset) |
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |

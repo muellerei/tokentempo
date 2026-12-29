@@ -90,8 +90,8 @@ logs of the last 12 weeks (`tokentempo bootstrap`) only timestamps and token cou
 ### Forecast
 
 `forecast.py` computes from history and rhythm where usage lands at the reset, the [factor](../GLOSSARY.md#factor) and from that the [level](../GLOSSARY.md#level): room (`↗`), on pace (`→`), ease off (`↘`), limit (`■`), [early](../GLOSSARY.md#early) ("too early") while neither the blend nor the share value gives a number (the share value is the point only without comparable weeks and only from 10 % of the time; likewise the 5-hour window waits for 10 % of the time). `forecasts.py` gathers the inputs for this (history, rhythm, result of the benchmark) and is the
-common place for all outputs. `benchmark.py` recomputes once a day in the collector how accurately each rule
-would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
+common place for all outputs. `benchmark.py` recomputes once a day in the collector, and after a change of the
+announced periods, how accurately each rule would have hit, and delivers the width of the band (`benchmark.json`); it imports from `forecast.py`, not the other way round. Details: [forecast.md](forecast.md).
 
 ### Displays
 
@@ -143,6 +143,17 @@ statusline command the statusline computes the forecast itself (`menu_title` →
 | `forecast_week`, worst case synthetic (10 finished measured weeks, 18 weeks of log, `benchmark.json` present) | 1.98 ms | 3.45 ms |
 | `build_forecasts` including reading `benchmark.json` and the samples, worst case | 3.33 ms | 5.32 ms |
 
+**Statusline: weeks at the limit and announced periods** (29 Dec 2026, medians, other programs were running). Same
+synthetic worst case, the first three rows with the core before and after the change in turn, 150 calls each; the
+last row over 100 calls with a period in the list.
+
+| Measurement | Python 3.11.8 | Python 3.9.6 |
+|---|---|---|
+| `forecast_week` without a period or a week at the limit | 2.60 ms (before 2.61 ms) | 4.26 ms (before 4.16 ms) |
+| `forecast_week`, one announced period | 3.75 ms | 5.66 ms |
+| `forecast_week`, all ten earlier weeks at the limit | 3.61 ms (before 2.61 ms) | 5.41 ms (before 4.07 ms) |
+| `build_forecasts` including reading `benchmark.json` and the samples, one announced period | 5.49 ms | 9.16 ms |
+
 More than 10 weeks do not occur: The forecast reads samples of the last 70 days. The benchmark itself never runs in
 the statusline, only once a day in `collect`.
 
@@ -184,7 +195,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `install.json` | the install record: origin, Python, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
-| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_error`, `bench_slow` of the benchmark run |
+| `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
 | `pending_drop.json` | unconfirmed big drops (possible early reset) |
@@ -223,9 +234,10 @@ Outside the data folder the Mac app creates only:
 | `costs.py` | token costs from the same reader; baseline of the model shares; costs per project, branch and role (`costs`) |
 | `guard.py` | guard for subagents (PreToolUse hook): effective model, running subagents, decision |
 | `mcp.py` | read-only MCP server on stdio (JSON-RPC with the standard library) over the same functions as the commands |
-| `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks, reconstruction, estimates, rhythm |
+| `forecast.py` | profile, forecast (blend), band, `k` and heights of earlier weeks (continued past the limit), accuracy, reconstruction, estimates, rhythm |
 | `benchmark.py` | daily benchmark: error per rule, error by distance, coverage, hint, `jump_share` |
 | `forecasts.py` | forecast for the current state, common to all outputs |
+| `metering.py` | the list of announced periods and the conversion of past weeks to the running week's tariff; pure functions |
 | `budget.py` | budget state for agents (`budget.json`): level with hysteresis, tightest window, decision flags; reserve (factor after a use) and `typical_week` (tokens and limit percent of a typical week) |
 | `installer.py` | `setup` and `teardown`: the flow, one function per step, places and runners passed in (so tests need no real `launchctl`), the trust check, the copy, the install record, the wrapper, the collector, the app |
 | `claude_config.py` | the entries of `setup` in files of Claude Code (statusline, hook, MCP server, skill link) and their counterparts in `teardown`; removes only what the install record's `wrote` names; its own module so that no other step can touch these files |
@@ -238,6 +250,18 @@ Outside the data folder the Mac app creates only:
 
 Commands in `cli.py`: `statusline`, `collect`, `bootstrap`, `json`, `config`, `budget`, `costs`, `guard-stats`, `doctor`, `setup`, `teardown`, `mcp`, `guard`.
 Description and schema: [cli.md](cli.md).
+
+## Adding an announced period
+
+The list is `ANNOUNCED` in `metering.py`. It holds only periods that apply to every model and plan without a break;
+anything narrower would convert weeks of people it never applied to.
+
+1. Read Anthropic's announcement: start, end (with time zone) and factor.
+2. Add the entry with full hours in epoch seconds, a comment with the source, and keep the list ascending and without
+   overlap.
+3. Run `tests/test_metering.py`, it checks the form of the list.
+4. Add a line to `CHANGELOG.md`.
+5. Release. Installed copies learn of a period only from an update.
 
 ## Technology stack
 

@@ -11,3 +11,7 @@ Otherwise an uncertain forecast would trigger expensive runs.
 ## Consequences
 
 Until the [benchmark](../../GLOSSARY.md#benchmark) has run for enough weeks, accuracy is `null` and `upgrade_allowed` stays false. A missing benchmark file has the same effect.
+
+Forecasts from an hour with 100 % used always hit, so they are not checked, and a week that ended at 100 % counts a higher forecast as a hit ([ADR 0028](0028-weeks-at-the-limit-count-with-their-demand.md)).
+
+The limit `agent_max_accuracy_error` is in points of the normal tariff, so that an announced period does not move it ([ADR 0029](0029-past-weeks-are-converted-by-a-shipped-list-of-periods.md)).

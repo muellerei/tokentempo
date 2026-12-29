@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from . import metering
+from .metering import OVER_THRESHOLD, WEEK_HOURS
 from .model import Window
 from .store import RESET_TOLERANCE_SECONDS, Sample
 
@@ -28,14 +30,12 @@ STATUS_EASE = "ease"        # factor < 1: limit would be reached before the rese
 STATUS_LIMITED = "limited"  # limit reached
 
 ROOM_FACTOR = 1.25
-OVER_THRESHOLD = 100.0
 # The five-hour window, the week's share value as a point (without comparable weeks) and as upper band edge
 # wait for this share of their time: all divide by a small fraction of the elapsed time (the straight line,
 # the profile share, which reaches 3 % early through its even prior) and jump before it. The blend divides
 # by the typical level instead, which has a floor, so it may go earlier.
 EARLY_ELAPSED_PCT = 10.0
 
-WEEK_HOURS = 168
 MIN_WEEKS_STAGE2 = 2
 MIN_WEEKS_STAGE3 = 5
 # A week counts as complete only if we observed it from (nearly) the start.
@@ -71,10 +71,17 @@ class WeekHistory:
     hourly: List[float]  # cumulative usage per hour index 0..168
     # First hour index with a measurement; earlier hours are unknown. 0 for fully observed weeks.
     first_idx: int = 0
+    # First hour index from which the week stood at the limit to its end; what it would have used is unknown.
+    stop_idx: Optional[int] = None
 
     @property
     def end_value(self) -> float:
         return self.hourly[-1]
+
+    @property
+    def last_idx(self) -> int:
+        """Last hour index whose percent still says what was used."""
+        return WEEK_HOURS if self.stop_idx is None else self.stop_idx
 
     def measured_at(self, h: float) -> bool:
         """Whether hour `h` lies in the measured part of this week (earlier hours are unknown)."""
@@ -100,8 +107,9 @@ class Forecast:
     daily_budget: Optional[float] = None
     pace_24h: Optional[float] = None
     pace_avg_24h: Optional[float] = None
+    pace_ratio: Optional[float] = None  # last 24 hours against the week's average, both in the normal tariff
     typical_now: Optional[float] = None
-    typical_now_estimated: bool = False  # a week behind typical_now has no measurement at this hour
+    typical_now_estimated: bool = False  # a week behind typical_now is estimated at this hour
     typical_weeks: Optional[int] = None  # how many weeks typical_now is the mean of; None without typical_now
     accuracy: Optional[float] = None
     weeks_of_history: int = 0
@@ -120,6 +128,10 @@ class Forecast:
     past_weeks: List[Tuple[int, float]] = field(default_factory=list)
     # Percent per unit of session-log activity behind estimated_weeks; None without a basis.
     k: Optional[float] = None
+    repriced_weeks: int = 0  # measured weeks behind the forecast that were converted to the running week's tariff
+    tariff_now: float = 1.0  # how much usage counts now against normal (announced periods)
+    # What `metering` says in the outputs; None while no period touches the week or a week behind it.
+    metering_state: Optional[Dict[str, object]] = None
 
 
 def hourly_series(samples: Sequence[Sample], start: int, hours: int) -> List[float]:
@@ -176,7 +188,7 @@ def measured_weeks(samples: Sequence[Sample], now: float) -> List[WeekHistory]:
         start = resets_at - WEEK_HOURS * 3600
         hourly = hourly_series(group, start, WEEK_HOURS)
         hourly[-1] = max(group)[1]
-        weeks.append(WeekHistory(resets_at, hourly, first_measured_idx(group, start)))
+        weeks.append(WeekHistory(resets_at, hourly, first_measured_idx(group, start), metering.stop_hour(hourly)))
     return weeks
 
 
@@ -218,9 +230,14 @@ def typical_level(past_levels: Sequence[Sequence[float]], now_h: float) -> Optio
     return statistics.mean(_interp(w, now_h) for w in past_levels)
 
 
-def typical_estimated(levels: Sequence[Tuple[int, List[float], int]], now_h: float) -> bool:
-    """Whether a week behind `typical_level` has no measurement at hour `now_h` (the last weeks, like `recent_levels`)."""
-    return any(now_h < entry[2] for entry in levels[-MAX_BLEND_WEEKS:])
+def typical_estimated(levels: Sequence[Tuple[int, List[float], int, int]], now_h: float) -> bool:
+    """Whether a week behind `typical_level` is estimated at hour `now_h` (the last weeks, like `recent_levels`)."""
+    return any(now_h < entry[2] or now_h > entry[3] for entry in levels[-MAX_BLEND_WEEKS:])
+
+
+def pace_so_far(used: float, typical: float, mean_end: float, beta: float = BLEND_BETA) -> float:
+    """How this week runs against the typical one, damped by `beta` and with the floor of `blend`."""
+    return (used / max(typical, MIN_SHARE * mean_end)) ** beta
 
 
 def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, beta: float = BLEND_BETA,
@@ -242,13 +259,11 @@ def blend(used: float, past_levels: Sequence[Sequence[float]], now_h: float, bet
     # A typical level under 3 % of the end is nearly random (one quiet hour of a few weeks) and dividing by it
     # would make one point of usage swing the forecast. The floor keeps it rough but steady: in a real week one
     # point of usage moved the floored blend by about 10 points, the share value at a 3 % profile share by 33.
-    floor = MIN_SHARE * mean_end
-    if typical < floor and used <= 0:
+    if typical < MIN_SHARE * mean_end and used <= 0:
         return None   # no own value yet: the formula would give 0 and "room forever"
-    typical = max(typical, floor)
     # A week with an early reset ends below where it stood at `now_h`; nothing can end below the present value.
     rest = max(0.0, statistics.mean(t - s for t, s in zip(at_target, so_far)))
-    return used + rest * (used / typical) ** beta
+    return used + rest * pace_so_far(used, typical, mean_end, beta)
 
 
 def distance_days(now_h: float) -> int:
@@ -276,18 +291,21 @@ def mix_error(distance: int, point: float, measured: Optional[Tuple[int, float]]
     return (n * error + BENCH_PRIOR_N * table) / (n + BENCH_PRIOR_N)
 
 
-def error_for_day(bench: Optional[Dict[str, object]], now_h: float, point: float) -> float:
+def error_for_day(bench: Optional[Dict[str, object]], now_h: float, point: float, rate: float = 1.0) -> float:
     """Typical error in points of a forecast made `now_h` hours into the week, without a minimum width.
 
     Table B alone, or weighted with the measured error of the daily bench for this distance (the
     table counts as BENCH_PRIOR_N days). The bench is never trusted to be well formed.
+
+    The bench measures in the normal tariff, `rate` brings its error into the tariff of the hours still to come.
+    The table is a share of the point and so is in that tariff already.
     """
     distance = distance_days(now_h)
     try:
         entry = bench["by_distance"][str(distance)]  # type: ignore[index]
         n, error = int(entry["n"]), float(entry["e"])
         if n >= 0 and 0.0 <= error <= MAX_BENCH_ERROR:   # also false for nan
-            return mix_error(distance, point, (n, error))
+            return mix_error(distance, point, (n, error * rate))
     except (TypeError, KeyError, ValueError, OverflowError):   # OverflowError: n of inf or beyond float range
         pass
     return mix_error(distance, point, None)
@@ -307,6 +325,30 @@ def lower_edge(used: float, point: float, error: float) -> float:
 def recent_levels(levels: Sequence[Tuple]) -> List[List[float]]:
     """The heights of the last weeks; entries are `(resets_at, hourly, ...)`."""
     return [entry[1] for entry in levels][-MAX_BLEND_WEEKS:]
+
+
+def go_on_after_limit(levels: Sequence[Tuple], stops: Dict[int, int], even: Sequence[float]) -> List[Tuple]:
+    """Weeks the limit stopped, continued like a forecast made at that hour, from the weeks it did not stop.
+
+    Only the last of those count, as many as in the forecast. Without such a week `even`, a week that just
+    reaches the limit, stands in. The result is not capped: after an early limit it can reach several hundred
+    percent.
+    """
+    free = [entry[1] for entry in levels if entry[0] not in stops and entry[1][-1] > 0][-MAX_BLEND_WEEKS:] or [even]
+    mean = [sum(at) / len(free) for at in zip(*free)]   # statistics.mean took most of the forecast's time here
+    continued: List[Tuple] = []
+    for entry in levels:
+        stop = stops.get(entry[0])
+        if stop is None:
+            continued.append(entry)
+            continue
+        own = entry[1]
+        # `blend(own[stop], free, stop, target_h=h)` for every later hour: only the rest changes with h, the
+        # pace does not. One `blend` call per hour took 70 ms per forecast with ten stopped weeks.
+        pace = pace_so_far(own[stop], mean[stop], mean[-1])
+        tail = [own[stop] + max(0.0, mean[h] - mean[stop]) * pace for h in range(stop + 1, WEEK_HOURS + 1)]
+        continued.append((entry[0], own[:stop + 1] + tail) + tuple(entry[2:]))
+    return continued
 
 
 class KnownPast:
@@ -341,6 +383,26 @@ class KnownPast:
         return self._cache[key]
 
 
+def miss(point: float, actual: float, stopped: bool = False) -> float:
+    """Forecast error in points. An actual at the limit is only a lower bound: any forecast beyond it is a hit.
+
+    `stopped` says the same of an actual below the limit: in the normal tariff, a week in which usage counted
+    more than normal stopped under 100.
+    """
+    if stopped or actual >= OVER_THRESHOLD:
+        actual = min(actual, OVER_THRESHOLD)
+        point = min(point, actual)
+    return abs(point - actual)
+
+
+def open_at(week: WeekHistory, h: int) -> bool:
+    """Whether a forecast made at hour `h` still had something to foresee.
+
+    Forecasts from an hour at the limit always hit and would flatter the accuracy that allows upgrades.
+    """
+    return week.hourly[h] < OVER_THRESHOLD and (week.stop_idx is None or h < week.stop_idx)
+
+
 def _backtest_errors(known: KnownPast) -> List[float]:
     """Absolute errors of the mid-week blend against each week's measured end, newest week last.
 
@@ -350,11 +412,12 @@ def _backtest_errors(known: KnownPast) -> List[float]:
     errors: List[float] = []
     mid = WEEK_HOURS // 2
     for i, week in enumerate(known.measured):
-        if i >= MIN_WEEKS_STAGE2 and week.measured_at(mid) and week.hourly[mid] > 0 and week.end_value > 0:
+        if (i >= MIN_WEEKS_STAGE2 and week.measured_at(mid) and open_at(week, mid) and week.hourly[mid] > 0
+                and week.end_value > 0):
             start = week.resets_at - WEEK_HOURS * 3600
             point = blend(week.hourly[mid], known.levels(i, start, week.hourly, mid), mid)
             if point is not None:
-                errors.append(abs(point - week.end_value))
+                errors.append(miss(point, week.end_value, week.stop_idx is not None))
     return errors
 
 
@@ -465,7 +528,8 @@ def measured_gain(week: WeekHistory, first_hour: int, values: Sequence[float]) -
     """(percent gained, log activity) over the measured hours of a finished week that the log covers."""
     offset = (week.resets_at - WEEK_HOURS * 3600) // 3600 - first_hour
     gained = activity = 0.0
-    for h in range(week.first_idx + 1, WEEK_HOURS + 1):
+    # Activity after the stop brought no percent, it would only lower `k`.
+    for h in range(week.first_idx + 1, week.last_idx + 1):
         if 0 <= offset + h - 1 < len(values):
             gained += week.hourly[h] - week.hourly[h - 1]
             activity += values[offset + h - 1]
@@ -540,25 +604,30 @@ def estimate_log_weeks(log_hours: Optional[Dict[str, object]], window_start: int
 
 
 def week_levels(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]], k: Optional[float],
-                start: int) -> List[Tuple[int, List[float]]]:
+                start: int, even: Optional[Sequence[float]] = None) -> List[Tuple[int, List[float]]]:
     """Height in percent of every past week and hour (169 values, oldest week first)."""
-    return [(resets_at, hourly) for resets_at, hourly, _ in week_levels_sourced(measured, log_hours, k, start)]
+    return [(entry[0], entry[1]) for entry in week_levels_sourced(measured, log_hours, k, start, even)]
 
 
 def week_levels_sourced(measured: Sequence[WeekHistory], log_hours: Optional[Dict[str, object]],
-                        k: Optional[float], start: int) -> List[Tuple[int, List[float], int]]:
-    """`week_levels` with a third value per week: the first hour index its height comes from a measurement.
+                        k: Optional[float], start: int,
+                        even: Optional[Sequence[float]] = None) -> List[Tuple[int, List[float], int, int]]:
+    """`week_levels` with two more values per week: the first and the last hour index its height is measured.
 
-    0 for a fully measured week, `first_idx` for a late-started one, `WEEK_HOURS + 1` for a week known only
-    from the session logs. Earlier hours are estimated.
+    The first is 0 for a fully measured week, `first_idx` for a late-started one, `WEEK_HOURS + 1` for a week
+    known only from the session logs; the last is the hour the limit stopped the week, else `WEEK_HOURS`.
+    Hours outside are estimated.
 
     Measured hours keep their value. Hours before a late first measurement are scaled to it by the
     week's log activity, else by the learned rhythm. A week without measurement is its log activity
     times `k`; without `k` only measured weeks appear.
+
+    A week the limit stopped goes on beyond the stop (`go_on_after_limit`). `even` stands in when no week
+    was free of the limit, by default an even week that reaches 100 % at its end.
     """
     first_hour, values = log_values(log_hours)
     profile: Optional[List[float]] = None
-    levels: List[Tuple[int, List[float], int]] = []
+    levels: List[Tuple[int, List[float], int, int]] = []
     for week in measured:
         hourly = list(week.hourly)
         if week.first_idx > 0:
@@ -571,11 +640,16 @@ def week_levels_sourced(measured: Sequence[WeekHistory], log_hours: Optional[Dic
             anchor = shape[week.first_idx]
             for h in range(week.first_idx):
                 hourly[h] = week.hourly[week.first_idx] * shape[h] / anchor
-        levels.append((week.resets_at, hourly, week.first_idx))
+        levels.append((week.resets_at, hourly, week.first_idx, week.last_idx))
     for resets_at, _ in estimate_log_weeks(log_hours, start, k, [w.resets_at for w in measured]):
         offset = (resets_at - WEEK_HOURS * 3600) // 3600 - first_hour
-        levels.append((resets_at, [c * (k or 0.0) for c in cumulative_activity(values, offset)], WEEK_HOURS + 1))
-    return sorted(levels)
+        estimated = [c * (k or 0.0) for c in cumulative_activity(values, offset)]
+        levels.append((resets_at, estimated, WEEK_HOURS + 1, WEEK_HOURS))
+    stops = {w.resets_at: w.stop_idx for w in measured if w.stop_idx is not None}
+    if not stops:
+        return sorted(levels)
+    even = even or [OVER_THRESHOLD * h / WEEK_HOURS for h in range(WEEK_HOURS + 1)]
+    return go_on_after_limit(sorted(levels), stops, even)
 
 
 def _reconstruct_start(hourly: List[float], first_h: float, first_value: float,
@@ -595,9 +669,22 @@ def _reconstruct_start(hourly: List[float], first_h: float, first_value: float,
         hourly[h] = first_value * (_interp(shape, h) / anchor if anchor > 0 else h / first_h)
 
 
+def _pace_ratio(current_hourly: List[float], now_h: float, resets_at: int,
+                log_hours: Optional[Dict[str, object]], periods: Sequence[metering.Period]) -> float:
+    """Usage of the last 24 hours against the average of 24 hours of this week, in the normal tariff.
+
+    Not capped at the limit: a pace says how much work was done, not what was left of the limit.
+    """
+    week = WeekHistory(resets_at, current_hourly)
+    converted, _, _ = metering.in_tariff_of(0, [week], log_hours, periods, [1.0] * WEEK_HOURS)
+    even = converted[0].hourly
+    return (even[-1] - _interp(even, now_h - 24)) / (even[-1] / now_h * 24)
+
+
 def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float] = None,
                   log_hours: Optional[Dict[str, object]] = None,
-                  bench: Optional[Dict[str, object]] = None) -> Forecast:
+                  bench: Optional[Dict[str, object]] = None,
+                  periods: Sequence[metering.Period] = ()) -> Forecast:
     """Forecast the weekly window from its current value and everything learned so far.
 
     The weekly rhythm is a weighted blend of an even-pace prior, weeks rebuilt from
@@ -615,7 +702,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     if current_hourly:
         current_hourly[-1] = used
     past = [s for s in samples if s[2] < window.resets_at - RESET_TOLERANCE_SECONDS]
-    measured = measured_weeks(past, current_time)
+    reported, reported_log = measured_weeks(past, current_time), log_hours
+    # Everything below reads the past in the tariff of the running week; only what is shown stays as reported.
+    measured, log_hours, repriced = metering.in_tariff_of(start, reported, log_hours, periods)
     full_weeks = [w for w in measured if w.first_idx == 0]
     log_shares = log_week_shares(log_hours, start, [w.resets_at for w in measured])
     profile, evidence = blended_profile(measured, log_hours, start, log_shares)
@@ -637,7 +726,7 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
                       measured_days=round(sum(WEEK_HOURS - w.first_idx for w in measured) / 24, 1),
                       reconstructed_until=reconstructed_until,
                       reconstructed_value=first_value if reconstructed_until else 0.0,
-                      past_weeks=[(w.resets_at, w.end_value) for w in measured][-8:])
+                      past_weeks=[(w.resets_at, w.end_value) for w in reported][-8:])
 
     remaining_days = max((WEEK_HOURS - now_h) / 24, 1 / 24)
     result.daily_budget = max(0.0, (100.0 - used) / remaining_days)
@@ -645,10 +734,18 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.pace_avg_24h = used / now_h * 24
     past_value = _interp(current_hourly, now_h - 24) if now_h >= 24 and current_hourly else 0.0
     result.pace_24h = used - past_value
+    if now_h > 24 and used > 0:
+        result.pace_ratio = _pace_ratio(current_hourly, now_h, window.resets_at, reported_log, periods)
     result.pace_24h_estimated = reconstructed_until > 0 and now_h - 24 < reconstructed_until
     known = KnownPast(measured, log_hours)
     result.k = known.k_now((start, current_hourly, now_h))
-    result.estimated_weeks = estimate_log_weeks(log_hours, start, result.k, [w.resets_at for w in measured])
+    result.tariff_now = metering.tariff_at(current_time, periods)
+    result.repriced_weeks = repriced
+    touching = metering.week_periods(start, current_time, periods)
+    if touching or repriced:
+        result.metering_state = {"factor": result.tariff_now, "repriced_weeks": repriced, "periods": touching}
+    result.estimated_weeks = estimate_log_weeks(metering.as_reported(reported_log, periods), start, result.k,
+                                                [w.resets_at for w in measured])
 
     grid = [now_h] + [float(h) for h in range(int(math.floor(now_h)) + 1, WEEK_HOURS + 1)]
     share_now = _interp(profile, now_h)
@@ -657,14 +754,14 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
         result.fair_curve = [(float(h), 100.0 * v) for h, v in enumerate(profile)]
 
     share_value = used / share_now if share_now >= MIN_SHARE and elapsed >= EARLY_ELAPSED_PCT else None
-    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start)
+    sourced_levels = week_levels_sourced(measured, log_hours, result.k, start, metering.even_week(start, periods))
     past_levels = recent_levels(sourced_levels)
     point: Optional[float] = blend(used, past_levels, now_h)
     comparable = any(w[-1] > 0 for w in past_levels)
     if point is None and not comparable:
         point = share_value
     if point is not None:
-        error = error_for_day(bench, now_h, point)
+        error = error_for_day(bench, now_h, point, metering.rest_rate(start, now_h, periods))
         low = lower_edge(used, point, error)
         high = upper_edge(point, share_value, error)
         remaining_share = max(1e-6, 1.0 - share_now)
@@ -683,7 +780,9 @@ def forecast_week(window: Window, samples: Sequence[Sample], now: Optional[float
     result.typical_now = typical_level(past_levels, now_h)
     result.typical_weeks = len(past_levels) if result.typical_now is not None else None
     result.typical_now_estimated = result.typical_now is not None and typical_estimated(sourced_levels, now_h)
-    result.accuracy = _backtest(known)
+    # The accuracy is measured in the normal tariff, so that it says the same whether or not a period ran.
+    normal = KnownPast(metering.in_normal(reported, reported_log, periods), reported_log) if periods else known
+    result.accuracy = _backtest(normal)
     if result.accuracy is not None:
         result.stage = 3
 
@@ -732,8 +831,9 @@ def rhythm_from_logs(log_hours: Optional[Dict[str, object]]) -> Optional[Dict[st
     return {"matrix": totals, "days": len(days), "source": "logs"}
 
 
-def rhythm(samples: Sequence[Sample], now: Optional[float] = None) -> Optional[Dict[str, object]]:
-    """Average usage increase per local weekday (Mon=0) and hour, from weekly samples."""
+def rhythm(samples: Sequence[Sample], now: Optional[float] = None,
+           periods: Sequence[metering.Period] = ()) -> Optional[Dict[str, object]]:
+    """Average usage increase per local weekday (Mon=0) and hour, from weekly samples, in the normal tariff."""
     current_time = now if now is not None else time.time()
     totals = [[0.0] * 24 for _ in range(7)]
     ordered = sorted(samples, key=lambda s: (s[2], s[0]))
@@ -747,7 +847,8 @@ def rhythm(samples: Sequence[Sample], now: Optional[float] = None) -> Optional[D
         else:
             delta = sample[1]  # first sample of a window: usage since reset
         if delta > 0:
-            totals[local.tm_wday][local.tm_hour] += delta
+            # The gain happened before its reading: a reading on the hour belongs to the hour that just ended.
+            totals[local.tm_wday][local.tm_hour] += delta / metering.tariff_at(sample[0] - 1, periods)
         previous = sample
     if not days_seen:
         return None

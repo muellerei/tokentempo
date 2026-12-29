@@ -81,7 +81,7 @@ def iter_usage(path: Path) -> Iterable[UsageEntry]:
                 continue  # cheap pre-filter, most lines carry no usage
             try:
                 record = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # deep nesting raises RecursionError
                 continue
             message = record.get("message") if isinstance(record, dict) else None
             usage = message.get("usage") if isinstance(message, dict) else None

@@ -24,7 +24,7 @@ def read_json(path: Path, default: Any = None) -> Any:
     try:
         with path.open("r", encoding="utf-8") as handle:
             return json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # deep nesting raises RecursionError
         return default
 
 
@@ -38,7 +38,7 @@ def read_jsonl(path: Path) -> List[Dict[str, Any]]:
     for line in lines:
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict):
             entries.append(entry)

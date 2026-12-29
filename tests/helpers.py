@@ -77,8 +77,12 @@ class TempHomeTestCase(unittest.TestCase):
         from unittest import mock
         self._no_real_logs = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[])
         self._no_real_logs.start()
+        # The shipped periods are dated; with them a result would depend on the day the tests run.
+        self._no_periods = mock.patch("tokentempo.metering.ANNOUNCED", ())
+        self._no_periods.start()
 
     def tearDown(self) -> None:
+        self._no_periods.stop()
         self._no_real_logs.stop()
         if self._old is None:
             os.environ.pop("TOKENTEMPO_HOME", None)

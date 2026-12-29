@@ -10,9 +10,10 @@ from unittest import mock
 
 from helpers import TempHomeTestCase, WEEK
 
-from tokentempo import app, budget, locking, paths
+from tokentempo import app, budget, locking, metering, paths
 from tokentempo.config import Config
-from tokentempo.forecast import STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, Forecast
+from tokentempo.forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, Forecast,
+                                 forecast_week)
 from tokentempo.model import Snapshot, Window
 
 NOW = 1_796_071_626
@@ -187,6 +188,23 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(result["plan"], "Max 20x")
 
 
+class TypicalWeekTests(unittest.TestCase):
+    def test_the_share_of_the_same_tokens_follows_the_tariff_that_holds_now(self) -> None:
+        start = (WEEK_RESET - WEEK) // 3600 * 3600     # the running week, on a full hour
+        periods = (metering.Period(start - 2 * WEEK, start + 84 * 3600, 0.5),)   # two weeks before, half of this one
+        samples = [(start - n * WEEK + (h + 1) * 3600, (30.0 if n <= 2 else 60.0) * (h + 1) / 168,
+                    start - (n - 1) * WEEK) for n in (4, 3, 2, 1) for h in range(168)]
+        snapshot = Snapshot(NOW, "statusline", {"seven_day": Window("seven_day", 10.0, start + WEEK)})
+        shares = []
+        for hour in (83, 85):
+            log = {"start_hour": (start - 4 * WEEK) // 3600, "values": [1.0] * (4 * 168 + hour)}
+            now = start + hour * 3600
+            week = forecast_week(snapshot.windows["seven_day"], samples, now, log, None, periods)
+            tokens, percent = budget.typical_week(log, snapshot, week, now)
+            shares.append(percent / tokens)
+        self.assertAlmostEqual(shares[1], 2 * shares[0])
+
+
 class FileTests(TempHomeTestCase):
     def _save(self, observed_at: int) -> Snapshot:
         snapshot = snap(observed_at)
@@ -238,6 +256,17 @@ class FileTests(TempHomeTestCase):
             forecasts.assert_not_called()
             budget.update_budget(snapshot, NOW + 301, Config(), changed=False)
             forecasts.assert_called_once()
+
+    def test_the_beginning_and_end_of_a_period_are_written_at_once(self) -> None:
+        snapshot = self._save(NOW)
+        period = {"start": NOW + 30, "end": NOW + 90, "factor": 0.5}
+        for now, factor, phase in ((NOW, 1.0, "upcoming"), (NOW + 60, 0.5, "running"), (NOW + 120, 1.0, "ended")):
+            week = fc()
+            week.metering_state = {"factor": factor, "repriced_weeks": 2, "periods": [{**period, "phase": phase}]}
+            with self.subTest(phase), mock.patch.object(budget, "build_forecasts", return_value=(week, None, None)):
+                budget.update_budget(snapshot, now, Config(), changed=True)
+                written = json.loads(paths.budget_file().read_text())["windows"]["week"]["metering"]
+                self.assertEqual(written, week.metering_state)
 
     def _payload(self, used: float, resets: int) -> str:
         return json.dumps({"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": resets}}})

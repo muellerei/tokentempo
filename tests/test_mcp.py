@@ -91,6 +91,9 @@ class ToolTests(TempHomeTestCase):
         write_json_atomic(paths.session_history_file(),
                           {"generated_at": now, "files": 1, "start_hour": hour, "values": [5.0, 0.0, 2.5]})
 
+    def test_budget_status_names_the_metering_field(self) -> None:
+        self.assertIn("metering", mcp.TOOLS["budget_status"]["description"])
+
     def test_budget_status_equals_budget_command(self) -> None:
         expected = json.loads(app.budget_json())
         self.assertEqual(expected["status"], "ok")

@@ -98,7 +98,7 @@ def main_session_model(transcript_path: Optional[str]) -> Optional[str]:
             continue
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
             continue
         message = record.get("message") if isinstance(record, dict) else None
         model = message.get("model") if isinstance(message, dict) else None

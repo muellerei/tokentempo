@@ -34,6 +34,7 @@ const canvas = () => ({
 // false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content;
 // The writes of the page are in `log.stored`, so a second run with it plays a restart;
 // `options.appVersion` and `options.appVersionFails` play the version the app reports about itself;
+// `options.hold` (args => promise) delays the answer of a `json` call for as long as the test likes;
 // `options.notifyState` (value or function) is what macOS says about notifications (default "allowed"),
 // `options.notifyStateFails` and `options.notifyFails` play a shell that cannot read it or cannot send.
 export async function runPage(data, options = {}) {
@@ -55,7 +56,10 @@ export async function runPage(data, options = {}) {
       if (args[0] === "json") {
         const d = structuredClone(typeof data === "function" ? data() : data);
         if (args.includes("--no-costs")) { d.costs = null; d.costs_previous = null; } // what the core prints with the option
-        return { code: 0, stdout: JSON.stringify(d), stderr: "" };
+        // The answer holds the data as of the call; `options.hold` decides when it arrives. A result object
+        // it resolves to replaces the answer, a rejection plays a failing shell.
+        const instead = await options.hold?.(args);
+        return instead ?? { code: 0, stdout: JSON.stringify(d), stderr: "" };
       }
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },

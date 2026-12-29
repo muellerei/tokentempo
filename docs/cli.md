@@ -217,11 +217,12 @@ and fails as soon as one of the two sides has one more field.
 
 ## Calls of the Mac app
 
-The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, the `collect` calls 100 s):
+The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s; `json` and the `collect` calls 100 s):
 
 | Call | Meaning |
 |---|---|
-| `json` | read all data |
+| `json` | read all data with the [cost reports](#field-costs-in-json), only while the window is visible and the costs are on |
+| `json --no-costs` | read all data without them: every refresh starts with this call |
 | `collect --force` | query the sources now |
 | `collect --forget-names` | remove the [stored names](#collect---forget-names-remove-stored-names), after the question in the settings |
 | `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
@@ -535,8 +536,9 @@ are read, the report is shown but not saved. A cache of an older form
 (one entry without `current` and `previous`, entries without the log folders, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If a report fails (histories or cache not readable or writable, or an invalid period with start not
 before end), `"costs": null` appears; an invalid current period leaves the previous week as it is. `json --no-costs` does not build or read the reports at all and always gives
-`"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
-hidden and while the costs are off in its settings, because only the window shows the costs. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list).
+`"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2. The app starts every
+refresh with it and shows that answer at once. With the costs on and its window visible it then calls `json` beside
+it, one at a time, and takes `costs` and `costs_previous` from that answer and nothing else. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list). On a loaded machine `json` with the costs took up to 62.7 s without a valid cache and 1.6 s with one, so the app gives it 100 s.
 
 **Points per project.** `costs.projects` and `costs_previous.projects` do not come from the cost report but from the
 [usage per hour](privacy.md#usage-per-hour) the collector keeps. They are computed at every call that carries the costs,

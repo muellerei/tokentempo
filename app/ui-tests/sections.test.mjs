@@ -297,7 +297,7 @@ test("switch: with only one section visible, the other section's missing previou
 
 test("switch: when the previous week disappears with a later read, this week shows again", async () => {
   let n = 0;
-  const p = await runPage(() => { const d = liveData("de"); if (n++ > 0) { d.guard_stats_previous = null; d.costs_previous = null; } return d; }, BOTH);
+  const p = await runPage(() => { const d = liveData("de"); if (n++ > 1) { d.guard_stats_previous = null; d.costs_previous = null; } return d; }, BOTH);
   p.el("weekPreviousBtn").onclick();
   await p.settle();
   assert.match(p.el("view").innerHTML, /in der Vorwoche \(/);

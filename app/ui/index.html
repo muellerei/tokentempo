@@ -633,11 +633,24 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return `${table(head, (open ? rows : rows.slice(0, LIST_FOLD)).concat(rest))}<p class="more">${button}</p>`;
   }
 
-  function costsSection(c, previous = false, open = {}) {
-    if (!isObj(c)) return "";
+  // What the section says about the slow read of the costs: `read` is absent in the preview. `held` says
+  // whether there is an earlier answer, `until` is the time that one was built.
+  function costsHint(read) {
+    if (!read) return "";
+    if (!read.held && read.running) return `<p class="note" role="status">${txt("app.costs.loading")}</p>`;
+    if (!read.error) return "";
+    const error = esc(read.error.slice(0, 200));
+    const text = finite(read.until) != null ? txt("app.costs.stale", { time: when(read.until), error }) : txt("app.costs.failed", { error });
+    return `<p class="banner" role="alert">${text}</p>`;
+  }
+
+  function costsSection(c, previous = false, open = {}, read) {
+    const hint = costsHint(read);
+    const bare = hint && `<section><h2>${txt("cd.heading")}</h2>${hint}</section>`;
+    if (!isObj(c)) return bare;
     const days = finite(c.window_days), total = finite(c.total_weighted);
-    if (days == null || total == null) return "";
-    const head = `<h2>${txt("cd.heading")}</h2>`;
+    if (days == null || total == null) return bare;
+    const head = `<h2>${txt("cd.heading")}</h2>${hint}`;
     const was = previous ? previousPeriod(c) : null;
     const from = sinceWeek(c);
     const notes = scope => `<p class="note">${txt("app.cd.note.weighted")}</p><p class="note">${txt(scope)}</p>`;
@@ -727,14 +740,18 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     // Guard and costs show when their setting is on; the preview without a core shows both.
     const preview = !opts.live;
     const showGuard = preview || settings.showGuard, showCosts = preview || settings.showCosts;
+    // The preview has the sample's costs in its data; the app has them from their own read.
+    const costs = preview ? data : costsRead;
     // The switch needs last week for every section that shows; otherwise this week shows, whatever was picked.
-    const shown = [showGuard && "guard_stats", showCosts && "costs"].filter(Boolean);
-    const canSwitch = shown.length > 0 && shown.every(k => isObj(data[`${k}_previous`]));
+    // Costs never read yet show no week, so they have no say.
+    const shown = [showGuard && "guard_stats", showCosts && costs && "costs"].filter(Boolean);
+    const canSwitch = shown.length > 0 && shown.every(k => isObj((k === "costs" ? costs : data)[`${k}_previous`]));
     if (!canSwitch) weekView = "current";
     const previous = weekView === "previous";
     const sections = [];
     if (showGuard) sections.push(guardSection(previous ? data.guard_stats_previous : data.guard_stats, previous));
-    if (showCosts) sections.push(costsSection(previous ? data.costs_previous : data.costs, previous, listOpen));
+    if (showCosts) sections.push(costsSection(previous ? costs?.costs_previous : costs?.costs, previous, listOpen,
+      preview ? null : { held: costsRead != null, running: costsRunning, error: costsError, until: costsRead?.costs?.until }));
     if (canSwitch) {
       const pressed = on => ` aria-pressed="${on}"`;
       parts.push(`<div class="seg" role="group" aria-label="${txt("app.week.group")}"><button type="button" id="weekCurrentBtn"${pressed(!previous)}>${txt("app.week.current")}</button><button type="button" id="weekPreviousBtn"${pressed(previous)}>${txt("app.week.previous")}</button></div>`);
@@ -742,7 +759,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     parts.push(...sections);
     const sourceKey = { api: "source.api", "shared-cache": "source.cache" }[data.snapshot && data.snapshot.source] || "source.statusline";
     const src = data.snapshot ? `${txt(sourceKey)} · ${txt("source.age", { age: duration(dataAge(data)) })}` : txt("status.none");
-    const queried = new Date().toLocaleTimeString(I18N.locale, { hour: "2-digit", minute: "2-digit" });
+    const queried = new Date(queriedAt).toLocaleTimeString(I18N.locale, { hour: "2-digit", minute: "2-digit" });
     parts.push(`<section class="foot"><span>${txt("app.footer.source", { source: src })}</span>${opts.live ? `<span>${txt("app.footer.queried", { time: queried })}</span><button type="button" id="refreshBtn">${txt("app.refresh_button")}</button>` : ""}</section>`);
     if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
     view.innerHTML = parts.join("");
@@ -797,7 +814,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "58";
+  const APP_VERSION = "59";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -812,6 +829,17 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   let appVersion = null;
   let coreVersion = null;
   let fetchedAt = Date.now() / 1000;  // clock of the interface when lastData was read
+  // What the last fast read left in the window, so that a redraw for the costs shows the same: when it
+  // ran, its error banner, and whether it showed only the hint for a newer schema.
+  let queriedAt = Date.now();
+  let readBanner = "";
+  let schemaNewer = false;
+  // The costs come from their own, slow read and live apart from lastData, so no fast read can drop them.
+  // costsRead is the last answer, costsError why the last attempt failed.
+  let costsRead = null;
+  let costsRunning = false;
+  let costsOutdated = false;
+  let costsError = "";
   let showGear = false;
 
   function loadSettings() {
@@ -998,8 +1026,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       else if (t.name === "showGuard" || t.name === "showCosts") {
         settings[t.name] = t.checked;
         saveSettings();
-        // Costs switched on: always read once. Reads while the switch was off carried over the costs of an older read
-        // (also across a reset), so only a fresh read shows current sums.
+        // Costs held from before the switch went off may be from before a reset: drop them, the next read
+        // shows current sums. Switching on reads at once.
+        if (t.name === "showCosts" && !t.checked) { costsRead = null; costsError = ""; }
         if (t.name === "showCosts" && t.checked && lastData) await refresh(false);
         else if (lastData) render(lastData, { live: true });
         return;
@@ -1058,7 +1087,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 
   // A read that started before a change would be shared and show the old state.
   async function rereadAfterChange() {
-    await inflight?.promise.catch(() => {});
+    // The costs are not waited for: a running read of them is dropped when it ends, and read again.
+    costsOutdated = costsRunning;
+    await inflight?.catch(() => {});
     await refresh(false);
   }
 
@@ -1210,44 +1241,65 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     return document.visibilityState === "visible";
   }
 
-  // The read in flight. Another caller shares it, unless it lacks the costs this one needs: then
-  // it runs after it, so a show during a hidden read still ends with the costs.
+  // The fast read in flight. Another caller shares it, so an older answer never follows a newer one.
   let inflight = null;
 
-  function readJson(withCosts) {
-    if (inflight && (inflight.withCosts || !withCosts)) return inflight.promise;
-    const before = inflight ? inflight.promise.catch(() => {}) : Promise.resolve();
-    const entry = { withCosts };
-    entry.promise = before
-      .then(() => core(withCosts ? ["json"] : ["json", "--no-costs"]))
-      .then(out => {
-        const data = JSON.parse(out);
-        // Without costs the core prints null for both weeks: keep the costs of the last read instead of losing the section.
-        if (!withCosts && lastData) { data.costs = lastData.costs; data.costs_previous = lastData.costs_previous; }
-        return data;
-      })
-      .finally(() => { if (inflight === entry) inflight = null; });
-    inflight = entry;
-    return entry.promise;
+  function readNumbers() {
+    inflight ??= core(["json", "--no-costs"]).then(out => JSON.parse(out)).finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  // Runs beside the numbers and nothing waits for it. One at a time: on a loaded machine a read takes
+  // longer than the beat, and a second one would only slow both down.
+  async function readCosts() {
+    if (costsRunning || !settings.showCosts || !windowVisible()) return;
+    costsRunning = true;
+    let answer = null, error = "";
+    try {
+      const data = JSON.parse(await core(["json"]));
+      // Only the costs: the rest of this answer may be older than a fast read made meanwhile.
+      answer = { costs: data.costs, costs_previous: data.costs_previous };
+    } catch (e) {
+      console.warn(e);
+      error = e.message;
+    }
+    costsRunning = false;
+    if (costsOutdated) {
+      // A setting changed while this read ran: its answer may show the state before.
+      costsOutdated = false;
+      readCosts();
+    } else if (settings.showCosts) {
+      // An answer that arrives with the switch off is dropped, like the costs held when it went off.
+      if (answer) costsRead = answer;
+      costsError = error;
+    }
+    if (!schemaNewer) render(lastData, { live: true, banner: readBanner });
   }
 
   async function refresh(force) {
     try {
       if (force) await core(["collect", "--force"]).catch(() => {});
-      const data = await readJson(windowVisible() && settings.showCosts);
+      const data = await readNumbers();
       fetchedAt = Date.now() / 1000;
+      queriedAt = Date.now();
+      readBanner = "";
       applyLanguage(data);
       coreVersion = data.core_version;
-      if (Number.isInteger(data.version) && data.version > KNOWN_SCHEMA) {
+      schemaNewer = Number.isInteger(data.version) && data.version > KNOWN_SCHEMA;
+      if (schemaNewer) {
         // Values of a schema the app does not know would show wrong numbers: only the hint.
         $("view").innerHTML = `<p class="banner" role="alert">${txt("app.schema_newer")}</p>`;
         return;
       }
       await updateTray(data);
+      // Before the drawing, so that it already says the costs are being read.
+      readCosts();
       render(data, { live: true });
       await maybeNotify(data);
     } catch (e) {
       const error = esc(e.message).slice(0, 200);
+      queriedAt = Date.now();
+      schemaNewer = false;
       if (!lastData) {
         // Nothing was ever read: no numbers, only the error. The sample is for the setup case alone.
         $("view").innerHTML = `<p class="banner" role="alert">${txt("app.read_failed", { error })}</p>`;
@@ -1255,9 +1307,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       }
       // The last real values stay, with their age; the menu bar item and the badge follow.
       await updateTray(lastData).catch(() => {});
-      const banner = lastData.snapshot ? txt("app.read_stale", { time: clock(lastData.snapshot.observed_at), error })
+      readBanner = lastData.snapshot ? txt("app.read_stale", { time: clock(lastData.snapshot.observed_at), error })
         : txt("app.read_failed", { error });
-      render(lastData, { live: true, banner });
+      render(lastData, { live: true, banner: readBanner });
     }
   }
 
@@ -1303,7 +1355,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     });
     // The shell keeps the beat (a JS timer is throttled while the window is hidden).
     window.addEventListener("desktop", onShellEvent);
-    // Every way of showing the window (tray, shortcut, menu, Dock) ends here: read the costs once.
+    // Every way of showing the window (tray, shortcut, menu, Dock) ends here: read at once, the costs too.
     document.addEventListener("visibilitychange", () => { if (windowVisible()) refresh(false); });
     await refresh(false);
     // After the first answer, so the entries are in the language the core names.

@@ -24,7 +24,7 @@ const ALLOWED: &[&[&str]] = &[
 ];
 
 pub const LIMIT_DEFAULT: Duration = Duration::from_secs(30);
-pub const LIMIT_COLLECT: Duration = Duration::from_secs(100);
+pub const LIMIT_LONG: Duration = Duration::from_secs(100);
 
 #[derive(Debug, PartialEq)]
 pub struct Output {
@@ -45,12 +45,13 @@ pub fn allowed(args: &[String]) -> bool {
         .any(|a| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y))
 }
 
-/// `collect --force` may fetch the usage endpoint over the network and needs longer.
+/// `collect --force` may fetch the usage endpoint over the network and needs longer. So does `json`
+/// with the costs: without a valid cache it took up to 62.7 s on a loaded machine, and ending it
+/// earlier also loses the cache it was about to write.
 pub fn limit_for(args: &[String]) -> Duration {
-    if args.first().map(String::as_str) == Some("collect") {
-        LIMIT_COLLECT
-    } else {
-        LIMIT_DEFAULT
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["collect", ..] | ["json"] => LIMIT_LONG,
+        _ => LIMIT_DEFAULT,
     }
 }
 
@@ -201,7 +202,7 @@ mod tests {
 
     #[test]
     fn limits_are_30_and_100_seconds() {
-        assert_eq!(limit_for(&v(&["json"])), Duration::from_secs(30));
+        assert_eq!(limit_for(&v(&["json"])), Duration::from_secs(100));
         assert_eq!(limit_for(&v(&["json", "--no-costs"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "api_fallback", "on"])), Duration::from_secs(30));
         assert_eq!(limit_for(&v(&["config", "language", "de"])), Duration::from_secs(30));

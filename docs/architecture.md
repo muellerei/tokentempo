@@ -132,12 +132,15 @@ converted periods, how accurately each rule would have hit, and delivers the wid
 
 - **Mac app** (`app/`): a Tauri shell around the interface `app/ui/index.html`. Through the adapter
   `app/ui/desktop.js` (object `desktop`) the interface calls only named capabilities of the shell. The shell calls the core from a fixed
-  list (`json`, `collect --force`, `collect --forget-names`, `config api_fallback on|off`, `config language auto|de|en`, `config detected_periods on|off`,
+  list (`json`, `json --no-costs`, `collect --force`, `collect --forget-names`, `config api_fallback on|off`, `config language auto|de|en`, `config detected_periods on|off`,
   `config collect_names on|off`), without a shell, with a timeout and abort of the
-  whole process group. Every 3 minutes it triggers an event, on which the interface calls `tokentempo json`
-  (also with the window hidden; a JS timer would be throttled there), and it draws the window, menu bar and
-  Dock badge. `json` also delivers the cost report (`costs`); it rereads the histories (a few seconds) only
-  every 15 minutes, otherwise it comes from the cache. Structure and building: `app/README.md`.
+  whole process group. Every 3 minutes it triggers an event, on which the interface calls
+  `tokentempo json --no-costs` (also with the window hidden; a JS timer would be throttled there) and draws the
+  window, menu bar and Dock badge. The cost report is read on its own path: with the costs on and the window
+  visible, `tokentempo json` follows, nothing waits for it, only one runs at a time, and the interface takes only
+  `costs` and `costs_previous` from it. It rereads the histories only every 15 minutes, otherwise the report comes
+  from the cache. That read has a time limit of 100 s, because without a valid cache it can take a minute on a
+  loaded machine. Structure and building: `app/README.md`.
 - **Statusline**: see above.
 
 ### Measured decisions of the app and the statusline
@@ -158,7 +161,7 @@ during the read. A cold cache reads the logs once for both weeks and splits the 
 would read the files of the current week twice. Measured cold 3.6 to 6.9 s for both weeks with 50 rows per list (five
 runs, median 4.3 s), with the cache under 0.1 s. A cache was chosen instead of a shorter window because the window shows
 the costs only while it is open and the number should apply to the whole week; a delay of up to 15 minutes is uncritical
-there. Without a cache every call of `json` would reread all histories.
+there. Without a cache every call of `json` with the costs would reread all histories.
 
 **Statusline: extra work per call** (Python 3.11.8, 1 Dec 2026, copy of the real data folder, limit 50 ms):
 

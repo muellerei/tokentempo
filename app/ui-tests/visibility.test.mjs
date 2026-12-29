@@ -1,5 +1,5 @@
-// The costs are only read while the window is visible and the setting is on: a hidden window ticks with
-// `json --no-costs`, keeps the costs it has, and showing the window reads `json` once. Costs and guard
+// Every refresh reads the numbers with `json --no-costs`; the costs are read with `json` after that, only
+// while the window is visible and the setting is on. A hidden window keeps the costs it has. Costs and guard
 // are off by default and appear at once when their checkbox is ticked.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,11 +15,11 @@ async function page() {
   return p;
 }
 
-test("a tick of a visible window reads json with the costs", async () => {
+test("a tick of a visible window reads the numbers, then json with the costs", async () => {
   const p = await page();
   p.tick();
   await p.settle();
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
 });
 
 test("a tick of a hidden window reads json --no-costs only", async () => {
@@ -35,10 +35,10 @@ test("a window without focus but visible still counts as visible", async () => {
   p.ctx.document.hasFocus = () => false;
   p.tick();
   await p.settle();
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
 });
 
-test("showing the window reads json once", async () => {
+test("showing the window reads the numbers, then the costs once", async () => {
   const p = await page();
   p.ctx.document.visibilityState = "hidden";
   p.setVisibility("hidden");
@@ -46,7 +46,7 @@ test("showing the window reads json once", async () => {
   p.log.calls.length = 0;
   p.setVisibility("visible");
   await p.settle();
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
 });
 
 test("showing twice in a row does not read twice while a read runs", async () => {
@@ -57,10 +57,10 @@ test("showing twice in a row does not read twice while a read runs", async () =>
   p.setVisibility("visible");
   p.setVisibility("visible");
   await p.settle();
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
 });
 
-test("showing while a hidden read runs waits for it, then reads the costs once", async () => {
+test("showing while a hidden read runs shares it, then reads the costs once", async () => {
   const p = await page();
   p.setVisibility("hidden");
   await p.settle();
@@ -139,15 +139,15 @@ test("unusable storage counts as off", async () => {
 test("the stored settings show both sections and read the costs", async () => {
   const p = await runPage(() => liveData("en"), ON);
   assert.ok(hasCosts(p) && hasGuard(p));
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
 });
 
-test("costs on reads json without --no-costs at once and shows the section", async () => {
+test("costs on reads the costs at once and shows the section", async () => {
   const p = await runPage(() => liveData("en"));
   await openSettings(p);
   p.log.calls.length = 0;
   await toggle(p, "showCosts", true);
-  assert.deepEqual(jsonCalls(p), [["json"]]);
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
   assert.ok(hasCosts(p));
   assert.ok(!hasGuard(p));
 });
@@ -206,12 +206,13 @@ test("costs on again after off reads json with the costs and shows that read, no
     d.costs.features[0].feature = `feature-read-${n}`;
     return d;
   }, ON);
-  assert.ok(view(p).includes("feature-read-1"), "first read drawn");
+  // Every read counts, the fast one too: the first costs come from read 2, the next from read 4.
+  assert.ok(view(p).includes("feature-read-2"), "first read drawn");
   await toggle(p, "showCosts", false);
   assert.ok(!hasCosts(p));
   p.log.calls.length = 0;
   await toggle(p, "showCosts", true);
-  assert.deepEqual(jsonCalls(p), [["json"]]);
-  assert.ok(view(p).includes("feature-read-2"), "the new read is drawn");
-  assert.ok(!view(p).includes("feature-read-1"));
+  assert.deepEqual(jsonCalls(p), [["json", "--no-costs"], ["json"]]);
+  assert.ok(view(p).includes("feature-read-4"), "the new read is drawn");
+  assert.ok(!view(p).includes("feature-read-2"));
 });

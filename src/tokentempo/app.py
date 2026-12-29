@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
                metering, ownentries, paths, usagehours)
-from .config import Config, load_config, parse_float, save_config
+from .config import LANGUAGE_VALUES, Config, ConfigError, load_config, parse_float, read_raw_config
 from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
                         store)
-from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
+from .i18n import STATUS_SYMBOLS, Translator, detect_language
 from .jsonio import read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
@@ -1079,12 +1079,9 @@ def _change_entries(config: Config, done: str, change: Callable[[], ownentries.E
 
 # ---------------------------------------------------------------- config
 
-LANGUAGE_VALUES = ("auto", *STRINGS)
-
-
 def set_config(key: str, value: str) -> str:
     config = load_config()
-    if not hasattr(config, key):
+    if key not in config.to_dict():
         raise SystemExit(f"unknown setting: {key}")
     if key == "language" and value not in LANGUAGE_VALUES:
         raise SystemExit(f"invalid value for {key}: {value} (one of {', '.join(LANGUAGE_VALUES)} expected)")
@@ -1109,7 +1106,7 @@ def set_config(key: str, value: str) -> str:
         setattr(config, key, [] if items == ["none"] else items)
     else:
         setattr(config, key, value)
-    save_config(config)
+    _store_setting(config, key)
     if key == "announced_periods" and config.announced_periods != current:
         # The bench file of the other list is dropped on reading; budget.json would stand for up to 5 minutes.
         _update_budget(load_snapshot(), time.time(), config)
@@ -1119,3 +1116,15 @@ def set_config(key: str, value: str) -> str:
         later = "" if _apply_now(now) else " (takes effect with the next collection)"
         _update_budget(load_snapshot(), now, config)
     return f"{key} = {getattr(config, key)}{later}"
+
+
+def _store_setting(config: Config, key: str) -> None:
+    """Change this one key in the file; whatever else is in there stays, also what this version does not know."""
+    try:
+        raw = read_raw_config()
+    except ConfigError as exc:
+        # The app cuts the text at 200 characters: no path in it.
+        t = Translator(detect_language(config.language))
+        raise SystemExit(t(f"config.refused.{exc.reason}", line=exc.line, column=exc.column)) from None
+    raw[key] = getattr(config, key)
+    write_json_atomic(paths.config_file(), raw)

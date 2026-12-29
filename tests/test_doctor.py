@@ -20,7 +20,7 @@ import cli  # noqa: E402
 
 from tokentempo import app, doctor, historycopy, paths  # noqa: E402
 from tokentempo import __version__  # noqa: E402
-from tokentempo.config import Config  # noqa: E402
+from tokentempo.config import Config, load_config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
 from tokentempo.sessionlogs import HISTORY_WEEKS  # noqa: E402
 from tokentempo.store import Store  # noqa: E402
@@ -757,6 +757,113 @@ class MeteringFileTests(DoctorTestCase):
             self.assertEqual(code, 0)
             self.assertIn("metering.json", text)
             self.assertNotIn("doctor.metering", text)
+
+
+class ConfigFileTests(DoctorTestCase):
+    SECRET_VALUE = "curl -H token-geheim"
+
+    def write(self, content: object) -> None:
+        text = content if isinstance(content, str) else json.dumps(content)
+        paths.config_file().write_text(text, encoding="utf-8")
+
+    def outcome(self) -> tuple:
+        result = self.check("config")
+        return result["status"], result["code"]
+
+    def texts(self, language: str) -> str:
+        data = doctor.run(self.home, self.now)
+        only = {**data, "checks": [c for c in data["checks"] if c["id"] == "config"]}
+        item = doctor.localized(only, Translator(language))["checks"][0]
+        return item["message"] + "\n" + item.get("fix", "")
+
+    def test_no_file_and_a_good_file_are_ok(self) -> None:
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+        self.write({"language": "de", "agent_min_confidence": "0.7"})
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+
+    def test_abolished_and_unrelated_keys_are_not_reported(self) -> None:
+        self.write({"app_costs": True, "usage_probe": True, "probe_min_minutes": 5, "newer_setting": 1})
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+
+    def test_a_json_error_names_line_and_column(self) -> None:
+        self.write('{\n  "chain_statusline_command": "%s",,\n}' % self.SECRET_VALUE)
+        self.assertEqual(self.outcome(), ("warning", "damaged"))
+        self.assertIn("Zeile 2, Spalte", self.texts("de"))
+        self.assertIn("line 2, column", self.texts("en"))
+
+    def test_empty_and_no_object(self) -> None:
+        for content in ("", " \n", "[]", '"%s"' % self.SECRET_VALUE):
+            with self.subTest(content):
+                self.write(content)
+                self.assertEqual(self.outcome(), ("warning", "no_object"))
+
+    def test_no_rights_and_no_utf8_end_the_general_way(self) -> None:
+        paths.config_file().write_bytes(b"\xff")
+        checks = {c["id"]: c["code"] for c in doctor.run(self.home, self.now)["checks"]}
+        self.assertEqual(checks["config"], "unreadable")
+        paths.config_file().write_text("{}")
+        paths.config_file().chmod(0)
+        checks = {c["id"]: c["code"] for c in doctor.run(self.home, self.now)["checks"]}
+        self.assertEqual(checks["config"], "unreadable")
+
+    def test_every_value_load_config_drops_is_named(self) -> None:
+        for name, value in (("agent_guard_enabled", "false"), ("agent_min_confidence", 5),
+                            ("stale_after_minutes", 0), ("shared_caches", [1]), ("bar_mode", "quiet"),
+                            ("language", "fr"), ("chain_statusline_command", 7), ("collect_names", None)):
+            with self.subTest(name):
+                self.write({name: value})
+                self.assertEqual(self.outcome(), ("warning", "invalid"))
+                self.assertIn(name, self.texts("en"))
+                self.assertEqual(getattr(load_config(), name),
+                                 False if name == "collect_names" else getattr(Config(), name))
+
+    def test_one_and_several_values_and_the_names_note(self) -> None:
+        self.write({"language": self.SECRET_VALUE})
+        self.assertIn("der Wert von language", self.texts("de"))
+        self.assertNotIn("collect_names", self.texts("de"))
+        self.write({"language": "fr", "collect_names": "off"})
+        self.assertIn("die Werte von language, collect_names", self.texts("de"))
+        self.assertIn("collect_names zählt als aus", self.texts("de"))
+        self.assertIn("the values of language, collect_names", self.texts("en"))
+        self.assertIn("collect_names counts as off", self.texts("en"))
+
+    def test_a_typo_names_the_meant_setting(self) -> None:
+        self.write({"agent_guard_enable": False})
+        self.assertEqual(self.outcome(), ("warning", "typo"))
+        for language in ("de", "en"):
+            text = self.texts(language)
+            self.assertIn("agent_guard_enable", text)
+            self.assertIn("agent_guard_enabled", text)
+        self.write({"agent_guard_enable": False, "statusline_warnin": True})
+        self.assertIn("statusline_warnin", self.texts("en"))
+
+    def test_invalid_comes_before_typo(self) -> None:
+        self.write({"agent_guard_enable": False, "language": "fr"})
+        self.assertEqual(self.outcome(), ("warning", "invalid"))
+
+    def test_key_names_are_cleaned_and_shortened(self) -> None:
+        self.write('{"language\\u202e": 1, "language\\udcff": 2}')
+        text = self.texts("en")
+        self.assertNotIn("\u202e", text)
+        text.encode("utf-8")
+        long_name = "chain_statusline_command" + "x" * 3
+        self.write({long_name: 1})
+        self.assertIn(long_name, self.texts("en"))
+
+    def test_many_keys_are_shortened(self) -> None:
+        self.write({name + "x": 1 for name in ("language", "bar_mode", "api_fallback", "shared_caches",
+                                               "collect_names")})
+        self.assertIn("2 more", self.texts("en"))
+        self.assertIn("2 weitere", self.texts("de"))
+
+    def test_no_value_reaches_any_output(self) -> None:
+        for content in ({"chain_statusline_command": [self.SECRET_VALUE], "language": self.SECRET_VALUE},
+                        {"chain_statusline_comand": self.SECRET_VALUE},
+                        '{"chain_statusline_command": "%s",,}' % self.SECRET_VALUE):
+            self.write(content)
+            for as_json in (False, True):
+                self.assertNotIn("geheim", app.doctor(as_json=as_json, home=self.home, now=self.now)[1])
+            self.assertNotIn("geheim", json.dumps(self.check("config")))
 
 
 class ReportTests(DoctorTestCase):

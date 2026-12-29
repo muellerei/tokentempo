@@ -31,6 +31,11 @@ The dialog also shows: state of the menu bar item, a preview of the menu bar ite
 
 File: `~/Library/Application Support/tokentempo/config.json`
 
+`tokentempo config` changes the one key you name and leaves everything else in the file as it is, also keys this version
+does not know. A file that cannot be used (no JSON, no JSON object, empty, no rights, not UTF-8) makes it refuse with
+exit code 1 and change nothing; until it is corrected the defaults apply. `tokentempo doctor` (check `config`) names the
+line and column, values that are dropped and keys that look misspelled.
+
 | Key | Meaning | Default |
 |---|---|---|
 | `api_fallback` | unofficial usage endpoint, the same switch as in the app (see the note on terms of service above) | `false` |

@@ -8,13 +8,14 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
 from unittest import mock
 from pathlib import Path
 
-from helpers import TempHomeTestCase, WEEK
+from helpers import TempHomeTestCase, WEEK, save_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
@@ -22,7 +23,7 @@ import cli  # noqa: E402
 from tokentempo import app  # noqa: E402
 from tokentempo import locking, metering, ownentries, paths, usagehours  # noqa: E402
 from tokentempo.jsonio import write_json_atomic  # noqa: E402
-from tokentempo.config import Config, load_config, save_config  # noqa: E402
+from tokentempo.config import Config, load_config  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 
 COMMANDS = ("statusline", "collect", "json", "bootstrap", "config", "budget", "costs", "guard-stats", "benchmark", "doctor", "mcp", "guard", "metering", "setup", "teardown")
@@ -114,6 +115,16 @@ class JsonCommandTests(TempHomeTestCase):
             data = json.loads(run("json"))
         self.assertEqual(spy.call_count, 1)
         self.assertEqual(data["costs"]["x"], 1)
+
+    def test_a_damaged_config_is_refused_with_exit_1_and_stays(self) -> None:
+        paths.config_file().write_text('{"language": "de",,}')
+        script = Path(__file__).resolve().parent.parent / "src" / "cli.py"
+        done = subprocess.run([sys.executable, str(script), "config", "language", "en"], capture_output=True,
+                              text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("tokentempo doctor", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(paths.config_file().read_text(), '{"language": "de",,}')
 
     def test_an_unknown_entry_in_config_is_ignored(self) -> None:
         removed = "removed_setting"

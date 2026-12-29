@@ -14,10 +14,10 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, SECRET, TempHomeTestCase, response
+from helpers import DAY, SECRET, TempHomeTestCase, response, save_config
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
 from tokentempo import app, changes, forecasts, historycopy, locking, metering, ownentries, paths, sessionlogs, usagehours
-from tokentempo.config import Config, load_config, save_config
+from tokentempo.config import Config, load_config
 from tokentempo.i18n import Translator, detect_language
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window

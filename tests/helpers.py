@@ -23,6 +23,13 @@ SECRET = "geheimer Auftragstext"
 DAMAGE_KINDS = ("garbage", "header", "truncated", "pages", "schema")
 
 
+def save_config(config) -> None:
+    """A config.json with every setting written out."""
+    from tokentempo import paths
+    from tokentempo.jsonio import write_json_atomic
+    write_json_atomic(paths.config_file(), config.to_dict())
+
+
 def damage_history(path: Path, kind: str) -> None:
     """Make the history unreadable, as a failing disk or an interrupted copy would."""
     from tokentempo.store import Store

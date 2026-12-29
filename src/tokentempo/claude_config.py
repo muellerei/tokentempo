@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from . import paths
+from .config import ConfigError, read_raw_config
 from .jsonio import read_json, safe_text, write_atomic
 from .ownership import Layout, hook_level, is_guard_command, mcp_level, own_level, squote, wrote_of
 from .steps import Line, Runner, info
@@ -100,7 +101,12 @@ def step_statusline(lay: Layout, dry_run: bool, takeover: Union[bool, str],
         return Line("statusline", f"would {verb}", note), None
     try:
         if chained:
-            config = load_json_file(lay.config)
+            # The strict reader: an empty file says nothing about collect_names, filling it would switch them on.
+            try:
+                config = read_raw_config(lay.config)
+            except ConfigError as exc:
+                return Line("statusline", "failed",
+                            f"{lay.config} is not a valid JSON object ({safe_text(exc)}), left unchanged"), None
             config["chain_statusline_command"] = chained
             save_json_file(lay.config, config)
         original = copy.deepcopy(settings)

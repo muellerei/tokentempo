@@ -652,6 +652,18 @@ class StatuslineTest(InstallerTestCase):
         self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
         self.assertEqual((self.lay.claude / "settings.json.bak-tokentempo").read_text().count("other.sh"), 1)
 
+    def test_an_empty_config_is_not_filled_with_the_chained_command(self) -> None:
+        for content in ("", " \n", "[]", "{"):
+            with self.subTest(content):
+                self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
+                before = (self.lay.claude / "settings.json").read_bytes()
+                self.lay.data.mkdir(parents=True, exist_ok=True)
+                (self.lay.data / "config.json").write_text(content)
+                result = self.setup()
+                self.assertEqual(self.statuses(result)["statusline"], "failed")
+                self.assertEqual((self.lay.data / "config.json").read_text(), content)
+                self.assertEqual((self.lay.claude / "settings.json").read_bytes(), before)
+
     def test_writing_the_statusline_keeps_an_earlier_backup(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
         backup = self.lay.claude / "settings.json.bak-tokentempo"

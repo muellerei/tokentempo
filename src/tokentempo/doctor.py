@@ -10,12 +10,12 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__, budget, historycopy, ownentries, paths
-from .config import Config, load_config
+from .config import Config, ConfigError, load_config, read_raw_config, valid_value
 from .i18n import Translator
 from .jsonio import read_json, read_jsonl, safe_text
 from .ownership import copy_matches, is_guard_command, layout, own_level, plain_command, read_record, unquoted
@@ -39,6 +39,7 @@ CODES: Dict[str, Dict[str, str]] = {
     "history": {"ok": OK, "damaged": WARNING, "failed": WARNING, "missing": WARNING, "stale": WARNING,
                 "restarted": WARNING, "restored": WARNING, "no_copy": WARNING},
     "metering": {"ok": OK, "invalid": WARNING},
+    "config": {"ok": OK, "damaged": WARNING, "no_object": WARNING, "invalid": WARNING, "typo": WARNING},
     "install": {"ok": OK, "missing": WARNING, "wrapper_missing": WARNING, "origin_removed": WARNING,
                 "copy_stale": WARNING,
                 "app_outdated": WARNING, "python_missing": WARNING, "no_python": ERROR},
@@ -304,6 +305,39 @@ def check_metering(ctx: Context) -> Dict[str, Any]:
     return _result("metering", "invalid" if ownentries.load() is None else "ok")
 
 
+_TYPO_CUTOFF = 0.85  # likeness from which an unknown key counts as a misspelled setting (difflib ratio)
+_KEY_LENGTH = 40
+_KEYS_NAMED = 3
+
+
+def _key_name(key: str) -> str:
+    """A key of the file as it may be shown: no control characters, no lone surrogates, not too long."""
+    text = safe_text(key).encode("utf-8", "replace").decode("utf-8")
+    return text if len(text) <= _KEY_LENGTH else text[:_KEY_LENGTH] + "\u2026"
+
+
+def check_config(ctx: Context) -> Dict[str, Any]:
+    """Does config.json say what the user meant? Only key names end up in the result, never a value."""
+    try:
+        raw = read_raw_config()
+    except ConfigError as exc:
+        if exc.reason == "unreadable":
+            raise
+        return _result("config", exc.reason, line=exc.line, column=exc.column)
+    names = [spec.name for spec in fields(Config)]
+    invalid = [name for name in names if name in raw and valid_value(name, raw[name]) is None]
+    if invalid:
+        return _result("config", "invalid", keys=invalid, names_off="collect_names" in invalid)
+    import difflib  # late: only this check needs it, and doctor is loaded by every command
+
+    typos = []
+    for key in raw:
+        close = [] if key in names else difflib.get_close_matches(key, names, n=1, cutoff=_TYPO_CUTOFF)
+        if close:
+            typos.append((_key_name(key), close[0]))
+    return _result("config", "typo", keys=typos) if typos else _result("config", "ok")
+
+
 def _last_log_ts() -> Optional[float]:
     stamps = [e["ts"] for e in read_jsonl(paths.guard_log_file())
               if isinstance(e.get("ts"), (int, float)) and not isinstance(e.get("ts"), bool)]
@@ -327,6 +361,7 @@ def check_log(ctx: Context) -> Dict[str, Any]:
 _CHECK_FUNCTIONS = {"hook": check_hook, "permission": check_permission, "mcp": check_mcp, "guard": check_guard,
                     "budget": check_budget, "statusline": check_statusline, "skill": check_skill, "log": check_log,
                     "retention": check_retention, "history": check_history, "metering": check_metering,
+                    "config": check_config,
                     "install": check_install, "config_dir": check_config_dir}
 
 
@@ -364,7 +399,14 @@ def message_keys() -> List[str]:
                 keys.append("doctor.install.ok.python")
             if status != OK:
                 keys.append(f"doctor.{check}.{code}.fix")
+    keys += ["doctor.config.invalid.many", "doctor.config.typo.many", "doctor.config.names_off",
+             "doctor.config.typo.pair", "doctor.config.more"]
     return keys
+
+
+def _key_list(t: Translator, items: List[str]) -> str:
+    text = ", ".join(items[:_KEYS_NAMED])
+    return text if len(items) <= _KEYS_NAMED else f"{text} {t('doctor.config.more', count=len(items) - _KEYS_NAMED)}"
 
 
 def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
@@ -378,6 +420,14 @@ def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
     key = f"doctor.{check['id']}.{check['code']}"
     if key == "doctor.install.ok" and detail.get("python"):
         key += ".python"  # the wrapper's interpreter is known (a wrapper before 0.2.0 does not tell)
+    if check["id"] == "config" and check["code"] in ("invalid", "typo"):
+        items = detail["keys"]
+        if check["code"] == "typo":
+            items = [t("doctor.config.typo.pair", name=name, meant=meant) for name, meant in items]
+        if len(items) > 1 and not suffix:
+            key += ".many"
+        detail["keys"] = _key_list(t, items)
+        detail["note"] = t("doctor.config.names_off") if detail.get("names_off") else ""
     return t(key + suffix, **detail)
 
 

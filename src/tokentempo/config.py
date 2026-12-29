@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import paths
-from .jsonio import read_json, write_json_atomic
+from .i18n import STRINGS
 
 BAR_MODES = ("compact", "full")
+LANGUAGE_VALUES = ("auto", *STRINGS)
 
 
 # Allowed range (inclusive) for each float setting; out-of-range values fall back to the default.
@@ -66,42 +69,72 @@ class Config:
         return asdict(self)
 
 
-def load_config() -> Config:
-    """Load config.json, ignoring unknown keys and invalid values.
+class ConfigError(ValueError):
+    """config.json is there but cannot be used.
 
-    One exception: where the file cannot say whether names are to be stored, they are not. This holds here and
-    not only where they are stored, so that saving another setting does not write them back on.
+    ``reason``: ``damaged`` (no JSON, with ``line`` and ``column``), ``no_object`` (empty or another JSON value) or
+    ``unreadable`` (rights, a folder, a link into nowhere, no UTF-8, nested too deeply).
     """
-    path = paths.config_file()
-    raw = read_json(path) if os.path.lexists(path) else {}
+
+    def __init__(self, reason: str, line: int = 0, column: int = 0) -> None:
+        super().__init__(f"{reason} (line {line}, column {column})" if line else reason)
+        self.reason, self.line, self.column = reason, line, column
+
+
+def read_raw_config(path: Optional[Path] = None) -> Dict[str, Any]:
+    """The object in config.json as it is, ``{}`` for a missing file. Every writer and check reads through this."""
+    path = path or paths.config_file()
+    if not os.path.lexists(path):
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+        if not text.strip():
+            raise ConfigError("no_object")
+        data = json.loads(text)
+    except ConfigError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise ConfigError("damaged", exc.lineno, exc.colno) from None
+    except (OSError, ValueError, RecursionError):
+        raise ConfigError("unreadable") from None
+    if not isinstance(data, dict):
+        raise ConfigError("no_object")
+    return data
+
+
+def valid_value(name: str, value: Any) -> Any:
+    """``value`` as the setting ``name`` takes it from the file, None when it is dropped."""
+    default = getattr(Config(), name)
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else None
+    if isinstance(default, float):
+        return parse_float(name, value)
+    if isinstance(default, int):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+    if isinstance(default, list):
+        return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else None
+    allowed = {"bar_mode": BAR_MODES, "language": LANGUAGE_VALUES}.get(name)
+    return value if isinstance(value, str) and (allowed is None or value in allowed) else None
+
+
+def load_config() -> Config:
+    """Load config.json, ignoring unknown keys and invalid values; never raises.
+
+    One exception: where the file cannot say whether names are to be stored, they are not.
+    """
     config = Config()
-    if not isinstance(raw, dict):
+    try:
+        raw = read_raw_config()
+    except ConfigError:
         config.collect_names = False
         return config
     if not isinstance(raw.get("collect_names", True), bool):
         config.collect_names = False
     for spec in fields(Config):
-        if spec.name not in raw:
-            continue
-        value = raw[spec.name]
-        default = getattr(config, spec.name)
-        if isinstance(default, bool):
-            if isinstance(value, bool):
+        if spec.name in raw:
+            value = valid_value(spec.name, raw[spec.name])
+            if value is not None:
                 setattr(config, spec.name, value)
-        elif isinstance(default, float):
-            number = parse_float(spec.name, value)
-            if number is not None:
-                setattr(config, spec.name, number)
-        elif isinstance(default, int):
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                setattr(config, spec.name, value)
-        elif isinstance(default, list):
-            if isinstance(value, list) and all(isinstance(item, str) for item in value):
-                setattr(config, spec.name, value)
-        elif isinstance(value, str):
-            setattr(config, spec.name, value)
-    if config.bar_mode not in BAR_MODES:
-        config.bar_mode = "compact"
     return config
 
 
@@ -115,7 +148,3 @@ def parse_float(name: str, value: Any) -> Optional[float]:
         return None
     low, high = FLOAT_RANGES.get(name, (float("-inf"), float("inf")))
     return number if low <= number <= high else None
-
-
-def save_config(config: Config) -> None:
-    write_json_atomic(paths.config_file(), config.to_dict())

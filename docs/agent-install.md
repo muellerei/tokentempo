@@ -129,6 +129,7 @@ Skill link                ok       The link ~/.claude/skills/tokentempo points t
 Guard log                 ok       No entry yet.
 Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
 Usage per hour            ok       The usage per hour is current.
+Settings                  ok       Nothing wrong with config.json, or there is none.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
 Claude Code folder        ok       Read from /Users/<user>/.claude.
 
@@ -157,11 +158,12 @@ What each check means and what to do:
 | `retention` | `cleanupPeriodDays` in `~/.claude/settings.json` is at least 84 (12 weeks, what the cold start reads) | Warning when it is missing, not a whole number, or below 84: Claude Code then deletes session logs after 30 days (its default) or the given days, and the cold start sees fewer weeks. Add `"cleanupPeriodDays": 90` to `settings.json`. Logs already deleted do not come back |
 | `history` | the history file is not damaged, the hourly values from the session logs are there and at most a day old, and keeping them did not fail | Warning. `damaged`: `history.sqlite3` is broken; the next run of the collector restores it from its copy. `restored`, `restarted`: that happened within the last seven days (`restarted`: without a usable copy). `no_copy`: the next run of the collector makes the copy. `missing` right after the installation means the first run of the collector is still working; wait some minutes. Otherwise run `tokentempo bootstrap` and follow the hint in the finding |
 | `metering` | `metering.json`, the user's own periods, is missing or readable | Warning: none of the entries counts. The file is the user's, say so instead of changing it |
+| `config` | `config.json`, the settings, is missing or usable | Warning. `damaged`, `no_object`: the defaults apply and `tokentempo config` refuses changes until the file is corrected. `invalid`: the named setting falls back to its default. `typo`: a key looks misspelled and has no effect. The file is the user's and may hold a secret, say what `doctor` says instead of reading or changing it |
 | `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `wrapper_missing` (warning): the wrapper `bin/tokentempo` is gone or not executable, so the statusline shows nothing; rerun `tokentempo setup`. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
 | `config_dir` | the [folder of Claude Code](cli.md#claude-codes-folder) that `setup` noted can be listed, and `CLAUDE_CONFIG_DIR` of this session names the same | Warning. `unreachable`: connect the drive or allow the access. `differs` or `unrecorded`: if the folder of this session is the one that counts, run `tokentempo setup` from here; the user decides which account counts |
 
-Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.
+Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude` and, for `config`, of `config.json` in the data folder.
 
 The target state for a finished install without step 5: exit code 0, no error. Warnings for `hook`, `permission` and, right after the install, `budget` are expected.
 

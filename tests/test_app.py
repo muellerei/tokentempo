@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_file, damage_history, locked_history,
-                     response, synthetic_week)
+                     response, save_config, synthetic_week)
 from test_costs import write_lines, write_meta
 from tokentempo import app, historycopy, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
@@ -673,7 +673,6 @@ class SetupNamesNoteTests(TempHomeTestCase):
 
     def lines(self, language: str, collect_names: bool = True) -> "list[str]":
         from tokentempo import installer
-        from tokentempo.config import save_config
         save_config(Config(language=language, collect_names=collect_names))
         result = installer.Result([installer.Line("copy", "ok")])
         with mock.patch.object(installer, "setup", return_value=result):

@@ -256,7 +256,11 @@ class MeteringCommandTests(TempHomeTestCase):
                                 ("2027-02-03T15:00+02:00", 1801659600), ("2027-02-03T14", 1801659600),
                                 ("2027-10-31T02:00", 1824940800),         # twice: the earlier one
                                 ("2027-10-31T02:00+01:00", 1824944400),
-                                ("2027-03-28T02:00", 1806195600)):        # skipped: 03:00
+                                ("2027-03-28T02:00", 1806195600),         # skipped: 03:00
+                                # a date alone means 00:00 in the zone it names
+                                ("2027-02-03", 1801609200), ("2027-02-03+01:00", 1801609200),
+                                ("2027-02-03+02:00", 1801605600), ("2027-02-03-05:00", 1801630800),
+                                ("2027-02-03Z", 1801612800)):
             with self.subTest(given=given):
                 paths.metering_file().unlink(missing_ok=True)
                 self.add("--from", given, "--factor", "4")
@@ -326,6 +330,20 @@ class MeteringCommandTests(TempHomeTestCase):
         self.assertEqual(len(found), 4)
         self.assertEqual(off.count("switched off in the settings"), 2)
         self.assertNotIn("counted in the forecast", off)
+
+    def test_a_running_or_dearer_find_over_a_counted_one_is_not_called_counted(self) -> None:
+        hour = 3600
+        now = 1801659600
+        write_json_atomic(paths.session_history_file(), {"detected": [
+            {"start": now - 900 * hour, "end": now - 800 * hour, "factor": .6, "running": False},
+            {"start": now - 880 * hour, "end": now - 820 * hour, "factor": 1.8, "running": False},
+            {"start": now - 850 * hour, "end": now, "factor": .6, "running": True}]})
+        found = [line for line in self.run_cli()[1].split("Detected periods:")[1].splitlines()
+                 if line.startswith("  2")]
+        for line, ending in zip(found, ("counted in the forecast", "a percent brought less, not counted",
+                                        "running, not counted before it ends")):
+            self.assertTrue(line.endswith(ending), line)
+        self.assertEqual(len(found), 3)
 
     def test_it_acts_at_once(self) -> None:
         now = 1_796_071_626

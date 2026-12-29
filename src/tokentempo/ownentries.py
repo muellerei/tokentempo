@@ -11,9 +11,9 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Sequence, Tuple
 
-from . import locking, paths
+from . import locking, metering, paths
 from .jsonio import write_json_atomic
 
 VERSION = 1
@@ -36,6 +36,21 @@ class Refused(ValueError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def own_periods(entries: Sequence[Entry]) -> List[metering.Period]:
+    """The entries with an end and a factor: they count in their hours instead of the announced list."""
+    return [metering.Period(e.start, e.end, e.factor) for e in entries if e.end is not None and e.factor is not None]
+
+
+def lasting(entries: Sequence[Entry]) -> List[Tuple[int, float]]:
+    """The lasting changes as (start, factor)."""
+    return [(e.start, e.factor) for e in entries if e.end is None and e.factor is not None]
+
+
+def muted(entries: Sequence[Entry]) -> List[Tuple[int, int]]:
+    """The spans for which the report of detected periods is switched off."""
+    return [(e.start, e.end) for e in entries if e.ignore and e.end is not None]
 
 
 def _number(value: object, low: float, high: float) -> bool:

@@ -97,8 +97,8 @@ A straight line from 0 to 100 % ignores that most people do not work on Saturday
 - **Direction in arrow and word, never by color alone.** The [level](GLOSSARY.md#level) of the [factor](GLOSSARY.md#factor): `↗ room to spare`, `→ on pace`, `↘ ease off`, `■ limit reached`.
 - **Weekly limit and, if your plan has one, the 5-hour window.**
 - **Learns from day one.** With the first run of its collector it rebuilds a rough rhythm from the last 12 weeks of your session logs (the [cold start](GLOSSARY.md#cold-start)), as far as Claude Code still keeps them: it deletes logs after `cleanupPeriodDays`, 30 days by default, and `tokentempo doctor` points that out. A week you measured counts more, and a daily [benchmark](GLOSSARY.md#benchmark) replays each rule on your own weeks. [How the forecast improves](docs/forecast.md#how-the-forecast-gets-better-with-every-week). Replayed on nine real weeks, it was within about 10 % of the week end from day 4 on, roughly half the error of a straight-line estimate; on the first two days it gives a direction, not a number ([case study](docs/accuracy.md)).
-- **A Mac app** with a menu bar item, a window, a Dock badge and notifications, built as a small Tauri shell that only reads what `tokentempo json` returns.
-- **Costs per project, branch and role**, and an estimate of what a feature branch will take from the week (`budget --reserve-like`).
+- **A Mac app** with a menu bar item, a window, a Dock badge and notifications, with a section "What one percent buys" for the tokens a percent brought each week, built as a small Tauri shell that only reads what `tokentempo json` returns.
+- **Costs per project, branch and role**, in the app and `json` also the estimated points of the weekly limit each project took, and an estimate of what a feature branch will take from the week (`budget --reserve-like`).
 - **No tokens used.** It runs deterministically and starts no model request.
 
 ![The tokentempo window: weekly limit with the bar, the course of the week with the band, daily budget and pace](docs/images/app.png)

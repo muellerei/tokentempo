@@ -902,8 +902,11 @@ def parse_time(text: str) -> Optional[int]:
     Local time unless it names an offset. Of an hour that comes twice the earlier one is meant, one that is
     skipped moves on by the skipped hour.
     """
-    if not _GIVEN_TIME.fullmatch(text):
+    given = _GIVEN_TIME.fullmatch(text)
+    if not given:
         return None
+    if not given.group(1):  # else `fromisoformat` takes the sign of an offset after a date for the separator
+        text = f"{text[:10]}T00:00{text[10:]}"
     try:
         stamp = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
         return int((stamp + 1800) // 3600) * 3600
@@ -936,12 +939,13 @@ def _entry_line(t: Translator, entry: ownentries.Entry) -> str:
 
 
 def _detected_state(entry: Dict[str, Any], periods: metering.Periods, own: Sequence[metering.Period]) -> str:
-    if any(s.source == "detected" and s.start < entry["end"] and entry["start"] < s.end for s in periods.shown):
-        return "counted"
+    # First what is never converted: such a one can lie over a counted one.
     if entry["running"]:
         return "running"
     if entry["factor"] >= 1:
         return "dearer"
+    if any(s.source == "detected" and s.start < entry["end"] and entry["start"] < s.end for s in periods.shown):
+        return "counted"
     return "own" if metering.reaches(int(entry["start"]), int(entry["end"]), own) else "listed"
 
 
@@ -952,7 +956,7 @@ def metering_text(config: Optional[Config] = None, now: Optional[float] = None) 
     t = Translator(detect_language(config.language))
     loaded = ownentries.load()
     entries = loaded or []
-    own = [metering.Period(e.start, e.end, e.factor) for e in entries if e.end is not None and e.factor is not None]
+    own = ownentries.own_periods(entries)
     lines = [t("metering.intro"), "", t("metering.announced")]
     if not config.announced_periods:
         lines.append(t("metering.off"))
@@ -972,7 +976,7 @@ def metering_text(config: Optional[Config] = None, now: Optional[float] = None) 
         return "\n".join(lines)
     detected = changes.read_detected(read_json(paths.session_history_file()))
     periods = effective_periods(config, current)
-    shown = changes.visible(detected, [(e.start, e.end) for e in entries if e.ignore and e.end is not None])
+    shown = changes.visible(detected, ownentries.muted(entries))
     for entry in detected:
         what = t("metering.factor", factor=t.number(entry["factor"], 2, trim=True))
         what += "  " + t(f"metering.state.{_detected_state(entry, periods, own)}")
@@ -1016,6 +1020,15 @@ def _refused(config: Config, reason: str) -> "tuple[int, str]":
     return 1, Translator(detect_language(config.language))(f"metering.refused.{reason}")
 
 
+def _apply_now(now: float) -> bool:
+    """Search the stored usage again; False if that has to wait for the next collection."""
+    try:
+        return usagehours.refresh_changes(now) == "ok"
+    except Exception as exc:  # noqa: BLE001 - what was changed is saved; the next collection applies it
+        print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
+        return False
+
+
 def _change_entries(config: Config, done: str, change: Callable[[], ownentries.Entry]) -> "tuple[int, str]":
     """Change the file, then apply it at once to the findings, the bench and budget.json."""
     t = Translator(detect_language(config.language))
@@ -1028,12 +1041,7 @@ def _change_entries(config: Config, done: str, change: Callable[[], ownentries.E
     lines = [t(done), _entry_line(t, entry)]
     now = time.time()
     if paths.database_file().exists():
-        try:
-            applied = usagehours.refresh_changes(now) == "ok"
-        except Exception as exc:  # noqa: BLE001 - the entry is saved; the next collection applies it
-            print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
-            applied = False
-        if not applied:
+        if not _apply_now(now):
             lines.append(t("metering.later"))
         _bench_changed_periods(now, config)
     _update_budget(load_snapshot(), now, config)
@@ -1079,11 +1087,6 @@ def set_config(key: str, value: str) -> str:
     later = ""
     if key == "detected_periods" and config.detected_periods != current and paths.database_file().exists():
         now = time.time()
-        try:
-            done = usagehours.refresh_changes(now) == "ok"
-        except Exception as exc:  # noqa: BLE001 - the setting is saved; the next collection applies it
-            print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
-            done = False
-        later = "" if done else " (takes effect with the next collection)"
+        later = "" if _apply_now(now) else " (takes effect with the next collection)"
         _update_budget(load_snapshot(), now, config)
     return f"{key} = {getattr(config, key)}{later}"

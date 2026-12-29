@@ -78,6 +78,8 @@ looked at.
 
 `tokentempo config collect_names off` keeps folder, project, branch, agent role, skill and MCP server out of every
 hour written from then on. Model, effort, speed, entry point and all numbers are still collected. The default is on.
+If `config.json` is there but cannot be read, is not a JSON object, or has something other than `true` or `false` as
+`collect_names`, no names are stored.
 
 `tokentempo collect --forget-names` removes the names already stored and keeps the numbers. It needs the setting to be
 off first. Names remain elsewhere: in the session logs of Claude Code, in `costs-cache.json`, in `guard-log.jsonl`

@@ -17,7 +17,7 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
-from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import changes, locking, metering, ownentries, paths, sessionlogs
 from .config import Config, load_config
@@ -442,7 +442,7 @@ def _write_values(conn: sqlite3.Connection, now: float, detected: List[Dict[str,
     store = Store(paths.database_file())
     values = changes.percent_values(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
                                     _tokens(conn, since), complete,
-                                    changes.visible(detected, _muted(ownentries.load() or [])), now)
+                                    changes.visible(detected, ownentries.muted(ownentries.load() or [])), now)
     write_json_atomic(paths.percent_value_file(), {"generated_at": int(now), **values})
 
 
@@ -450,20 +450,11 @@ def current_percent_change(config: Config, week_start: float, now: float) -> Opt
     if not config.detected_periods:  # the file may not have been written again yet
         return None
     detected = changes.read_detected(read_json(paths.session_history_file()))
-    return changes.percent_change(changes.visible(detected, _muted(ownentries.load() or [])), week_start, now)
-
-
-def _muted(entries: Sequence[ownentries.Entry]) -> List[Tuple[int, int]]:
-    """The spans for which the report of detected periods is switched off."""
-    return [(e.start, e.end) for e in entries if e.ignore and e.end is not None]
+    return changes.percent_change(changes.visible(detected, ownentries.muted(ownentries.load() or [])), week_start, now)
 
 
 def current_tokens_per_point(config: Config, reset: float) -> Optional[Dict[str, object]]:
-    try:
-        saved = read_json(paths.percent_value_file())
-    except RecursionError:  # deep nesting, which only an edit produces
-        return None
-    values = changes.read_values(saved, reset)
+    values = changes.read_values(read_json(paths.percent_value_file()), reset)
     if values is not None and not config.detected_periods:
         for row in values["weeks"]:
             row["changed"] = None
@@ -568,8 +559,8 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
     entries = ownentries.load()
     readable, entries = entries is not None, entries or []
     left_out = [(e.start, e.end) for e in entries if e.end is not None]
-    lasting = [(e.start, e.factor) for e in entries if e.end is None and e.factor is not None]
-    own = [metering.Period(e.start, e.end, e.factor) for e in entries if e.end is not None and e.factor is not None]
+    lasting = ownentries.lasting(entries)
+    own = ownentries.own_periods(entries)
     tokens = _tokens(conn, since)
     now_hour = int(now) // HOUR
     first, gains, spent = changes.measured_hours(store.samples(SEVEN_DAY, since), store.samples(FIVE_HOUR, since),
@@ -586,7 +577,7 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
             held = [k for k in stored if k.end * HOUR <= earliest]
     newest_left_out = max((hour + 1 for hour, _, amount in tokens if amount and hour < now_hour
                            and any(start <= hour * HOUR < end for start, end in left_out)), default=0)
-    listed, kept = changes.update(first, gains, spent, now_hour, held, own=own, muted=_muted(entries),
+    listed, kept = changes.update(first, gains, spent, now_hour, held, own=own, muted=ownentries.muted(entries),
                                   newest_left_out=newest_left_out)
     if readable and (kept != stored or changed):
         conn.execute("BEGIN IMMEDIATE")

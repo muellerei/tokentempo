@@ -15,6 +15,7 @@ from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
 from test_costs import write_lines, write_meta
 from tokentempo import app, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
 from tokentempo.config import Config, load_config
+from tokentempo.forecast import HISTORY_DAYS
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
@@ -1346,10 +1347,24 @@ class OwnEntriesInForecastTests(DetectedCase):
     def test_nothing_is_said_about_what_converts_nothing(self) -> None:
         long_ago = self.START - 20 * WEEK
         self.own(long_ago, long_ago + 3600, 4.0)                                  # beyond the history looked at
-        self.own(self.START - WEEK, self.START - WEEK + 3600, 1.0)                # converts nothing
         self.own(self.START + 2 * WEEK, self.START + 2 * WEEK + 3600, 4.0)        # later than this week
         self.own(self.START + 3 * WEEK, None, 4.0)
         self.assertIsNone(self.state())
+
+    def test_a_factor_of_one_is_said_like_any_other_factor(self) -> None:
+        start, end = self.FOUND
+        entry = {"start": start, "end": end, "factor": 1.0, "source": "own", "phase": "ended"}
+        self.detect(self.entry())
+        self.own(start, end, 1.0)
+        for name, found in (("over a find", [self.entry()]), ("after the search dropped the find", [])):
+            with self.subTest(name):
+                self.detect(*found)
+                week = self.week()
+                budget = strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]
+                self.assertEqual(week["metering"]["periods"], [entry])
+                self.assertEqual(budget["metering"], week["metering"])
+        with self.subTest("over an announced period"), self.listed((start + 3600, end + 3600, 0.5)):
+            self.assertEqual(self.state()["periods"], [entry])
 
     def test_a_find_next_to_an_own_entry_is_not_converted(self) -> None:
         start, end = self.FOUND

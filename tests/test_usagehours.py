@@ -537,6 +537,12 @@ class NamesOffTests(NameTestCase):
         self.assertEqual([(r["hour"], r["responses"]) for r in self.rows()], [(H, 2), (H + HOUR, 1)])
         self.assertEqual(self.per_hour(), {H: one(2), H + HOUR: one()})
 
+    def test_no_name_with_a_damaged_config(self) -> None:
+        paths.config_file().write_text('{"collect_names": false,')
+        self.log("p/s.jsonl", named(H, "a"))
+        self.assertEqual(self.harvest(), "ok")
+        self.assert_no_name_in_the_file()
+
     def test_switched_off_while_the_logs_are_read(self) -> None:
         self.log("p/s.jsonl", named(H, "a"))
         real = usagehours._read

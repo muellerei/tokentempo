@@ -151,12 +151,13 @@ def with_own(state: Optional[Dict[str, object]], factor: float, periods: Periods
              since: float) -> Optional[Dict[str, object]]:
     """The `metering` state of the week with what the user's own entries convert beyond it.
 
-    Added are own periods that ended before the week but after `since`, which still reprice the past, and the
-    lasting changes as `changes`. None as long as there is nothing to say.
+    Added are own periods that ended before the week but after `since`, and the lasting changes as `changes`.
+    None as long as there is nothing to say. A factor of 1 is said too: it keeps a period from being converted,
+    and a found one is gone from the findings by then.
     """
     begin = first_hour(week_start) * 3600
     past = [{**period._asdict(), "phase": "ended"} for period in periods.shown
-            if period.source == "own" and since < period.end <= begin and period.factor != 1]
+            if period.source == "own" and since < period.end <= begin]
     changes = [{"start": start, "factor": change} for start, change in periods.lasting
                if start < begin + WEEK_HOURS * 3600]
     if state is None:

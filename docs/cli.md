@@ -112,10 +112,10 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
 | `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; as Claude reported them, never converted for an [announced period](../GLOSSARY.md#announced-period); `five` empty |
 | `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks, every hour weighted with the tariff it had then, see [announced period](../GLOSSARY.md#announced-period)), same form; only for weeks entirely without measurement, `five` empty |
-| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week, no past week was converted and no [own entry](#metering-own-entries) converts anything; `week` only |
+| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week, no past week was converted and no [own entry](#metering-own-entries) is named; `week` only |
 | `week.metering.factor` | number | how much usage counts in the running hour against normal (0.5: half) |
 | `week.metering.repriced_weeks` | whole number | past measured weeks that were converted to the running week's tariff |
-| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start, and own entries with an end that ended before it but still convert the past (`phase` `ended`); empty if only past weeks were converted |
+| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start, and own entries with an end that ended before it, but within the last 70 days (`phase` `ended`), also with a factor of 1; empty if only past weeks were converted. Entries that only switch a report off (`--ignore`) are not in `json` |
 | `week.metering.periods[].start`, `.end` | number | start and end of the period (Unix seconds) |
 | `week.metering.periods[].factor` | number | how much usage counts inside the period |
 | `week.metering.periods[].source` | text | `announced` (the shipped list), `own` (an [own entry](#metering-own-entries) with an end) or `detected` (a finished [detected period](forecast.md#detected-periods) the forecast converts; only the hours it converts) |
@@ -261,10 +261,10 @@ With data:
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
 | `accuracy` | mean error of the blend (backtest) in percentage points of the [normal tariff](forecast.md#figures-in-the-normal-tariff), only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
-| `metering` | [announced, detected and own periods](forecast.md#own-entries) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week, no past week was converted and no own entry converts anything; always `null` in the 5-hour window |
+| `metering` | [announced, detected and own periods](forecast.md#own-entries) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week, no past week was converted and no own entry is named; always `null` in the 5-hour window |
 | `metering.factor` | how much usage counts in the running hour against normal (0.5: half) |
 | `metering.repriced_weeks` | past measured weeks that were converted to the running week's tariff |
-| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted; an own entry with an end stays while it converts the past |
+| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted; an own entry with an end stays for 70 days after it |
 | `metering.periods[].start`, `.end` | start and end of the period (Unix seconds) |
 | `metering.periods[].factor` | how much usage counts inside the period |
 | `metering.periods[].source` | `announced`, `own` or `detected`, as `week.metering.periods[].source` in `json` |

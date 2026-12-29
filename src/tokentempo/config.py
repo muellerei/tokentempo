@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -66,11 +67,19 @@ class Config:
 
 
 def load_config() -> Config:
-    """Load config.json, ignoring unknown keys and invalid values."""
-    raw = read_json(paths.config_file(), default={}) or {}
+    """Load config.json, ignoring unknown keys and invalid values.
+
+    One exception: where the file cannot say whether names are to be stored, they are not. This holds here and
+    not only where they are stored, so that saving another setting does not write them back on.
+    """
+    path = paths.config_file()
+    raw = read_json(path) if os.path.lexists(path) else {}
     config = Config()
     if not isinstance(raw, dict):
+        config.collect_names = False
         return config
+    if not isinstance(raw.get("collect_names", True), bool):
+        config.collect_names = False
     for spec in fields(Config):
         if spec.name not in raw:
             continue

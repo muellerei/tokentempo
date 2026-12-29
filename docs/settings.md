@@ -52,7 +52,9 @@ File: `~/Library/Application Support/tokentempo/config.json`
 | `detected_periods` | look for [detected periods](forecast.md#detected-periods), in which a percent brought more or fewer tokens than usual, and convert finished ones that brought more in the forecast | `true` |
 
 `tokentempo config` rejects numbers outside the range; in `config.json` the default applies then. Lists are given
-comma-separated, `none` empties them.
+comma-separated, `none` empties them. The exception is `collect_names`: if `config.json` cannot be read, is not a
+JSON object, or has something other than `true` or `false` there, it counts as `false`, so that no names are stored
+against your choice.
 
 With `collect_names` off, every hour written from then on has no names; the numbers are collected as before. Names
 already stored stay until they age out. `tokentempo collect --forget-names` removes them ([cli.md](cli.md#collect---forget-names-remove-stored-names)).

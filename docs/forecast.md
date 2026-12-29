@@ -273,7 +273,7 @@ With `tokentempo metering add` ([command](cli.md#metering-own-entries)) you say 
 `tariff(hour) = (own entry with an end, else announced period, else finished detected period, else 1) · all lasting entries begun by then`
 
 - **With an end** it is like a promotion: in its hours it counts instead of the list. A factor of 1 says that an
-  announced period did not apply to you. An announced period that own entries cover in full is no longer named.
+  announced or detected period did not apply to you. An announced period that own entries cover in full is no longer named.
 - **Without an end** it is a lasting change, of the limit or the plan, and counts on top: after a switch to a plan with
   a quarter of the limit, `--factor 4` converts the earlier weeks to it.
 - **When it is worth it:** after a switch to a smaller plan. Measured on one user's data, with a quarter of the old
@@ -285,8 +285,8 @@ With `tokentempo metering add` ([command](cli.md#metering-own-entries)) you say 
   entry drops the held periods that end after its start, when it is added and when it is removed, and they are searched
   again.
 - **Switching a report off** (`--ignore`): no badge, sentence or color for a detected period that overlaps the span.
-  The list, held periods and the forecast stay as they are. `--factor 1` says something else: that no announced period
-  applied there.
+  The list, held periods and the forecast stay as they are. `--factor 1` says something else: that no announced or detected
+  period applied there, so none is converted.
 - After a lasting entry no hour of the running tariff is the normal one, so `jump_share.total` of the benchmark is
   `null`.
 

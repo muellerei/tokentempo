@@ -40,6 +40,35 @@ class DetectedPeriodsSettingTests(TempHomeTestCase):
         self.assertIs(load_config().detected_periods, False)
 
 
+class CollectNamesSettingTests(TempHomeTestCase):
+    """Where the file cannot say what was chosen, no names are stored."""
+
+    def test_a_missing_file_or_key_means_on(self) -> None:
+        self.assertIs(load_config().collect_names, True)
+        write_json_atomic(paths.config_file(), {"language": "de"})
+        self.assertIs(load_config().collect_names, True)
+
+    def test_a_damaged_file_or_another_value_means_off(self) -> None:
+        for content in (b"", b"{", b"\xff", b"[]", b"null", b"0", b'"off"', b"[" * 100000,
+                        b'{"collect_names": "off"}', b'{"collect_names": 0}', b'{"collect_names": null}'):
+            with self.subTest(content=content[:40]):
+                paths.config_file().write_bytes(content)
+                self.assertIs(load_config().collect_names, False)
+
+    def test_an_unreadable_file_means_off(self) -> None:
+        paths.config_file().mkdir()
+        self.assertIs(load_config().collect_names, False)
+
+    def test_changing_another_setting_keeps_the_names_off(self) -> None:
+        paths.config_file().write_text("{")
+        app.set_config("language", "de")
+        self.assertIs(load_config().collect_names, False)
+
+    def test_the_other_settings_keep_their_defaults(self) -> None:
+        paths.config_file().write_text("{")
+        self.assertEqual(load_config(), Config(collect_names=False))
+
+
 class LanguageSettingTests(TempHomeTestCase):
     """`language` takes exactly `auto`, `de` or `en`; anything else is an error and changes nothing."""
 

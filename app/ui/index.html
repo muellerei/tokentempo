@@ -361,6 +361,51 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const changeColor = kind => (kind === "more" ? "var(--ok)" : "var(--warn)");
   const changeMark = kind => (kind === "more" ? "▲" : "▼");
 
+  // Own entries are named, unlike announced or detected periods: the user wrote them and has to see what
+  // still converts the forecast.
+  const OWN_FOLD = 3;
+  const isTime = v => finite(v) != null && !Number.isNaN(new Date(v * 1000).getTime());
+  const records = v => (Array.isArray(v) ? v.filter(isObj) : []);
+
+  function ownEntries(metering, now) {
+    const dated = records(metering?.periods)
+      .filter(p => p.source === "own" && ["upcoming", "running", "ended"].includes(p.phase) && isTime(p.start) && isTime(p.end))
+      .map(p => ({ start: p.start, end: p.end, factor: p.factor, kind: p.phase }));
+    const lasting = records(metering?.changes).filter(c => isTime(c.start))
+      .map(c => ({ start: c.start, factor: c.factor, kind: c.start > now ? "from" : "since" }));
+    return dated.concat(lasting)
+      .map(e => ({ ...e, factor: finite(e.factor) == null ? 0 : Math.round(e.factor * 100) / 100 }))
+      .filter(e => e.factor > 0)
+      .sort((a, b) => a.start - b.start);
+  }
+
+  // A lasting entry has no age limit, so another calendar year gets named, except close to now, where
+  // day and month are clear across the turn of the year.
+  const NEAR = 60 * 86400;
+  function datedDay(ts, now) {
+    const year = new Date(ts * 1000).getFullYear();
+    return year === new Date(now * 1000).getFullYear() || Math.abs(ts - now) < NEAR ? longDay(ts) : `${longDay(ts)} ${year}`;
+  }
+
+  function ownSentence(e, now) {
+    const amount = e.factor === 1 ? txt("app.own.normal")
+      : txt("app.own.times", { factor: fmt(e.factor, (String(e.factor).split(".")[1] || "").length) });
+    const moment = ts => (e.end == null ? datedDay(ts, now) : `${datedDay(ts, now)}, ${clock(ts)}`);
+    return txt(`app.own.${e.kind}`, { from: moment(e.start), until: e.end == null ? "" : moment(e.end), amount });
+  }
+
+  // Folded, ended entries give way first: what still counts must not hide behind history.
+  function ownNotes(fc, now, isOpen) {
+    const all = ownEntries(fc.metering, now);
+    const open = isOpen === true;
+    const rank = e => (e.kind === "ended" ? 0 : 1);
+    const shown = open || all.length <= OWN_FOLD ? all
+      : all.slice().sort((a, b) => rank(a) - rank(b) || a.start - b.start).slice(-OWN_FOLD).sort((a, b) => a.start - b.start);
+    const button = all.length <= OWN_FOLD ? ""
+      : `<p class="more"><button type="button" id="ownMoreBtn" aria-expanded="${open}">${open ? txt("app.cd.show_less") : txt("app.cd.show_more", { n: int(all.length - OWN_FOLD) })}</button></p>`;
+    return shown.map(e => `<p class="note">${ownSentence(e, now)}</p>`).join("") + button;
+  }
+
   function changeBadge(c) {
     if (!c?.running) return "";
     return `<span class="badge pct ${c.kind}"><span class="sym" aria-hidden="true">${changeMark(c.kind)}</span>${txt(`app.percent.badge.${c.kind}`)}</span>`;
@@ -475,8 +520,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     const value = v.now == null ? txt("app.percent.too_little")
       : v.usual == null ? txt("app.percent.now", { now: big }) : txt("app.percent.now_usual", { now: big, usual: fmt(v.usual) });
     const why = change ? `<p>${changeSentence(change)} ${txt(`app.percent.reasons.${change.kind}`)}</p>` : "";
+    const plan = change?.running && change.kind === "less" ? `<p class="note">${txt("app.percent.plan_changed")}</p>` : "";
     const note = [txt("app.percent.note_higher"), v.usual == null ? "" : txt("app.percent.note_line"), txt("app.percent.note_scope")].filter(Boolean).join(" ");
-    return `<section id="percentSection">${head}<p>${value}</p>${why}${percentBars(v)}<p class="note">${note}</p>${percentCourse(v, change)}</section>`;
+    return `<section id="percentSection">${head}<p>${value}</p>${why}${plan}${percentBars(v)}<p class="note">${note}</p>${percentCourse(v, change)}</section>`;
   }
 
   // ---------------------------------------------------------------- guard and costs
@@ -634,6 +680,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       parts.push(`<p class="note">${explain(fc, txt("bar.forecast"))}</p>`);
       parts.push(paceBar(fc, txt("bar.target_hint"), txt("bar.forecast")));
       if (change) parts.push(`<p class="note">${changeSentence(change)}</p>`);
+      parts.push(ownNotes(fc, now, listOpen.own));
       { const note = stageNote(fc); if (note) parts.push(`<p class="note">${esc(note)}</p>`); }
       parts.push(`<section><h2>${txt("app.week_course")}</h2>${weekChart(fc)}</section>`);
       let reserveL = txt("reserve"), reserveV = fc.status === "early" ? "–" : `${Math.max(0, Math.round(100 - fc.point))} ${txt("points")}`;
@@ -706,8 +753,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       render(data, opts);
       $("percentBtn").focus();
     };
-    // Opening or folding a costs list redraws from the data in hand as well.
-    for (const key of ["projects", "features", "roles"]) {
+    // Opening or folding a list redraws from the data in hand as well.
+    for (const key of ["own", "projects", "features", "roles"]) {
       const b = $(`${key}MoreBtn`);
       if (b) b.onclick = () => { listOpen[key] = !listOpen[key]; render(data, opts); };
     }
@@ -743,7 +790,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "51";
+  const APP_VERSION = "53";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -753,7 +800,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   // "current" or "previous": which week the guard and costs sections show. Kept only in this page, not stored.
   let weekView = "current";
   // Which costs lists are open; like weekView it lives in the page and is closed after a reload.
-  const listOpen = { projects: false, features: false, roles: false };
+  const listOpen = { own: false, projects: false, features: false, roles: false };
   // Version of the app itself (null when the shell cannot tell) and of the core that answered last.
   let appVersion = null;
   let coreVersion = null;

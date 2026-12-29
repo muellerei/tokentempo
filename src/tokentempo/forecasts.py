@@ -69,10 +69,7 @@ def _periods(config: Optional[Config], saved: object, now: float) -> metering.Pe
             found.append(metering.Period(int(entry["start"] // 3600) * 3600,  # type: ignore[operator]
                                          -int(-entry["end"] // 3600) * 3600, factor))  # type: ignore[operator]
     own = ownentries.load() or []  # a damaged file counts for nothing; `doctor` says so
-    return metering.combined(
-        announced, found,
-        [metering.Period(e.start, e.end, e.factor) for e in own if e.end is not None and e.factor is not None],
-        [(e.start, e.factor) for e in own if e.end is None and e.factor is not None], now)
+    return metering.combined(announced, found, ownentries.own_periods(own), ownentries.lasting(own), now)
 
 
 def effective_periods(config: Optional[Config], now: float) -> metering.Periods:

@@ -382,3 +382,21 @@ test("a read that was already running does not stand in for the one after the sw
   const calls = page.log.calls.map(a => a[0]);
   assert.ok(calls.lastIndexOf("json") > calls.indexOf("config"), calls.join(" "));
 });
+
+// -------------------------------------------------------------- the changed plan
+
+const PLAN = {
+  de: "Abo gewechselt? `tokentempo metering add` rechnet frühere Wochen um.",
+  en: "Changed plans? `tokentempo metering add` converts earlier weeks.",
+};
+
+test("open: a running change to less names how to convert the earlier weeks, nothing else does", async () => {
+  for (const language of ["de", "en"]) {
+    assert.ok((await opened(language, { percent_change: change("running", 0.6) })).includes(PLAN[language]));
+    for (const percent_change of [change("running", 1.8), change("ended", 0.6), change("ended", 1.8), null]) {
+      assert.ok(!(await opened(language, { percent_change })).includes(PLAN[language]), JSON.stringify(percent_change));
+    }
+    const closed = await viewOf(data(language, { percent_change: change("running", 0.6) }));
+    assert.ok(!closed.includes(PLAN[language]), "not in the closed section");
+  }
+});

@@ -24,6 +24,14 @@ function element(id, log) {
   return el;
 }
 
+// The page's clock stands still, so that two pages a test compares never differ by a minute that passed in
+// between. A test that needs time to pass replaces `page.ctx.Date`.
+const STARTED = Date.now();
+class StillClock extends Date {
+  constructor(...args) { super(...(args.length ? args : [STARTED])); }
+  static now() { return STARTED; }
+}
+
 const noop = () => {};
 const canvas = () => ({
   width: 0, height: 0, toDataURL: () => "data:image/png;base64,",
@@ -107,7 +115,7 @@ export async function runPage(data, options = {}) {
     localStorage: { getItem: key => log.stored[key] ?? null, setItem: (key, value) => { log.stored[key] = String(value); } },
     location: { reload: () => { log.reloads += 1; } },
     console: { warn: (...a) => log.warnings.push(a), log: noop },
-    setTimeout, Date, Math, JSON, Promise, Number, String, Object, Array, Error, isFinite,
+    setTimeout, Date: StillClock, Math, JSON, Promise, Number, String, Object, Array, Error, isFinite,
     window: null,
   };
   ctx.window = ctx;

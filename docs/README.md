@@ -27,5 +27,5 @@ Mac app with Tauri 2.13.0 (the app version is shown in the app's settings, in th
 
 - **Core** (`src/tokentempo`): collects the values, stores the history, computes the forecast, delivers JSON.
 - **Statusline hook**: Claude Code calls it after every answer; it writes the current limits to a local file.
-- **Collector** (launchd, every 15 minutes): steps in only when the statusline has delivered nothing for a while, and once a day computes the forecast benchmark.
+- **Collector** (launchd, every 15 minutes): queries the sources only when the statusline has delivered nothing for a while, keeps the usage per hour from the session logs, and once a day computes the forecast benchmark.
 - **Mac app** (`app/`, a Tauri shell around `app/ui/index.html`): window, menu bar item, Dock badge, notifications, settings. It reads only what the core delivers through `tokentempo json` and has no network connection. Details: [app/README.md](../app/README.md).

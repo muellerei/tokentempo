@@ -1,21 +1,29 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import re
+import sqlite3
+import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, TempHomeTestCase, WEEK, response, synthetic_week
+from helpers import (DAMAGE_KINDS, DAY, TempHomeTestCase, WEEK, damage_file, damage_history, locked_history,
+                     remember_claude_dir, response, save_config, synthetic_week)
 from test_costs import write_lines, write_meta
-from tokentempo import app, costs, guardstats, mcp, metering, paths, sessionlogs
-from tokentempo.config import Config
+from tokentempo import app, historycopy, ownentries, usagehours, costs, forecasts, guardstats, locking, mcp, metering, paths, sessionlogs
+from tokentempo.config import Config, load_config
+from tokentempo.forecast import HISTORY_DAYS
 from tokentempo.i18n import Translator
 from tokentempo.jsonio import write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.sources import RateLimitedError
-from tokentempo.store import Store
+from tokentempo.store import Store, is_damaged
 
 
 def statusline_payload(used: float, resets: int) -> str:
@@ -87,6 +95,106 @@ class StatuslineHookTests(TempHomeTestCase):
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 50)
         app.handle_statusline(statusline_payload(3, resets + WEEK), Config(), now + 120)   # confirmed
         self.assertEqual(app.load_snapshot().windows["seven_day"].used_pct, 3)
+
+
+class UnreadableHistoryTests(TempHomeTestCase):
+    """The stored percentages are lost to the display, never the display itself."""
+
+    def outputs(self, now: float):
+        payload = statusline_payload(40, int(now + WEEK / 2))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            line = app.handle_statusline(payload, Config(language="en"), now)
+            data = json.loads(app.export_json(Config(language="en"), now, costs=False))
+            forecasts.current_rhythm(now, Config())
+        return line, data, err.getvalue()
+
+    def test_a_damaged_history_still_shows_the_forecast(self) -> None:
+        now = time.time()
+        for kind in DAMAGE_KINDS:
+            with self.subTest(kind):
+                damage_history(paths.database_file(), kind)
+                line, data, err = self.outputs(now)
+                self.assertIn("40 %", line)
+                self.assertEqual(data["week"]["used"], 40)
+                self.assertIn("could not read the history", err)
+
+    def test_a_locked_history_still_shows_the_forecast(self) -> None:
+        Store(paths.database_file()).connect().close()
+        with locked_history(paths.database_file()), mock.patch.object(forecasts, "DISPLAY_WAIT_SECONDS", 0.05):
+            line, data, _ = self.outputs(time.time())
+        self.assertIn("40 %", line)
+        self.assertEqual(data["week"]["used"], 40)
+
+    def test_the_statusline_does_not_wait_long_for_a_lock(self) -> None:
+        Store(paths.database_file()).connect().close()
+        now = time.time()
+        with locked_history(paths.database_file()), contextlib.redirect_stderr(io.StringIO()):
+            started = time.monotonic()
+            line = app.handle_statusline(statusline_payload(40, int(now + WEEK / 2)), Config(language="en"), now)
+        # Three accesses of 1 second each; a single one with the collector's wait would make it 7.
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertIn("40 %", line)
+
+    def test_the_bench_never_runs_without_the_stored_values(self) -> None:
+        damage_history(paths.database_file(), "garbage")
+        now = time.time()
+        with self.assertRaises(sqlite3.Error):
+            app.benchmark_data(now)
+        state: dict = {}
+        app._run_bench(state, now, run=lambda *a: {"bench_version": 1})
+        self.assertFalse(paths.benchmark_file().exists())
+        self.assertIn("bench_error", state)
+
+
+class HistoryCopyInCollectTests(TempHomeTestCase):
+    """The copy follows the collection, the healing goes before it, and neither can stop it."""
+
+    def collect(self, now: float) -> str:
+        with contextlib.redirect_stderr(io.StringIO()) as self.err:
+            return app.collect(config=Config(), now=now)
+
+    def test_a_collection_copies_and_a_later_one_heals(self) -> None:
+        now = time.time()
+        self.collect(now)
+        self.assertTrue(paths.history_copy_file().exists())
+        damage_file(paths.database_file(), "garbage")
+        self.collect(now + 3600)
+        self.assertFalse(is_damaged(paths.database_file()))
+        self.assertIs(app.usagehours.names_stored(), True)  # the file set aside may hold names
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["history_restored"], {"at": int(now + 3600), "from_copy": True})
+        self.assertNotIn("bootstrap_error", state)
+        self.assertEqual(state["last_run"], now + 3600)
+
+    def test_bootstrap_heals_too(self) -> None:
+        now = time.time()
+        app.bootstrap(now=now)
+        damage_file(paths.database_file(), "garbage")
+        with contextlib.redirect_stderr(io.StringIO()):
+            app.bootstrap(now=now)
+        self.assertIn("history_restored", json.loads(paths.collector_state_file().read_text()))
+
+    def test_a_note_written_meanwhile_survives_the_end_of_the_run(self) -> None:
+        def note(*args, **kwargs):
+            write_json_atomic(paths.collector_state_file(), {"history_restored": {"at": 1, "from_copy": True}})
+
+        with mock.patch.object(app, "read_shared_cache", note):
+            self.collect(time.time())
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["history_restored"], {"at": 1, "from_copy": True})
+        self.assertIn("last_outcome", state)
+
+    def test_a_failing_copy_or_healing_does_not_stop_the_run(self) -> None:
+        now = time.time()
+        with mock.patch.object(historycopy, "write_copy", side_effect=OSError("disk full")):
+            outcome = self.collect(now)
+        self.assertIn("could not copy the history: disk full", self.err.getvalue())
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual(state["last_outcome"], outcome)
+        self.assertNotIn("bootstrap_error", state)
+        with mock.patch.object(historycopy, "_heal", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.collect(now + 3600), outcome)
 
 
 class CollectorTests(TempHomeTestCase):
@@ -337,6 +445,112 @@ class BenchRunTests(TempHomeTestCase):
             bench.assert_not_called()
 
 
+class HarvestInCollectTests(TempHomeTestCase):
+    NOW = 1_795_600_000.0
+
+    def snapshot(self) -> None:
+        app.save_snapshot(Snapshot(int(self.NOW - 60), "statusline",
+                                   {"seven_day": Window("seven_day", 30, int(self.NOW + WEEK / 2))}, "Max 5x"), None)
+
+    def test_the_percent_values_and_the_budget_are_stored_before_and_survive_a_failure(self) -> None:
+        self.snapshot()
+        seen = []
+
+        def failing(*args, **kw):
+            seen.append((paths.budget_file().exists(), paths.collector_state_file().exists()))
+            raise RuntimeError("broken")
+
+        with mock.patch.object(usagehours, "unique_usage", failing):
+            self.assertEqual(app.collect(config=Config(), now=self.NOW), "fresh")
+        self.assertEqual(seen, [(True, True)])
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual((state["bootstrap_error"], state["last_outcome"]), ("broken", "fresh"))
+
+    def test_force_leaves_a_long_backlog_to_the_background(self) -> None:
+        self.snapshot()
+        with mock.patch.object(app.usagehours, "harvest", wraps=usagehours.harvest) as harvest:
+            app.collect(config=Config(), now=self.NOW, force=True)
+            app.collect(config=Config(), now=self.NOW + 3600)
+        self.assertEqual([(c.kwargs["backlog"], c.kwargs["plan"]) for c in harvest.call_args_list],
+                         [(False, "Max 5x"), (True, "Max 5x")])
+
+    def test_it_runs_after_waiting_and_after_a_failure_of_the_first_part(self) -> None:
+        write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000})
+        with mock.patch.object(app.usagehours, "harvest") as harvest:
+            self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
+            self.assertEqual(harvest.call_count, 1)
+            with mock.patch.object(app, "load_snapshot", side_effect=[KeyError("x"), None]), \
+                    self.assertRaises(KeyError):
+                app.collect(config=Config(), now=self.NOW, force=True)
+            self.assertEqual(harvest.call_count, 2)
+
+
+class SeriesInCollectTests(TempHomeTestCase):
+    NOW = 1_795_600_000.0
+    HOUR = 3600
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._logs = tempfile.TemporaryDirectory()
+        self.root = Path(self._logs.name)
+        patch = mock.patch.object(sessionlogs, "log_roots", return_value=[self.root])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self._logs.cleanup)
+
+    def log(self, *records: dict) -> None:
+        (self.root / "s.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def series(self) -> dict:
+        return json.loads(paths.session_history_file().read_text())
+
+    def state(self) -> dict:
+        return json.loads(paths.collector_state_file().read_text())
+
+    def test_the_series_comes_from_the_table_also_after_five_own_weeks(self) -> None:
+        store = Store(paths.database_file())
+        for k in range(1, 7):
+            for ts, used, r in synthetic_week(int(self.NOW + 3 * DAY) - k * WEEK, 70):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        app.collect(config=Config(), now=self.NOW)
+        self.assertEqual(sum(self.series()["values"]), 45.0)
+
+    def test_collecting_clears_an_old_error_after_waiting_and_keeps_that_of_this_run(self) -> None:
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        write_json_atomic(paths.collector_state_file(), {"next_poll_at": self.NOW + 1000, "bootstrap_error": "old"})
+        self.assertEqual(app.collect(config=Config(), now=self.NOW), "waiting")
+        self.assertNotIn("bootstrap_error", self.state())
+        with mock.patch.object(usagehours, "_write_history", side_effect=OSError("disk full")):
+            app.collect(config=Config(), now=self.NOW + 3600)
+        self.assertEqual(self.state()["bootstrap_error"], "disk full")
+
+    def test_bootstrap_collects_through_the_table(self) -> None:
+        self.assertEqual(app.bootstrap(now=self.NOW), "no-session-logs")
+        self.log(response(self.NOW + 60, "a", "claude-opus-5-5"))
+        self.assertEqual(app.bootstrap(now=self.NOW + 3600), "collected")
+        self.assertEqual(app.bootstrap(now=self.NOW + 3660), "cached")
+        self.assertEqual(sum(self.series()["values"]), 45.0)
+
+    def test_bootstrap_force_reads_everything_again_and_shrinks_no_hour(self) -> None:
+        old, young = response(self.NOW - 50 * self.HOUR, "a", "claude-opus-5-5"), response(self.NOW - self.HOUR, "b",
+                                                                                     "claude-opus-5-5")
+        self.log(young)
+        self.assertEqual(app.bootstrap(now=self.NOW), "collected")
+        self.log(old)  # arrives late, and the log of the other response is gone
+        self.assertEqual(app.bootstrap(now=self.NOW + 60), "cached")
+        self.assertEqual(app.bootstrap(force=True, now=self.NOW + 60), "collected")
+        self.assertEqual(sum(self.series()["values"]), 90.0)
+
+    def test_bootstrap_takes_a_backlog_and_reports_a_busy_or_failed_run(self) -> None:
+        self.log(response(self.NOW - self.HOUR, "a", "claude-opus-5-5"))
+        with mock.patch.object(app.usagehours, "harvest", return_value="busy") as harvest:
+            self.assertEqual(app.bootstrap(now=self.NOW), "busy")
+        self.assertTrue(harvest.call_args.kwargs["backlog"])
+        with mock.patch.object(usagehours, "unique_usage", side_effect=RuntimeError("broken")):
+            self.assertEqual(app.bootstrap(now=self.NOW), "failed")
+
+
 class ConfigCommandTests(TempHomeTestCase):
     def test_list_setting_from_command_line(self) -> None:
         from tokentempo.config import load_config
@@ -435,6 +649,52 @@ class OutputTests(TempHomeTestCase):
 
     def test_json_without_data(self) -> None:
         self.assertIsNone(json.loads(app.export_json(Config()))["week"])
+
+
+class CollectNamesOutputTests(TempHomeTestCase):
+    def test_json_names_the_switch(self) -> None:
+        self.assertIs(json.loads(app.export_json(Config()))["collect_names"], True)
+        app.set_config("collect_names", "off")
+        self.assertIs(json.loads(app.export_json())["collect_names"], False)
+
+    def test_json_says_whether_names_are_stored(self) -> None:
+        def stored() -> object:
+            return json.loads(app.export_json(Config()))["names_stored"]
+
+        self.assertIs(stored(), False)
+        with closing(usagehours._open()) as conn:
+            conn.execute("INSERT INTO usage_hours (hour, branch) VALUES (0, 1)")
+        self.assertIs(stored(), True)
+        with mock.patch.object(app.usagehours, "names_stored", return_value=None):
+            self.assertIsNone(stored())
+
+
+class SetupNamesNoteTests(TempHomeTestCase):
+    """`setup` says once that names are stored, unless they are not."""
+
+    def lines(self, language: str, collect_names: bool = True) -> "list[str]":
+        from tokentempo import installer
+        save_config(Config(language=language, collect_names=collect_names))
+        result = installer.Result([installer.Line("copy", "ok")])
+        with mock.patch.object(installer, "setup", return_value=result):
+            return [line.text for line in app.setup().lines]
+
+    def test_one_line_in_both_languages(self) -> None:
+        for language, word in (("de", "400 Tage"), ("en", "400 days")):
+            found = [text for text in self.lines(language) if word in text]
+            self.assertEqual(len(found), 1, language)
+            self.assertIn("config collect_names off", found[0])
+
+    def test_no_line_when_switched_off(self) -> None:
+        self.assertEqual(self.lines("en", collect_names=False), ["copy: ok"])
+
+    def test_a_dry_run_in_an_empty_home_creates_no_data_folder(self) -> None:
+        from tokentempo import installer
+        missing = Path(self._tmp.name) / "none"
+        with mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": str(missing)}), \
+                mock.patch.object(installer, "setup", return_value=installer.Result([])):
+            self.assertEqual(len(app.setup(dry_run=True).lines), 1)
+        self.assertFalse(missing.exists())
 
 
 CLI_DOC = Path(__file__).resolve().parent.parent / "docs" / "cli.md"
@@ -721,6 +981,7 @@ class MeteringFieldTests(TempHomeTestCase):
         return [data["week"]["metering"], command["windows"]["week"]["metering"], tool["windows"]["week"]["metering"]]
 
     def assert_metering(self, hour: int, periods: tuple, expected: "dict | None") -> None:
+        expected = None if expected is None else {**expected, "changes": []}    # no own entry here
         for found in self.read(hour, periods):
             self.assertEqual(found, expected)
 
@@ -730,7 +991,8 @@ class MeteringFieldTests(TempHomeTestCase):
 
         def entry(phase: str, factor: float) -> dict:
             return {"factor": factor, "repriced_weeks": 2,
-                    "periods": [{"start": start, "end": end, "factor": 0.5, "phase": phase}]}
+                    "periods": [{"start": start, "end": end, "factor": 0.5, "source": "announced",
+                                 "phase": phase}]}
 
         for name, hour, expected in (("before", 39, entry("upcoming", 1.0)), ("in it", 40, entry("running", 0.5)),
                                      ("after", 100, entry("ended", 1.0))):
@@ -746,6 +1008,170 @@ class MeteringFieldTests(TempHomeTestCase):
         for name, periods in (("empty list", ()), ("elsewhere", later)):
             with self.subTest(name):
                 self.assert_metering(30, periods, None)
+
+
+class DetectedCase(TempHomeTestCase):
+    """Three measured weeks, a running one and a series file for the detected periods."""
+
+    RESET = MeteringFieldTests.RESET
+    START = RESET - WEEK
+    NOW = START + 60 * 3600
+    FOUND = (START - 2 * WEEK + 30 * 3600, START - WEEK + 30 * 3600)
+
+    def setUp(self) -> None:
+        super().setUp()
+        store = Store(paths.database_file())
+        for n in (3, 2, 1):
+            for ts, used, reset in synthetic_week(self.RESET - n * WEEK, 60):
+                store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, reset)}))
+        app.save_snapshot(Snapshot(self.NOW, "statusline",
+                                   {"seven_day": Window("seven_day", 30, self.RESET)}), None)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.detect()
+
+    def entry(self, start: int = FOUND[0], end: int = FOUND[1], factor: float = 0.5, running: bool = False) -> dict:
+        return {"start": start, "end": end, "factor": factor, "running": running}
+
+    def detect(self, *entries: dict) -> None:
+        """The series file with these detected periods, as `refresh_changes` writes it."""
+        first = (self.NOW - 4 * WEEK) // 3600
+        write_json_atomic(paths.session_history_file(), {
+            "generated_at": self.NOW, "start_hour": first,
+            "values": [1000.0] * (self.NOW // 3600 - first + 1), "detected": list(entries)})
+
+    def listed(self, *periods: tuple):
+        return mock.patch.object(metering, "ANNOUNCED", tuple(metering.Period(*p) for p in periods))
+
+
+class DetectedInForecastTests(DetectedCase):
+    """A finished period in which a percent brought more counts like an entry of the announced list."""
+
+    def outputs(self, config: "Config | None" = None) -> tuple:
+        """The whole forecasts with their rhythm, the whole bench result and the converting periods."""
+        forecast = forecasts.build_forecasts(app.load_snapshot(), self.NOW, config)
+        return (forecast, app.benchmark_data(self.NOW, config),
+                forecasts.effective_periods(config, self.NOW).converting)
+
+    def shown(self) -> list:
+        week = forecasts.build_forecasts(app.load_snapshot(), self.NOW)[0]
+        return week.metering_state["periods"] if week.metering_state else []
+
+    def test_a_running_or_a_dearer_period_changes_nothing(self) -> None:
+        off = self.outputs(Config(detected_periods=False))
+        for entry in (self.entry(running=True), self.entry(end=self.NOW, running=True), self.entry(factor=2.0),
+                      self.entry(factor=0.996)):
+            with self.subTest(entry=entry):
+                self.detect(entry)
+                self.assertEqual(self.outputs(), off)
+
+    def test_a_finished_cheaper_period_counts_like_the_same_entry_of_the_list(self) -> None:
+        nothing = self.outputs()
+        with self.listed((*self.FOUND, 0.5)):
+            announced, bench, converting = self.outputs()
+        self.detect(self.entry(factor=0.5004))  # two places
+        (week, five, rhythm_data), detected_bench, detected_converting = self.outputs()
+        self.assertEqual((detected_bench, detected_converting), (bench, converting))
+        self.assertNotEqual(detected_bench, nothing[1])
+        self.assertNotEqual(week, nothing[0][0])
+        self.assertEqual([p["source"] for p in week.metering_state["periods"]], [])  # it ended before this week
+        self.assertEqual((week, five, rhythm_data), announced)
+
+    def test_periods_names_each_source_with_its_own_factor(self) -> None:
+        hour = 3600
+        self.detect(self.entry(self.START + 10 * hour, self.START + 40 * hour, 0.6))
+        with self.listed((self.START + 40 * hour, self.START + 90 * hour, 0.5)):
+            self.assertEqual([(p["source"], p["factor"], p["start"], p["end"], p["phase"]) for p in self.shown()], [
+                ("detected", 0.6, self.START + 10 * hour, self.START + 40 * hour, "ended"),
+                ("announced", 0.5, self.START + 40 * hour, self.START + 90 * hour, "running")])
+
+    def test_up_to_23_hours_beyond_the_list_change_nothing(self) -> None:
+        start, end = self.FOUND
+        with self.listed((start, end, 0.5)):
+            alone = self.outputs()
+            self.detect(self.entry(start - 23 * 3600, end + 23 * 3600, 0.6))
+            self.assertEqual(self.outputs(), alone)
+
+    def test_a_week_beyond_the_end_of_the_list_is_converted(self) -> None:
+        start, end = self.FOUND
+        with self.listed((start, end, 0.5)):
+            alone = self.outputs()
+            self.detect(self.entry(start, end + WEEK, 0.6))
+            self.assertNotEqual(self.outputs()[1], alone[1])
+            self.assertEqual(self.outputs()[2], (metering.Period(start, end, 0.5),
+                                                 metering.Period(end, end + WEEK, 0.6)))
+
+    def test_without_a_find_the_list_comes_out_as_it_is(self) -> None:
+        with self.listed((*self.FOUND, 0.5)):
+            self.assertIs(forecasts.effective_periods(None, self.NOW).converting, metering.ANNOUNCED)
+            self.detect(self.entry(factor=0.6))     # all of it lies in the list
+            self.assertIs(forecasts.effective_periods(None, self.NOW).converting, metering.ANNOUNCED)
+
+    def test_entries_that_are_no_period_are_left_out(self) -> None:
+        for bad in ({"start": "a"}, {"factor": 0.001}, {"end": self.FOUND[0]}, {"running": None}):
+            with self.subTest(bad=bad):
+                self.detect({**self.entry(), **bad})
+                self.assertEqual(forecasts.effective_periods(None, self.NOW).converting, ())
+        for text in ("[]", "{", '{"detected": 3}'):
+            paths.session_history_file().write_text(text)
+            self.assertEqual(forecasts.effective_periods(None, self.NOW).converting, ())
+
+    def test_switching_off_takes_a_converted_period_back_at_once(self) -> None:
+        self.detect(self.entry())
+        app._run_bench({}, self.NOW, clock=BenchRunTests.Clock(0, 1))
+        stored = json.loads(paths.benchmark_file().read_text())
+        stored["by_distance"] = {str(d): {"e": 40.0, "n": 700} for d in range(1, 8)}   # a band nobody misses
+        write_json_atomic(paths.benchmark_file(), stored)
+        converted = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        converting = forecasts.effective_periods(None, self.NOW).converting
+        self.assertIsNotNone(forecasts.read_bench(self.NOW, converting))    # kept at every later read
+        self.assertIsNotNone(forecasts.read_bench(self.NOW + 3600, converting))
+        app._update_budget(app.load_snapshot(), self.NOW, Config())
+        budget_on = json.loads(paths.budget_file().read_text())["windows"]["week"]
+
+        app.set_config("detected_periods", "off")
+        self.detect(self.entry())   # an older file still names the period
+        off = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        self.assertNotEqual(off[0], converted[0])
+        budget_off = json.loads(paths.budget_file().read_text())["windows"]["week"]
+        self.assertNotEqual(budget_off["forecast_pct"], budget_on["forecast_pct"])
+        self.assertIsNone(budget_off["metering"])
+        self.assertIsNone(forecasts.read_bench(self.NOW, forecasts.effective_periods(None, self.NOW).converting))
+        paths.benchmark_file().unlink()
+        self.detect()
+        self.assertEqual(forecasts.build_forecasts(app.load_snapshot(), self.NOW), off)
+
+    def collect(self, now: int, *entries: dict, error: "str | None" = None) -> int:
+        """One collector run whose gathering leaves these periods; returns how often the bench ran."""
+        def harvest(*_args: object, **_kw: object) -> str:
+            self.detect(*entries)
+            state = json.loads(paths.collector_state_file().read_text())
+            state.pop("bootstrap_error", None)
+            if error:
+                state["bootstrap_error"] = error
+            write_json_atomic(paths.collector_state_file(), state)
+            return "ok"
+
+        with mock.patch.object(usagehours, "harvest", side_effect=harvest), \
+                mock.patch("tokentempo.installer.sync_fallback_copy"), \
+                mock.patch.object(app.benchmark, "run", wraps=app.benchmark.run) as bench:
+            app.collect(config=Config(), now=now)
+        return bench.call_count
+
+    def test_the_bench_runs_after_collecting_when_the_periods_have_changed_and_not_otherwise(self) -> None:
+        found = [{"start": self.FOUND[0], "end": self.FOUND[1], "factor": 0.5}]
+        self.assertEqual(self.collect(self.NOW), 1)                              # the run of the day
+        # the next run does not poll yet; only what gathering derived gives a reason
+        self.assertEqual(self.collect(self.NOW + 60), 0)
+        self.assertEqual(self.collect(self.NOW + 120, self.entry(), error="x"), 1)
+        self.assertEqual(json.loads(paths.benchmark_file().read_text())["periods"], found)
+        state = json.loads(paths.collector_state_file().read_text())
+        self.assertEqual((state["bench_periods"], state["bootstrap_error"]), (found, "x"))
+        self.assertEqual(self.collect(self.NOW + 180, self.entry()), 0)
+        state = json.loads(paths.collector_state_file().read_text())
+        write_json_atomic(paths.collector_state_file(), {**state, "next_poll_at": self.NOW + 2 * DAY})
+        self.assertEqual(self.collect(self.NOW + DAY, self.entry()), 0)         # a waiting run, a new day
 
 
 class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
@@ -837,7 +1263,7 @@ class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
             app.export_json(now=self.NOW, costs=False)
             announced = json.loads(paths.budget_file().read_text())
             week = announced["windows"]["week"]
-            self.assertEqual(week["metering"], {"factor": 1.0, "repriced_weeks": 1, "periods": []})
+            self.assertEqual(week["metering"], {"factor": 1.0, "repriced_weeks": 1, "periods": [], "changes": []})
             for switch, expected in (("off", None), ("on", week["metering"])):
                 with self.subTest(switch), mock.patch("time.time", return_value=self.NOW + 5):
                     app.set_config("announced_periods", switch)
@@ -848,6 +1274,294 @@ class AnnouncedPeriodsSwitchTests(TempHomeTestCase):
                     for key in ("level", "hint", "used_pct"):
                         self.assertEqual(entry[key], week[key])
                     self.assertEqual(round(entry["forecast_pct"]), round(week["forecast_pct"]))
+
+
+def percent_files(now: int, reset: int, start_days: float = 2, running: bool = True) -> None:
+    """A detected period in the series file and the values beside it, as `refresh_changes` writes them."""
+    write_json_atomic(paths.session_history_file(), {
+        "generated_at": now, "start_hour": now // 3600 - 48, "values": [1.0] * 48,
+        "detected": [{"start": now - int(start_days * DAY), "end": now, "factor": .5, "running": running}]})
+    write_json_atomic(paths.percent_value_file(), {
+        "generated_at": now, "reset": reset, "now": 12.0, "usual": 6.0,
+        "weeks": [{"reset": reset, "value": 12.0, "points": 15.0, "tokens": 180.0, "opus_share": 1.0,
+                   "changed": "more", "running": True}],
+        "course": [[now - 10800, None], [now, 12.0]], "usual_range": [5.0, 7.0]})
+
+
+def strict_json(text: str) -> dict:
+    def refuse(name: str) -> None:
+        raise AssertionError(f"{name} in the output")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+class PercentFieldTests(TempHomeTestCase):
+    """What `json`, `budget --json` and `budget_status` say about the tokens a percent brings."""
+
+    NOW = 1_796_071_626
+    RESET = NOW + 3 * DAY
+    CHANGE = {"from": NOW - 2 * DAY, "until": None, "ratio": 2.0, "phase": "running"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        app.save_snapshot(Snapshot(self.NOW, "statusline", {
+            "seven_day": Window("seven_day", 30, self.RESET),
+            "five_hour": Window("five_hour", 22, self.NOW + 7800)}), None)
+        percent_files(self.NOW, self.RESET)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def export(self) -> dict:
+        return strict_json(app.export_json(Config(), self.NOW, costs=False))
+
+    def budget(self) -> dict:
+        return strict_json(app.budget_json(Config(), self.NOW))["windows"]
+
+    def test_json_carries_the_values_and_the_change_for_the_week_only(self) -> None:
+        data = self.export()
+        self.assertEqual(data["week"]["percent_change"], self.CHANGE)
+        values = data["week"]["tokens_per_point"]
+        self.assertEqual((values["now"], values["usual"], values["usual_range"]), (12.0, 6.0, [5.0, 7.0]))
+        self.assertEqual(len(values["weeks"]), 1)
+        self.assertEqual((data["five"]["percent_change"], data["five"]["tokens_per_point"]), (None, None))
+
+    def test_budget_and_the_mcp_tool_name_the_change(self) -> None:
+        windows = self.budget()
+        self.assertEqual(windows["week"]["percent_change"], self.CHANGE)
+        self.assertIsNone(windows["five"]["percent_change"])
+        self.assertNotIn("tokens_per_point", windows["week"])
+        tool = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "budget_status"}})
+        self.assertEqual(strict_json(tool["result"]["content"][0]["text"])["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_after_a_reset_now_is_not_the_old_week(self) -> None:
+        percent_files(self.NOW, self.RESET - WEEK, start_days=9, running=False)
+        week = self.export()["week"]
+        self.assertIsNone(week["tokens_per_point"]["now"])
+        self.assertEqual(week["tokens_per_point"]["usual"], 6.0)
+        self.assertEqual([r["running"] for r in week["tokens_per_point"]["weeks"]], [False])
+
+    def test_missing_empty_or_edited_files_give_null_and_never_fail(self) -> None:
+        for text in (None, "", "[]", "{", "[" * 100000,
+                     '{"reset": NaN, "now": Infinity, "weeks": 3, "detected": [{"start": 0, "end": 1e400}]}'):
+            with self.subTest(text=(text or "")[:20]):
+                for path in (paths.percent_value_file(), paths.session_history_file()):
+                    if text is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_text(text)
+                paths.budget_file().unlink(missing_ok=True)
+                if text == "[" * 100000:
+                    paths.session_history_file().unlink()  # the forecast's own reading of it is another matter
+                week = self.export()["week"]
+                self.assertIsNone(week["percent_change"])
+                values = week["tokens_per_point"]
+                self.assertTrue(values is None or (values["now"] is None and values["weeks"] == []), values)
+                self.assertIsNone(self.budget()["week"]["percent_change"])
+
+    def test_switched_off_the_change_goes_at_once_also_when_nothing_could_be_derived(self) -> None:
+        self.budget()
+        usagehours._open().close()
+        with mock.patch.object(usagehours, "refresh_changes", return_value="busy"):
+            app.set_config("detected_periods", "off")
+        week = strict_json(app.export_json(None, self.NOW, costs=False))["week"]
+        self.assertIsNone(week["percent_change"])
+        self.assertEqual([r["changed"] for r in week["tokens_per_point"]["weeks"]], [None])
+        self.assertEqual(week["tokens_per_point"]["usual"], 6.0)
+        self.assertIsNone(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"])
+        app.set_config("detected_periods", "on")
+        self.assertEqual(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_a_new_change_is_written_to_budget_json_within_the_interval(self) -> None:
+        percent_files(self.NOW, self.RESET, start_days=40)  # too long to be a change
+        app._update_budget(app.load_snapshot(), self.NOW, Config())
+        percent_files(self.NOW, self.RESET)
+        app._update_budget(app.load_snapshot(), self.NOW + 60, Config())
+        self.assertEqual(json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"],
+                         self.CHANGE)
+
+    def test_collect_writes_budget_json_again_after_it_has_derived_anew(self) -> None:
+        for outcome, expected in (("ok", self.CHANGE), ("fresh", None)):
+            with self.subTest(outcome=outcome):
+                percent_files(self.NOW, self.RESET, start_days=40)
+                paths.budget_file().unlink(missing_ok=True)
+
+                def harvest(*_args: object, **_kw: object) -> str:
+                    percent_files(self.NOW, self.RESET)
+                    return outcome
+
+                with mock.patch.object(usagehours, "harvest", side_effect=harvest), \
+                        mock.patch("tokentempo.installer.sync_fallback_copy"):
+                    app.collect(force=True, config=Config(), now=self.NOW)
+                written = json.loads(paths.budget_file().read_text())["windows"]["week"]["percent_change"]
+                self.assertEqual(written, expected)
+
+
+class OwnEntriesInForecastTests(DetectedCase):
+    """`metering.json` in the forecast and in what `json` says about it."""
+
+    def own(self, start: int, end: "int | None", factor: "float | None" = None, ignore: bool = False) -> None:
+        ownentries.add(ownentries.Entry(start, end, factor, ignore))
+
+    def numbers(self) -> tuple:
+        """Everything the forecast computes, without what it says about the periods."""
+        week, five, rhythm_data = forecasts.build_forecasts(app.load_snapshot(), self.NOW)
+        week.metering_state = None
+        return week, five, rhythm_data, app.benchmark_data(self.NOW)
+
+    def state(self) -> "dict | None":
+        return forecasts.build_forecasts(app.load_snapshot(), self.NOW)[0].metering_state
+
+    def week(self) -> dict:
+        return strict_json(app.export_json(Config(), self.NOW, costs=False))["week"]
+
+    def test_an_entry_with_the_data_of_the_list_gives_the_same_forecast(self) -> None:
+        nothing = self.numbers()
+        with self.listed((*self.FOUND, 0.5)):
+            announced = self.numbers()
+        self.own(*self.FOUND, 0.5)
+        self.assertEqual(self.numbers(), announced)
+        self.assertNotEqual(announced, nothing)
+
+    def test_over_an_announced_period_only_the_entry_counts(self) -> None:
+        start, end = self.START + 3600, self.START + 100 * 3600
+        with self.listed((start, end, 0.5)):
+            self.own(start, end, 2.0)
+            state = self.state()
+        self.assertEqual(state["factor"], 2.0)
+        self.assertEqual([(p["source"], p["factor"], p["phase"]) for p in state["periods"]], [("own", 2.0, "running")])
+
+    def test_a_lasting_entry_counts_on_top_and_is_named_without_an_end(self) -> None:
+        start, end = self.START + 3600, self.START + 100 * 3600
+        with self.listed((start, end, 0.5)):
+            self.own(start, None, 4.0)
+            week = self.week()
+        self.assertEqual(week["metering"]["factor"], 2.0)
+        self.assertEqual([(p["source"], p["factor"]) for p in week["metering"]["periods"]], [("announced", 0.5)])
+        self.assertEqual(week["metering"]["changes"], [{"start": start, "factor": 4.0}])
+        self.assertEqual(strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]["metering"],
+                         week["metering"])
+
+    def test_it_is_said_without_a_period_in_this_week_as_long_as_it_converts(self) -> None:
+        self.assertIsNone(self.state())
+        past = self.START - 2 * WEEK
+        self.own(past, past + 48 * 3600, 4.0)
+        state = self.state()
+        self.assertEqual(state["periods"], [{"start": past, "end": past + 48 * 3600, "factor": 4.0,
+                                             "source": "own", "phase": "ended"}])
+        self.assertEqual(state["changes"], [])
+        ownentries.remove(past)
+        self.own(past, None, 4.0)
+        state = self.state()
+        self.assertEqual((state["periods"], state["changes"]), ([], [{"start": past, "factor": 4.0}]))
+
+    def test_nothing_is_said_about_what_converts_nothing(self) -> None:
+        long_ago = self.START - 20 * WEEK
+        self.own(long_ago, long_ago + 3600, 4.0)                                  # beyond the history looked at
+        self.own(self.START + 2 * WEEK, self.START + 2 * WEEK + 3600, 4.0)        # later than this week
+        self.own(self.START + 3 * WEEK, None, 4.0)
+        self.assertIsNone(self.state())
+
+    def test_a_factor_of_one_is_said_like_any_other_factor(self) -> None:
+        start, end = self.FOUND
+        entry = {"start": start, "end": end, "factor": 1.0, "source": "own", "phase": "ended"}
+        self.detect(self.entry())
+        self.own(start, end, 1.0)
+        for name, found in (("over a find", [self.entry()]), ("after the search dropped the find", [])):
+            with self.subTest(name):
+                self.detect(*found)
+                week = self.week()
+                budget = strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]
+                self.assertEqual(week["metering"]["periods"], [entry])
+                self.assertEqual(budget["metering"], week["metering"])
+        with self.subTest("over an announced period"), self.listed((start + 3600, end + 3600, 0.5)):
+            self.assertEqual(self.state()["periods"], [entry])
+
+    def test_a_find_next_to_an_own_entry_is_not_converted(self) -> None:
+        start, end = self.FOUND
+        self.own(end + 24 * 3600, end + 48 * 3600, 4.0)
+        alone = self.numbers()
+        self.detect(self.entry())
+        self.assertEqual(self.numbers(), alone)
+
+    def test_ignoring_a_running_find_takes_the_field_away_at_once_and_changes_no_number(self) -> None:
+        with self.listed((self.START + 3600, self.START + 100 * 3600, 0.5)):
+            self.detect(self.entry(self.START, self.NOW, 0.5, True))
+            before = self.numbers()
+            self.assertEqual(self.week()["percent_change"]["phase"], "running")
+            self.own(self.START, self.NOW + 3600, ignore=True)
+            self.assertIsNone(self.week()["percent_change"])
+            self.assertEqual(self.numbers(), before)
+        self.assertIsNone(strict_json(app.budget_json(Config(), self.NOW))["windows"]["week"]["percent_change"])
+
+    def test_ignoring_a_converted_find_keeps_it_converted(self) -> None:
+        self.detect(self.entry(end=self.START + 3600))
+        before = self.numbers()
+        self.assertIsNotNone(self.week()["percent_change"])
+        self.own(self.START - 3600, self.START, ignore=True)
+        self.assertIsNone(self.week()["percent_change"])
+        self.assertEqual(self.numbers(), before)
+
+    def test_a_damaged_file_counts_for_nothing_and_fails_nowhere(self) -> None:
+        app.handle_statusline(statusline_payload(30, self.RESET), Config(), self.NOW)    # the sample it adds
+        nothing = self.numbers()
+        for content in (b"", b"{", b"[" * 100000, b'{"version": 1, "periods": [{"start": NaN}]}',
+                        b'{"version": 1, "periods": [{"start": 1' + b"0" * 5000 + b"}]}"):
+            with self.subTest(content=content[:40]):
+                paths.metering_file().write_bytes(content)
+                paths.benchmark_file().unlink(missing_ok=True)    # `collect` below writes one
+                self.assertEqual(self.numbers(), nothing)
+                self.assertIsNone(self.week()["metering"])
+                self.assertIn("%", app.handle_statusline(statusline_payload(30, self.RESET), Config(), self.NOW))
+                strict_json(app.budget_json(Config(), self.NOW))
+                with mock.patch.object(usagehours, "harvest", return_value="fresh"), \
+                        mock.patch("tokentempo.installer.sync_fallback_copy"):
+                    app.collect(force=True, config=Config(), now=self.NOW)
+
+
+class DetectedPeriodsSwitchTests(TempHomeTestCase):
+    """`config detected_periods` acts at once."""
+
+    NOW = 1_796_071_626
+
+    def setUp(self) -> None:
+        super().setUp()
+        app.save_snapshot(Snapshot(self.NOW, "statusline",
+                                   {"seven_day": Window("seven_day", 30, self.NOW + DAY)}), None)
+        clock = mock.patch("time.time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def test_json_names_the_state(self) -> None:
+        self.assertIs(json.loads(app.export_json(costs=False))["detected_periods"], True)
+        app.set_config("detected_periods", "off")
+        self.assertIs(json.loads(app.export_json(costs=False))["detected_periods"], False)
+
+    def test_the_derived_files_and_budget_json_are_written_at_once(self) -> None:
+        usagehours._open().close()  # without a history there is nothing to derive
+        with mock.patch.object(usagehours, "refresh_changes", return_value="ok") as refresh:
+            self.assertEqual(app.set_config("detected_periods", "off"), "detected_periods = False")
+            refresh.assert_called_once_with(self.NOW)
+            self.assertEqual(json.loads(paths.budget_file().read_text())["written_at"], self.NOW)
+            app.set_config("detected_periods", "off")
+            refresh.assert_called_once()
+
+    def test_a_busy_lock_or_a_failure_says_when_it_takes_effect(self) -> None:
+        usagehours._open().close()
+        later = "detected_periods = {} (takes effect with the next collection)"
+        with locking.exclusive(paths.changes_lock_file()), mock.patch.object(locking, "LOCK_WAIT_SECONDS", 0.05):
+            self.assertEqual(app.set_config("detected_periods", "off"), later.format(False))
+        with mock.patch.object(usagehours, "refresh_changes", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(app.set_config("detected_periods", "on"), later.format(True))
+        self.assertIs(load_config().detected_periods, True)
+
+    def test_without_a_history_no_database_appears(self) -> None:
+        paths.database_file().unlink(missing_ok=True)
+        with mock.patch.object(usagehours, "refresh_changes") as refresh:
+            app.set_config("detected_periods", "off")
+        refresh.assert_not_called()
 
 
 class JsonContractTests(TempHomeTestCase):
@@ -861,7 +1575,8 @@ class JsonContractTests(TempHomeTestCase):
         hour = self.NOW // 3600 * 3600
         own = mock.patch.object(metering, "ANNOUNCED", (metering.Period(hour - 3600, hour + 3600, 0.5),))
         own.start()
-        self.own_periods = own
+        self.addCleanup(own.stop)
+        ownentries.add(ownentries.Entry(hour - 7200, None, 2.0))    # so that `metering.changes[]` has an entry
         reset = int(self.now + 3 * DAY)
         app.save_snapshot(Snapshot(int(self.now), "statusline", {
             "seven_day": Window("seven_day", 45, reset), "five_hour": Window("five_hour", 22, int(self.now + 7800))},
@@ -880,10 +1595,6 @@ class JsonContractTests(TempHomeTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def tearDown(self) -> None:
-        self.own_periods.stop()     # before the base class restores the list it replaced itself
-        super().tearDown()
-
     def export(self) -> dict:
         return json.loads(app.export_json(Config(), self.now))
 
@@ -893,10 +1604,16 @@ class JsonContractTests(TempHomeTestCase):
         for k in range(1, 4):
             for ts, used, r in synthetic_week(int(self.now + 3 * DAY) - k * WEEK, 70 + k):
                 store.record(Snapshot(ts, "statusline", {"seven_day": Window("seven_day", used, r)}))
+        percent_files(self.NOW, int(self.now + 3 * DAY))
+        with closing(usagehours._open()) as conn:  # without rows `costs.projects` would be null
+            conn.execute("INSERT INTO names (text) VALUES ('/work/app')")
+            conn.execute("INSERT INTO usage_hours (hour, project, input_tokens, output_tokens, cache_creation_tokens, "
+                         "cache_read_tokens) VALUES (?, 1, 1, 1, 1, 1)", ((int(self.now - DAY) // 3600) * 3600,))
+            conn.execute("INSERT INTO harvest VALUES (1, ?, ?)", (self.NOW, self.NOW - WEEK))
         with_history = self.export()
         self.assertNotIn("source", with_history["rhythm"])
         paths.database_file().unlink()
-        write_json_atomic(paths.session_history_file(), {"start_hour": int(self.now // 3600) - 48, "values": [1.0] * 48})
+        percent_files(self.NOW, int(self.now + 3 * DAY))
         from_logs = self.export()
         self.assertEqual(from_logs["rhythm"]["source"], "logs")
         return [with_history, from_logs]
@@ -915,6 +1632,16 @@ class JsonContractTests(TempHomeTestCase):
         data = self.exports()
         exported = set().union(*(exported_fields(d, MAPS["json"]) for d in data))
         self.check(exported, documented_fields(doc_section("json", r"^## ")), "`json`")
+
+    def test_the_percent_change_of_budget_json_matches_its_table(self) -> None:
+        percent_files(self.NOW, int(self.now + 3 * DAY))
+        week = json.loads(app.budget_json(Config(), self.now))["windows"]["week"]
+
+        def change(names: "set[str]") -> "set[str]":
+            return {name for name in names if "percent_change" in name}
+
+        self.check(change(exported_fields(week, ())),
+                   change(documented_fields(doc_section("budget --json", r"^## "))), "`budget --json`")
 
     def test_metering_and_the_pace_ratio_match_their_tables(self) -> None:
         def metering_fields(names: "set[str]") -> "set[str]":
@@ -1013,6 +1740,24 @@ class ExportCoreVersionTests(TempHomeTestCase):
     def test_json_carries_the_version_of_the_running_core(self) -> None:
         from tokentempo import __version__
         self.assertEqual(json.loads(app.export_json(Config(), time.time(), costs=False))["core_version"], __version__)
+
+
+class BootstrapUnreachableTests(TempHomeTestCase):
+    def test_the_command_says_which_folder_in_both_languages(self) -> None:
+        import contextlib
+        import io
+
+        import cli
+        gone = Path(self._tmp.name) / "gone\u202e"
+        remember_claude_dir(gone)
+        self.assertEqual(app.bootstrap(), "unreachable")
+        for language, word in (("de", "nicht erreichbar"), ("en", "cannot be reached")):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["bootstrap"]), 0)
+            self.assertIn(word, out.getvalue())
+            self.assertIn("gone?", out.getvalue())
+            self.assertNotIn("\u202e", out.getvalue())
 
 
 if __name__ == "__main__":

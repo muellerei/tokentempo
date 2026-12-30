@@ -13,16 +13,17 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from helpers import TempHomeTestCase
+from helpers import DAMAGE_KINDS, TempHomeTestCase, damage_history, locked_history, remember_claude_dir
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
-from tokentempo import app, doctor, paths  # noqa: E402
+from tokentempo import app, doctor, historycopy, paths, store  # noqa: E402
 from tokentempo import __version__  # noqa: E402
-from tokentempo.config import Config  # noqa: E402
+from tokentempo.config import Config, load_config  # noqa: E402
 from tokentempo.i18n import Translator  # noqa: E402
 from tokentempo.sessionlogs import HISTORY_WEEKS  # noqa: E402
+from tokentempo.store import Store  # noqa: E402
 
 FOREIGN = "fremder-inhalt-geheim"
 
@@ -447,6 +448,30 @@ class McpTests(DoctorTestCase):
                           "projects": {FOREIGN: {"history": [FOREIGN]}}, "oauthAccount": FOREIGN})
         self.assertNotIn(FOREIGN, json.dumps(doctor.run(home=self.home, now=self.now, config=Config())))
 
+    def test_the_file_in_the_default_folder_counts_first_only_next_to_the_variable(self) -> None:
+        self.claude_json({"projects": {"/a": {"mcpServers": {"tokentempo": {}}}}})
+        (self.claude / ".claude.json").write_text(json.dumps({"mcpServers": {"tokentempo": {}}}), encoding="utf-8")
+        self.assertEqual(self.check("mcp")["detail"]["scope"], "project")
+        for value in (str(self.claude), f"{self.claude}/"):
+            with self.subTest(value=value):
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+                self.assertEqual(self.check("mcp")["detail"]["scope"], "user")
+
+    def test_the_variable_alone_for_the_default_folder_leaves_the_file_in_the_home(self) -> None:
+        self.claude_json({"mcpServers": {"tokentempo": {}}})
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        self.assertEqual(self.check("mcp")["status"], "ok")
+
+    def test_an_entry_only_in_the_file_the_sessions_do_not_read_is_missing(self) -> None:
+        (self.claude / ".claude.json").write_text("{}", encoding="utf-8")
+        other = self.home / "other"
+        for entry in ({"mcpServers": {"tokentempo": {}}}, {"projects": {"/a": {"mcpServers": {"tokentempo": {}}}}}):
+            self.claude_json(entry)
+            for folder in (self.claude, other):
+                with self.subTest(entry=list(entry), folder=folder.name):
+                    os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+                    self.assertEqual(self.check("mcp")["status"], "warning")
+
 
 class GuardAndBudgetTests(DoctorTestCase):
     def test_guard_switch(self) -> None:
@@ -616,6 +641,260 @@ class RetentionTests(DoctorTestCase):
         self.assertIn("retention", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
 
 
+class HistoryTests(DoctorTestCase):
+    def test_a_failed_collection_is_a_warning_with_exit_code_0(self) -> None:
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken\u202e"}))
+        result = self.check("history")
+        self.assertEqual((result["status"], result["code"]), ("warning", "failed"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("collector.log", text)
+            self.assertNotIn("broken", text)
+
+    def series(self, content: object) -> None:
+        paths.session_history_file().write_text(json.dumps(content))
+
+    def test_a_missing_and_an_old_series_are_warnings(self) -> None:
+        def code() -> str:
+            return self.check("history")["code"]
+
+        self.assertEqual((code(), self.check("history")["status"]), ("missing", "warning"))
+        self.series({"generated_at": self.now - 86400, "values": []})
+        self.assertEqual(code(), "ok")
+        self.series({"generated_at": self.now - 86401, "values": []})
+        self.assertEqual((code(), self.check("history")["status"]), ("stale", "warning"))
+        for broken in ({}, {"generated_at": "now"}, {"generated_at": True}):
+            self.series(broken)
+            self.assertEqual(code(), "stale", broken)
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken"}))
+        self.assertEqual(code(), "failed")
+
+    def test_missing_and_stale_say_what_to_do(self) -> None:
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            for content in (None, {"generated_at": 0}):
+                if content is not None:
+                    self.series(content)
+                code, text = app.doctor(home=self.home, now=self.now)
+                self.assertEqual(code, 0)
+                self.assertIn("tokentempo bootstrap", text)
+                self.assertNotIn("doctor.history", text)
+            paths.session_history_file().unlink()
+
+    def test_a_damaged_history_is_a_warning_that_goes_before_the_others(self) -> None:
+        paths.collector_state_file().write_text(json.dumps({"bootstrap_error": "broken"}))
+        for kind in DAMAGE_KINDS:
+            with self.subTest(kind):
+                damage_history(paths.database_file(), kind)
+                result = self.check("history")
+                self.assertEqual((result["status"], result["code"]), ("warning", "damaged"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("history.sqlite3", text)
+            self.assertNotIn("doctor.history", text)
+
+    def test_a_locked_history_is_not_damaged(self) -> None:
+        self.series({"generated_at": self.now})
+        Store(paths.database_file()).connect().close()
+        with locked_history(paths.database_file()), mock.patch.object(store, "READ_WAIT_SECONDS", 0.05):
+            self.assertEqual(self.check("history")["code"], "ok")
+
+    def collected(self) -> None:
+        with contextlib.closing(Store(paths.database_file()).connect()) as conn, conn:
+            conn.execute("CREATE TABLE harvest (last_success INTEGER)")
+            conn.execute("INSERT INTO harvest VALUES (1)")
+
+    def test_a_missing_and_an_old_copy_are_warnings(self) -> None:
+        self.collected()
+        self.series({"generated_at": self.now})
+        self.assertEqual(self.check("history")["code"], "no_copy")
+        historycopy.write_copy()
+        self.assertEqual(self.check("history")["code"], "ok")
+        os.utime(paths.history_copy_file(), (self.now - 86401, self.now - 86401))
+        self.assertEqual((self.check("history")["code"], self.check("history")["status"]), ("no_copy", "warning"))
+
+    def test_a_restored_history_is_told_for_seven_days(self) -> None:
+        self.collected()
+        self.series({"generated_at": self.now})
+        for from_copy, code in ((True, "restored"), (False, "restarted")):
+            paths.collector_state_file().write_text(json.dumps(
+                {"history_restored": {"at": self.now - 7 * 86400 + 60, "from_copy": from_copy}}))
+            self.assertEqual((self.check("history")["code"], self.check("history")["status"]), (code, "warning"))
+        for broken in ({"at": self.now - 7 * 86400 - 60, "from_copy": True}, {"at": "x"}, 5):
+            paths.collector_state_file().write_text(json.dumps({"history_restored": broken}))
+            self.assertEqual(self.check("history")["code"], "no_copy", broken)
+
+    def test_the_order_of_the_history_findings(self) -> None:
+        self.collected()
+        paths.collector_state_file().write_text(json.dumps({"history_restored": {"at": self.now, "from_copy": False}}))
+        self.assertEqual(self.check("history")["code"], "missing")
+        self.series({"generated_at": 0})
+        self.assertEqual(self.check("history")["code"], "stale")
+
+    def test_the_new_findings_have_texts(self) -> None:
+        self.make_binary()
+        self.settings(self.hook_settings())
+        self.collected()
+        self.series({"generated_at": self.now})
+        for note in (None, {"at": self.now, "from_copy": True}, {"at": self.now, "from_copy": False}):
+            paths.collector_state_file().write_text(json.dumps({"history_restored": note}))
+            for language in ("de", "en"):
+                paths.config_file().write_text(json.dumps({"language": language}))
+                text = app.doctor(home=self.home, now=self.now)[1]
+                self.assertNotIn("doctor.history", text)
+                self.assertNotIn("{", text.split("history-damaged")[0][-80:])
+                self.assertNotIn("history-damaged", text)
+                if note:
+                    paths.history_damaged_file().write_bytes(b"x")
+                    named = app.doctor(home=self.home, now=self.now)[1]
+                    paths.history_damaged_file().unlink()
+                    self.assertIn("history-damaged.sqlite3", named)
+                    self.assertEqual(".recover" in named, not note["from_copy"])
+
+    def test_without_an_error_it_is_ok(self) -> None:
+        self.series({"generated_at": self.now})
+        for content in (None, {}, {"last_run": 1}, ["x"]):
+            if content is not None:
+                paths.collector_state_file().write_text(json.dumps(content))
+            self.assertEqual(self.check("history")["code"], "ok", content)
+        self.assertIn("history", [c["id"] for c in doctor.run(self.home, self.now)["checks"]])
+
+
+class MeteringFileTests(DoctorTestCase):
+    def test_a_damaged_file_of_own_entries_is_a_warning(self) -> None:
+        self.assertEqual(self.check("metering")["code"], "ok")
+        paths.metering_file().write_text('{"version": 1, "periods": []}')
+        self.assertEqual(self.check("metering")["code"], "ok")
+        paths.metering_file().write_text("{")
+        result = self.check("metering")
+        self.assertEqual((result["status"], result["code"]), ("warning", "invalid"))
+        self.make_binary()
+        self.settings(self.hook_settings())
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            code, text = app.doctor(home=self.home, now=self.now)
+            self.assertEqual(code, 0)
+            self.assertIn("metering.json", text)
+            self.assertNotIn("doctor.metering", text)
+
+
+class ConfigFileTests(DoctorTestCase):
+    SECRET_VALUE = "curl -H token-geheim"
+
+    def write(self, content: object) -> None:
+        text = content if isinstance(content, str) else json.dumps(content)
+        paths.config_file().write_text(text, encoding="utf-8")
+
+    def outcome(self) -> tuple:
+        result = self.check("config")
+        return result["status"], result["code"]
+
+    def texts(self, language: str) -> str:
+        data = doctor.run(self.home, self.now)
+        only = {**data, "checks": [c for c in data["checks"] if c["id"] == "config"]}
+        item = doctor.localized(only, Translator(language))["checks"][0]
+        return item["message"] + "\n" + item.get("fix", "")
+
+    def test_no_file_and_a_good_file_are_ok(self) -> None:
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+        self.write({"language": "de", "agent_min_confidence": "0.7"})
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+
+    def test_abolished_and_unrelated_keys_are_not_reported(self) -> None:
+        self.write({"app_costs": True, "usage_probe": True, "probe_min_minutes": 5, "newer_setting": 1})
+        self.assertEqual(self.outcome(), ("ok", "ok"))
+
+    def test_a_json_error_names_line_and_column(self) -> None:
+        self.write('{\n  "chain_statusline_command": "%s",,\n}' % self.SECRET_VALUE)
+        self.assertEqual(self.outcome(), ("warning", "damaged"))
+        self.assertIn("Zeile 2, Spalte", self.texts("de"))
+        self.assertIn("line 2, column", self.texts("en"))
+
+    def test_empty_and_no_object(self) -> None:
+        for content in ("", " \n", "[]", '"%s"' % self.SECRET_VALUE):
+            with self.subTest(content):
+                self.write(content)
+                self.assertEqual(self.outcome(), ("warning", "no_object"))
+
+    def test_no_rights_and_no_utf8_end_the_general_way(self) -> None:
+        paths.config_file().write_bytes(b"\xff")
+        checks = {c["id"]: c["code"] for c in doctor.run(self.home, self.now)["checks"]}
+        self.assertEqual(checks["config"], "unreadable")
+        paths.config_file().write_text("{}")
+        paths.config_file().chmod(0)
+        checks = {c["id"]: c["code"] for c in doctor.run(self.home, self.now)["checks"]}
+        self.assertEqual(checks["config"], "unreadable")
+
+    def test_every_value_load_config_drops_is_named(self) -> None:
+        for name, value in (("agent_guard_enabled", "false"), ("agent_min_confidence", 5),
+                            ("stale_after_minutes", 0), ("shared_caches", [1]), ("bar_mode", "quiet"),
+                            ("language", "fr"), ("chain_statusline_command", 7), ("collect_names", None)):
+            with self.subTest(name):
+                self.write({name: value})
+                self.assertEqual(self.outcome(), ("warning", "invalid"))
+                self.assertIn(name, self.texts("en"))
+                self.assertEqual(getattr(load_config(), name),
+                                 False if name == "collect_names" else getattr(Config(), name))
+
+    def test_one_and_several_values_and_the_names_note(self) -> None:
+        self.write({"language": self.SECRET_VALUE})
+        self.assertIn("der Wert von language", self.texts("de"))
+        self.assertNotIn("collect_names", self.texts("de"))
+        self.write({"language": "fr", "collect_names": "off"})
+        self.assertIn("die Werte von language, collect_names", self.texts("de"))
+        self.assertIn("collect_names zählt als aus", self.texts("de"))
+        self.assertIn("the values of language, collect_names", self.texts("en"))
+        self.assertIn("collect_names counts as off", self.texts("en"))
+
+    def test_a_typo_names_the_meant_setting(self) -> None:
+        self.write({"agent_guard_enable": False})
+        self.assertEqual(self.outcome(), ("warning", "typo"))
+        for language in ("de", "en"):
+            text = self.texts(language)
+            self.assertIn("agent_guard_enable", text)
+            self.assertIn("agent_guard_enabled", text)
+        self.write({"agent_guard_enable": False, "statusline_warnin": True})
+        self.assertIn("statusline_warnin", self.texts("en"))
+
+    def test_invalid_comes_before_typo(self) -> None:
+        self.write({"agent_guard_enable": False, "language": "fr"})
+        self.assertEqual(self.outcome(), ("warning", "invalid"))
+
+    def test_key_names_are_cleaned_and_shortened(self) -> None:
+        self.write('{"language\\u202e": 1, "language\\udcff": 2}')
+        text = self.texts("en")
+        self.assertNotIn("\u202e", text)
+        text.encode("utf-8")
+        long_name = "chain_statusline_command" + "x" * 3
+        self.write({long_name: 1})
+        self.assertIn(long_name, self.texts("en"))
+
+    def test_many_keys_are_shortened(self) -> None:
+        self.write({name + "x": 1 for name in ("language", "bar_mode", "api_fallback", "shared_caches",
+                                               "collect_names")})
+        self.assertIn("2 more", self.texts("en"))
+        self.assertIn("2 weitere", self.texts("de"))
+
+    def test_no_value_reaches_any_output(self) -> None:
+        for content in ({"chain_statusline_command": [self.SECRET_VALUE], "language": self.SECRET_VALUE},
+                        {"chain_statusline_comand": self.SECRET_VALUE},
+                        '{"chain_statusline_command": "%s",,}' % self.SECRET_VALUE):
+            self.write(content)
+            for as_json in (False, True):
+                self.assertNotIn("geheim", app.doctor(as_json=as_json, home=self.home, now=self.now)[1])
+            self.assertNotIn("geheim", json.dumps(self.check("config")))
+
+
 class ReportTests(DoctorTestCase):
     def test_exit_codes_and_json(self) -> None:
         code, text = app.doctor(as_json=True, home=self.home, now=self.now)
@@ -702,6 +981,42 @@ class ReportTests(DoctorTestCase):
             code = cli.main(["doctor", "--json"])
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out.getvalue())["status"], "error")
+
+
+class ConfigDirTests(DoctorTestCase):
+    def code(self) -> str:
+        return self.check("config_dir")["code"]
+
+    def test_nothing_remembered_and_no_variable_is_ok(self) -> None:
+        self.assertEqual(self.code(), "ok")
+
+    def test_a_variable_that_is_not_remembered_is_a_warning(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude)
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "unrecorded"))
+
+    def test_the_variable_against_the_remembered_folder(self) -> None:
+        link = self.home / "link"
+        link.symlink_to(self.claude)
+        remember_claude_dir(self.claude)
+        self.assertEqual(self.code(), "ok")
+        for same in (self.claude, link):
+            os.environ["CLAUDE_CONFIG_DIR"] = str(same)
+            self.assertEqual(self.code(), "ok", same)
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "other")
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "differs"))
+
+    def test_an_unreachable_folder_is_a_warning_in_both_languages(self) -> None:
+        remember_claude_dir(self.home / "gone\u202e")
+        result = self.check("config_dir")
+        self.assertEqual((result["status"], result["code"]), ("warning", "unreachable"))
+        for language in ("de", "en"):
+            paths.config_file().write_text(json.dumps({"language": language}))
+            _, text = app.doctor(home=self.home, now=self.now)
+            self.assertIn("gone?", text)
+            self.assertNotIn("\u202e", text)
+            self.assertNotIn("doctor.config_dir", text)
 
 
 if __name__ == "__main__":

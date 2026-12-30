@@ -1,36 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from helpers import TempHomeTestCase  # noqa: F401  (sets sys.path)
+from helpers import TempHomeTestCase, remember_claude_dir  # noqa: F401  (sets sys.path)
 from tokentempo.jsonio import read_json, read_jsonl
-from tokentempo.sessionlogs import build_history, iter_usage
+from tokentempo import paths, sessionlogs
+from tokentempo.sessionlogs import iter_usage
+
+# Taken at import, before any test replaces it.
+LOG_ROOTS = sessionlogs.log_roots
 
 
 class SessionLogTests(unittest.TestCase):
-    def test_hourly_weights_and_dedupe(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "proj").mkdir()
-            usage = {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 1000}
-            lines = [
-                {"type": "user", "timestamp": "2026-11-20T10:00:00Z", "message": {"content": "secret"}},
-                {"timestamp": "2026-11-20T10:05:00Z", "requestId": "r1", "message": {"id": "m1", "usage": usage}},
-                {"timestamp": "2026-11-20T10:05:01Z", "requestId": "r1", "message": {"id": "m1", "usage": usage}},
-                {"timestamp": "2026-11-20T12:30:00Z", "requestId": "r2", "message": {"id": "m2", "usage": usage}},
-            ]
-            (root / "proj" / "s.jsonl").write_text("\n".join(json.dumps(l) for l in lines) + "\nnot json\n")
-            now = 1795600000  # 2026-11-24
-            history = build_history(now=now, roots=[root])
-            self.assertIsNotNone(history)
-            values = history["values"]
-            self.assertEqual(sum(1 for v in values if v > 0), 2)   # two active hours
-            self.assertAlmostEqual(sum(values), 2 * 250.0)          # duplicate counted once
-            self.assertNotIn("secret", json.dumps(history))
-
     def test_reader_yields_model_branch_role_project(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sub = Path(tmp) / "proj" / "sess" / "subagents"
@@ -73,9 +59,59 @@ class SessionLogTests(unittest.TestCase):
             path.write_text("[" * 100000 + "\n" + '{"a": 1}\n')
             self.assertEqual(read_jsonl(path), [{"a": 1}])
 
-    def test_no_logs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(build_history(roots=[Path(tmp)]))
+
+class LogRootsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "TOKENTEMPO_HOME": str(self.home / "data")})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        for name in (".claude", ".config/claude", "kept", "session"):
+            (self.home / name / "projects").mkdir(parents=True)
+
+    def roots(self) -> "list[str]":
+        return [str(root.relative_to(self.home)) for root in LOG_ROOTS()]
+
+    def test_the_variable_counts_while_nothing_is_remembered(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
+        self.assertEqual(self.roots(), ["session/projects", ".claude/projects", ".config/claude/projects"])
+
+    def test_a_remembered_folder_goes_before_the_variable(self) -> None:
+        remember_claude_dir(str(self.home / "kept"))
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
+        self.assertEqual(self.roots(), ["kept/projects", ".claude/projects", ".config/claude/projects"])
+        self.assertEqual(paths.claude_dir(), self.home / "kept")
+
+    def test_an_unusable_value_is_as_good_as_none(self) -> None:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / "session")
+        for value in (None, "", "kept", "~/kept", 3, ["/x"], "/a\0b"):
+            with self.subTest(value=value):
+                remember_claude_dir(value)
+                self.assertEqual(paths.claude_dir(), self.home / "session")
+        for content in ("{broken", "[1]"):
+            with self.subTest(content=content):
+                (self.home / "data" / "install.json").write_text(content)
+                self.assertEqual(paths.claude_dir(), self.home / "session")
+
+
+    def test_a_folder_that_may_not_be_read_drops_out_without_an_error(self) -> None:
+        remember_claude_dir(str(self.home / "kept"))
+        for name in ("kept", ".claude"):
+            (self.home / name / "projects" / "p").mkdir(parents=True)
+            (self.home / name / "projects" / "p" / "s.jsonl").write_text("{}\n")
+        kept = self.home / "kept"
+        for locked, mode in ((kept, 0), (kept / "projects", 0), (kept / "projects" / "p", 0),
+                             (kept / "projects", 0o400), (kept / "projects", 0o100)):
+            with self.subTest(locked=str(locked.relative_to(self.home)), mode=oct(mode)):
+                locked.chmod(mode)
+                try:
+                    found = list(sessionlogs.iter_log_files(LOG_ROOTS(), 0))
+                finally:
+                    locked.chmod(0o755)
+                self.assertEqual([str(f.relative_to(self.home)) for f in found], [".claude/projects/p/s.jsonl"])
 
 
 if __name__ == "__main__":

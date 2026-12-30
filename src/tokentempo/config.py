@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import paths
-from .jsonio import read_json, write_json_atomic
+from .i18n import STRINGS
 
 BAR_MODES = ("compact", "full")
+LANGUAGE_VALUES = ("auto", *STRINGS)
+# The settings whose text is one of a fixed set; any other text setting takes every string.
+TEXT_VALUES: Dict[str, Tuple[str, ...]] = {"bar_mode": BAR_MODES, "language": LANGUAGE_VALUES}
 
 
 # Allowed range (inclusive) for each float setting; out-of-range values fall back to the default.
@@ -54,6 +60,10 @@ class Config:
     agent_max_accuracy_error: float = 10.0
     # Count Anthropic's announced usage periods; off when one does not apply to this account.
     announced_periods: bool = True
+    # Look for periods in which a percent brought more or fewer tokens than usual.
+    detected_periods: bool = True
+    # Keep names of folders, projects, branches, agent roles, skills and MCP servers in the usage per hour.
+    collect_names: bool = True
     # Append a warning segment to the Claude Code statusline when the budget gets tight.
     statusline_warning: bool = True
 
@@ -61,34 +71,108 @@ class Config:
         return asdict(self)
 
 
+class ConfigError(ValueError):
+    """config.json is there but cannot be used.
+
+    ``reason``: ``damaged`` (no JSON, with ``line`` and ``column``), ``no_object`` (empty or another JSON value) or
+    ``unreadable`` (rights, a folder, a link into nowhere, no UTF-8, nested too deeply).
+    """
+
+    def __init__(self, reason: str, line: int = 0, column: int = 0) -> None:
+        super().__init__(f"{reason} (line {line}, column {column})" if line else reason)
+        self.reason, self.line, self.column = reason, line, column
+
+
+def read_raw_config(path: Optional[Path] = None) -> Dict[str, Any]:
+    """The object in config.json as it is, ``{}`` for a missing file. Every writer and check reads through this."""
+    path = path or paths.config_file()
+    if not os.path.lexists(path):
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text) if text.strip() else None
+    except json.JSONDecodeError as exc:
+        raise ConfigError("damaged", exc.lineno, exc.colno) from None
+    except (OSError, ValueError, RecursionError):
+        raise ConfigError("unreadable") from None
+    if not isinstance(data, dict):
+        raise ConfigError("no_object")
+    return data
+
+
+def valid_value(name: str, value: Any) -> Any:
+    """``value`` as the setting ``name`` takes it from the file, None when it is dropped."""
+    default = getattr(Config(), name)
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else None
+    if isinstance(default, float):
+        return parse_float(name, value)
+    if isinstance(default, int):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+    if isinstance(default, list):
+        return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else None
+    allowed = TEXT_VALUES.get(name)
+    return value if isinstance(value, str) and (allowed is None or value in allowed) else None
+
+
+# A switch takes these words only: a mistyped "on" must not switch it off.
+SWITCH_WORDS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
+
+
+def _typed_value(current: Any, text: str) -> Any:
+    """``text`` as the type of ``current``; what does not convert stays text, which ``valid_value`` drops."""
+    if isinstance(current, bool):
+        return SWITCH_WORDS.get(text.lower(), text)
+    if isinstance(current, int):
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    if isinstance(current, list):
+        items = [item.strip() for item in text.split(",") if item.strip()]
+        return [] if items == ["none"] else items
+    return text  # a float is parsed by valid_value itself
+
+
+def _expected(key: str, current: Any) -> str:
+    """What the setting takes, for the refusal; lists and free text are never refused."""
+    if isinstance(current, bool):
+        return "on or off"
+    if isinstance(current, float):
+        low, high = FLOAT_RANGES[key]
+        return f"number from {low:g} to {high:g}"
+    if isinstance(current, int):
+        return "positive whole number"
+    return f"one of {', '.join(TEXT_VALUES[key])}"
+
+
+def parse_setting(key: str, text: str) -> Any:
+    """``text`` as the value of the setting ``key``; a ``ValueError`` says what is expected instead."""
+    default = getattr(Config(), key)
+    value = valid_value(key, _typed_value(default, text))
+    if value is None:
+        raise ValueError(_expected(key, default))
+    return value
+
+
 def load_config() -> Config:
-    """Load config.json, ignoring unknown keys and invalid values."""
-    raw = read_json(paths.config_file(), default={}) or {}
+    """Load config.json, ignoring unknown keys and invalid values; never raises.
+
+    One exception: where the file cannot say whether names are to be stored, they are not.
+    """
     config = Config()
-    if not isinstance(raw, dict):
+    try:
+        raw = read_raw_config()
+    except ConfigError:
+        config.collect_names = False
         return config
+    if not isinstance(raw.get("collect_names", True), bool):
+        config.collect_names = False
     for spec in fields(Config):
-        if spec.name not in raw:
-            continue
-        value = raw[spec.name]
-        default = getattr(config, spec.name)
-        if isinstance(default, bool):
-            if isinstance(value, bool):
+        if spec.name in raw:
+            value = valid_value(spec.name, raw[spec.name])
+            if value is not None:
                 setattr(config, spec.name, value)
-        elif isinstance(default, float):
-            number = parse_float(spec.name, value)
-            if number is not None:
-                setattr(config, spec.name, number)
-        elif isinstance(default, int):
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                setattr(config, spec.name, value)
-        elif isinstance(default, list):
-            if isinstance(value, list) and all(isinstance(item, str) for item in value):
-                setattr(config, spec.name, value)
-        elif isinstance(value, str):
-            setattr(config, spec.name, value)
-    if config.bar_mode not in BAR_MODES:
-        config.bar_mode = "compact"
     return config
 
 
@@ -102,7 +186,3 @@ def parse_float(name: str, value: Any) -> Optional[float]:
         return None
     low, high = FLOAT_RANGES.get(name, (float("-inf"), float("inf")))
     return number if low <= number <= high else None
-
-
-def save_config(config: Config) -> None:
-    write_json_atomic(paths.config_file(), config.to_dict())

@@ -6,12 +6,15 @@ command shows its options with `--help`.
 | Command | Who calls it | What it does |
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
-| `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
+| `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | restores a broken [history](#restoring-the-history), queries the sources when the statusline has delivered nothing for a while, keeps the [usage per hour](privacy.md#usage-per-hour) and computes the benchmark once a day |
+| `collect --forget-names` | by hand, Mac app | removes the stored names from the usage per hour (below) |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
 | `teardown [--purge] [--dry-run]` | by hand, `uninstall.sh` | `tokentempo teardown` removes what `setup` installed (below) |
-| `bootstrap [--force]` | `setup`, collector | initial history from the session logs |
-| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`) | change a setting, see [settings.md](settings.md); `language` takes only `auto`, `de` or `en` and fails with an error otherwise |
+| `bootstrap [--force]` | by hand | reads the session logs now, however far behind, and writes the hourly values of the forecast; `--force` reads all logs again. While the folder `setup` noted cannot be listed, it reads nothing and says so in a sentence that names the folder. Else it prints `collected`, `cached` (already done this hour), `no-session-logs`, `busy` (another run is reading) or `failed` (exit code 1) |
+| `config KEY VALUE` | by hand, Mac app (`api_fallback`, `language`, `detected_periods`, `collect_names`) | change a setting, see [settings.md](settings.md); a value the setting does not take (a switch takes `on`/`off`, `true`/`false`, `yes`/`no`, `1`/`0`; `language` takes `auto`, `de` or `en`) changes nothing and ends with exit 1; `detected_periods` takes effect at once and `budget.json` is written again, else the output ends with `(takes effect with the next collection)`. Only the named key changes in `config.json`; if the file cannot be used (no JSON object, empty, no rights, not UTF-8), the command changes nothing, says so on stderr (with line and column where known) and ends with exit 1 |
+| `metering` | by hand | shows the announced periods, your own entries and the detected periods (below) |
+| `metering add --from T [--to T] (--factor F \| --ignore)`, `metering remove --from T` | by hand | adds or removes an [own entry](#metering-own-entries) |
 | `budget --json` | agents, hooks | budget state for agents (schema below) |
 | `budget --reserve PERCENT [--json]` | agents via MCP, by hand | week factor after a planned use (below) |
 | `budget --reserve-like BRANCH [--project PATH] [--days N] [--json]` | agents via MCP, by hand | like `--reserve`, share estimated from the tokens of a feature branch (below) |
@@ -19,15 +22,40 @@ command shows its options with `--help`.
 | `costs --baseline [--force]` | by hand, once before the steering | starting state of the model shares (below) |
 | `costs --compare-baseline [--days N] [--json]` | by hand, agents via MCP | model shares now next to the baseline (below) |
 | `guard-stats [--days N] [--json]` | by hand, agents via MCP | look back at the guard: starts per decision, family and level (below) |
-| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day, and after a change of the [announced periods](forecast.md#announced-periods), to `benchmark.json` |
+| `benchmark [--json]` | by hand | recomputes how accurately each rule of the week forecast would have hit (below); the collector writes the same once a day, and after a change of the [converted periods](forecast.md#converting-a-finished-detected-period), to `benchmark.json` |
 | `doctor [--json]` | by hand, after setting up | checks the setup per item with ok, warning or error (below) |
 | `mcp` | Claude Code (MCP registration) | read-only MCP server on stdio (below) |
 | `guard` | Claude Code (PreToolUse hook for `Agent`) | guard: hint or question when the budget is tight (below) |
 
+When `history.sqlite3` cannot be read (damaged, or locked by another process), `statusline` and `json` still answer
+with exit code 0: the forecast then uses only the hourly values from the session logs, without the measured
+percentages, and a line on stderr says so. Both wait at most 1 second per access for a lock, the collector 5. A
+value the statusline could not store is stored by a later call. `benchmark` gives no result in that case. `doctor`
+reports a [damaged](#doctor-checking-the-setup) file, and the next `collect` [restores it](#restoring-the-history).
+
+## Restoring the history
+
+The measured percentages are stored only in `history.sqlite3`. After each run that read the session logs (`collect`,
+`bootstrap`), tokentempo copies it to `history-copy.sqlite3`; a copy that fails SQLite's quick check or cannot be
+written leaves the older one in place and does not make the run fail. The history is restored when it is damaged, or
+when it is missing, empty or has never finished a collection while the copy has: by `collect` before anything else,
+and by the reading of the session logs (`collect`, `bootstrap`) and `collect --forget-names` before they write,
+under the same lock as the writing, so that a `collect` whose first attempt failed tries again. A damaged file is
+copied to `history-damaged.sqlite3` before; without a usable copy the history then starts empty. A damaged copy beside a
+history that is gone or has never finished a collection is moved to `history-damaged.sqlite3` too, unless a file is
+there already, and counts as such a restart. A locked file and one without permission are left alone. What was measured
+after the copy was made is lost, usually a value or none; the collection then reads the logs since the copy again.
+`collector.json` notes it as `history_restored`, and `doctor` tells it for seven days.
+
+While a restore is still due, nothing is written over the copy. If it fails (a lock, a full disk) or the copy cannot
+be read at the moment, a history that is damaged or has never finished a collection collects nothing: the run notes
+the cause as `bootstrap_error`, `doctor` reports `failed`, `bootstrap` fails, and the next run tries the restore
+again. Such a history also never replaces the copy.
+
 ## `json`: all data for the interface
 
 `tokentempo json` prints a JSON object to stdout: everything the Mac app shows. The interface reads only this
-object and otherwise calls only `collect --force` and `config` (the fixed list below). A core that delivers these fields replaces the
+object and otherwise calls only `collect --force`, `collect --forget-names` and `config` (the fixed list below). A core that delivers these fields replaces the
 Python core without the interface changing. The interface ignores an unknown field (tolerant reading).
 
 Nested fields are written with a dot (`week.factor`). `snapshot`, `week`, `five` and `rhythm` are `null` as long as
@@ -41,7 +69,10 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `core_version` | text | version of the core that made the output (`__version__`); the app compares it with its own version and asks for `tokentempo setup` when they differ |
 | `now` | number | time of the output |
 | `api_fallback` | boolean | setting `api_fallback` (unofficial usage endpoint on or off) |
-| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the language of the system, `en` if that is neither. The interface takes all its texts in this language |
+| `collect_names` | boolean | setting `collect_names` (names in the [usage per hour](privacy.md#usage-per-hour) on or off) |
+| `names_stored` | boolean or `null` | whether the history or a file beside it may still hold names (folder, project, branch, agent role, skill or MCP server): a name in any hour of the [usage per hour](privacy.md#usage-per-hour) of the history or of its copy, a `--forget-names` whose rebuild of the file has not succeeded yet, a `history-damaged.sqlite3` that is still there, or what an interrupted copy or restore left behind; `false` also without any such file; `null` if the history cannot be read and no other file counts |
+| `detected_periods` | boolean | setting `detected_periods` (the search for [detected periods](forecast.md#detected-periods) on or off) |
+| `language` | text | the language of the output, resolved by the core: `de` or `en`. The setting `auto` resolves to the first language in the system's list of preferred languages that is `de` or `en`; if the list names neither, `LC_ALL` or `LANG` decides, else `en`. The interface takes all its texts in this language |
 | `language_setting` | text | the setting `language` as stored: `auto`, `de` or `en` (an unknown stored value reads as `auto`); the interface shows it in its language switch |
 | `snapshot` | object or `null` | the [snapshot](../GLOSSARY.md#snapshot); `null` without one |
 | `snapshot.observed_at` | number | time of the measurement |
@@ -61,7 +92,7 @@ of the limit (0 to 100, for the forecast also above). Single values are rounded 
 | `rhythm.source` | text | present only with `"logs"`, see `rhythm`: fields |
 | `rhythm.own_days` | number | present only with `"logs"`, see `rhythm`: fields |
 | `guard_stats` | object or `null` | look back at the guard over `window_days` up to now, schema in the section `guard-stats`, plus `since`, `until` and `basis` (see "Field `costs` in `json`"); `null` if the report fails |
-| `costs` | object or `null` | compact cost report over `window_days` up to now, schema and caching under "Field `costs` in `json`"; `null` also with `--no-costs` |
+| `costs` | object or `null` | compact cost report over `window_days` up to now, schema and caching under "Field `costs` in `json`", with the estimated points per project in `projects`; `null` also with `--no-costs` |
 | `guard_stats_previous` | object or `null` | the same look back over the week before the current one (`[week.starts_at − 7 d, week.starts_at)`), same fields as `guard_stats`; `null` without `week` (`basis: "last_7_days"`) or if the report fails |
 | `costs_previous` | object or `null` | the same cost report over that previous week, same fields as `costs`; `null` without `week`, if the report fails, and also with `--no-costs` |
 
@@ -107,15 +138,76 @@ Both objects have the same fields. `five` computes linearly and fills only the f
 | `week.pace_24h_estimated`, `five.pace_24h_estimated` | boolean | `pace_24h` reaches into the estimated part |
 | `week.past_weeks`, `five.past_weeks` | list | final values of earlier weeks with at least one measurement (final value = last measurement, also with a late start of measurement and no matter how long before the change) as pairs `[reset time, percent]`, at most the last 8; as Claude reported them, never converted for an [announced period](../GLOSSARY.md#announced-period); `five` empty |
 | `week.estimated_weeks`, `five.estimated_weeks` | list | estimated final values of earlier weeks from the session logs (activity times `k`, the percent per activity from the measured hours of finished weeks, every hour weighted with the tariff it had then, see [announced period](../GLOSSARY.md#announced-period)), same form; only for weeks entirely without measurement, `five` empty |
-| `week.metering`, `five.metering` | object or `null` | [announced periods](forecast.md#announced-periods) behind the forecast; `null` while no period touches the running week and no past week was converted; `week` only |
+| `week.metering`, `five.metering` | object or `null` | [announced and detected periods](forecast.md#converting-a-finished-detected-period) behind the forecast; `null` while no period touches the running week, no past week was converted and no [own entry](#metering-own-entries) is named; `week` only |
 | `week.metering.factor` | number | how much usage counts in the running hour against normal (0.5: half) |
 | `week.metering.repriced_weeks` | whole number | past measured weeks that were converted to the running week's tariff |
-| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
+| `week.metering.periods[]` | list | the periods that touch the running week, in the order they start, and own entries with an end that ended before it, but within the last 70 days (`phase` `ended`), also with a factor of 1; empty if only past weeks were converted. Entries that only switch a report off (`--ignore`) are not in `json` |
 | `week.metering.periods[].start`, `.end` | number | start and end of the period (Unix seconds) |
 | `week.metering.periods[].factor` | number | how much usage counts inside the period |
+| `week.metering.periods[].source` | text | `announced` (the shipped list), `own` (an [own entry](#metering-own-entries) with an end) or `detected` (a finished [detected period](forecast.md#detected-periods) the forecast converts; only the hours it converts) |
 | `week.metering.periods[].phase` | text | `upcoming`, `running` or `ended` at the time of the output |
+| `week.metering.changes[]` | list | the [own entries](#metering-own-entries) without an end that hold in the running week or began before it, by start; empty without any |
+| `week.metering.changes[].start` | number | from when on the change holds (Unix seconds, a full hour; can lie later in the running week) |
+| `week.metering.changes[].factor` | number | how much usage counts from then on against before, on top of the periods |
+| `week.percent_change`, `five.percent_change` | object or `null` | a [detected period](forecast.md#detected-periods) to tell about, see [percent change](#percent-change); `week` only, `five` always `null` |
+| `week.percent_change.from` | whole number | start of the period (Unix seconds, a full hour) |
+| `week.percent_change.until` | whole number or `null` | end of the period; `null` while it is `running` |
+| `week.percent_change.ratio` | number | how much more a percent brought than in the rest of the time, three decimals: above 1 more, below 1 less (1 divided by the factor of the period; it is adjusted for the mix of models and therefore not the quotient of the values in `tokens_per_point`) |
+| `week.percent_change.phase` | text | `running` or `ended` |
+| `week.tokens_per_point`, `five.tokens_per_point` | object or `null` | how many tokens a percent brought, see [tokens per point](#tokens-per-point); `week` only, `five` always `null` |
+| `week.tokens_per_point.now` | number or `null` | million weighted tokens per point in the running week |
+| `week.tokens_per_point.usual` | number or `null` | the same over the hours of the last ten weeks outside every detected period |
+| `week.tokens_per_point.weeks[]` | list | one entry per week, or per part of a week a detected period touches, oldest first |
+| `week.tokens_per_point.weeks[].reset` | whole number | reset of that week (Unix seconds); the parts of one week share it |
+| `week.tokens_per_point.weeks[].value` | number | million weighted tokens per point |
+| `week.tokens_per_point.weeks[].points` | number | percentage points measured in these hours |
+| `week.tokens_per_point.weeks[].tokens` | number | million weighted tokens in these hours |
+| `week.tokens_per_point.weeks[].opus_share` | number or `null` | share of Opus in these tokens, 0 to 1 |
+| `week.tokens_per_point.weeks[].changed` | text or `null` | `more` or `less` in the hours of a detected period, else `null` |
+| `week.tokens_per_point.weeks[].running` | boolean | the entry belongs to the running week |
+| `week.tokens_per_point.course` | list | pairs `[end, value]`, oldest first: the value over the 48 hours before `end` (Unix seconds) |
+| `week.tokens_per_point.usual_range` | list or `null` | `[low, high]`, the usual spread of the course |
 
 The table names `week.…` and `five.…` in one line; the interface reads both objects the same way.
+
+### Percent change
+
+`percent_change` names the running [detected period](forecast.md#detected-periods), else the last finished one that
+reaches into the running week. It is `null`
+
+- without such a period,
+- once a period has been running for more than 28 days (it is the usual measure then; `usual` and `usual_range` are
+  computed from its start on),
+- while the setting `detected_periods` is off,
+- when one of your [own entries](#metering-own-entries) with `--ignore` overlaps the period.
+
+It says what was measured, never why.
+
+### Tokens per point
+
+`tokens_per_point` is computed after every collection from the [usage per hour](privacy.md#usage-per-hour) and your own
+measurements of the week limit, and stored; `json` only reads it. Tokens are in millions and weighted as everywhere
+(cache reads count a tenth), without the extra model weight of the search, so more Sonnet raises the value without any
+period. Every value is a sum of tokens divided by the sum of points over the hours the
+[search](forecast.md#detected-periods) looks at, so without fast mode, and only Claude Code counts.
+
+The whole object is `null` before the first collection has written it (and `five.tokens_per_point` always). Inside it:
+
+- `now`: `null` under 10 points in the running week. While a period is running it covers only that period's hours in
+  the week and needs 4 points. Also `null` when the stored values are from a week before the last reset, and without
+  a measurement in the running week.
+- `usual`: `null` under 10 points outside every period.
+- `weeks[]`: at most the last eight weeks. A week under 10 points is left out. A week a period touches has up to three
+  entries (usual, `more`, `less`), each from 4 points, in the order they start; a part under 4 points is left out.
+  Empty without measurements.
+- `course`: every 3 hours over eight weeks, the last `end` is the full hour of the computation; a value is `null` under
+  4 points in its 48 hours, also before your first measurement. Empty without measurements.
+- `usual_range`: the 10th and 90th percentile of the course values whose 48 hours touch no period; `null` under 20 such
+  values.
+
+Where periods overlap, an hour belongs to one of them: the running one, else a finished one that brought more, else one
+that brought less. A period running for more than 28 days marks no entry. With `detected_periods` off the values stay,
+`changed` is `null` everywhere and no week is split.
 
 ### Versioning
 
@@ -127,16 +219,20 @@ and fails as soon as one of the two sides has one more field.
 
 ## Calls of the Mac app
 
-The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s, `collect --force` 100 s):
+The app starts only these calls, each as one entry of a fixed list in the shell (no shell, time limit 30 s; `json` and the `collect` calls 100 s):
 
 | Call | Meaning |
 |---|---|
-| `json` | read all data |
+| `json` | read all data with the [cost reports](#field-costs-in-json), only while the window is visible and the costs are on |
+| `json --no-costs` | read all data without them: every refresh starts with this call |
 | `collect --force` | query the sources now |
+| `collect --forget-names` | remove the [stored names](#collect---forget-names-remove-stored-names), after the question in the settings |
 | `config api_fallback on`, `config api_fallback off` | switch the unofficial usage endpoint |
 | `config language auto`, `config language de`, `config language en` | set the language of the core, the statusline and the app |
+| `config detected_periods on`, `config detected_periods off` | switch the search for [detected periods](forecast.md#detected-periods) |
+| `config collect_names on`, `config collect_names off` | switch the storing of [names](privacy.md#usage-per-hour) |
 
-Any other argument list, also another value for `language`, is refused by the shell without starting a process.
+Any other argument list, also another value for one of these settings, is refused by the shell without starting a process.
 
 ## `budget --json`: contract for agents
 
@@ -167,7 +263,8 @@ With data:
     "week": {"used_pct": 67.0, "forecast_pct": 99.5, "factor": 1.016, "level": "onpace", "hint": true,
              "reset_at": 1796330340, "elapsed_pct": 73.0, "confidence": 0.67, "accuracy": null, "limit_at": null,
              "metering": {"factor": 0.5, "repriced_weeks": 4,
-                          "periods": [{"start": 1795888800, "end": 1796493600, "factor": 0.5, "phase": "running"}]}},
+                          "periods": [{"start": 1795888800, "end": 1796493600, "factor": 0.5, "phase": "running"}]},
+             "percent_change": null},
     "five": null
   }
 }
@@ -193,19 +290,27 @@ With data:
 | `elapsed_pct` | elapsed time of the window in percent |
 | `confidence` | confidence of the forecast (0 to 1); always 0 in the 5-hour window |
 | `accuracy` | mean error of the blend (backtest) in percentage points of the [normal tariff](forecast.md#figures-in-the-normal-tariff), only once at least three weeks can be checked (at least five weeks with measurement in total), otherwise `null` |
-| `metering` | [announced periods](forecast.md#announced-periods) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week and no past week was converted; always `null` in the 5-hour window |
+| `metering` | [announced, detected and own periods](forecast.md#own-entries) behind the week forecast, so that a reader can explain why it changed; `null` while no period touches the running week, no past week was converted and no own entry is named; always `null` in the 5-hour window |
 | `metering.factor` | how much usage counts in the running hour against normal (0.5: half) |
 | `metering.repriced_weeks` | past measured weeks that were converted to the running week's tariff |
-| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted |
+| `metering.periods[]` | the periods that touch the running week, in the order they start; empty if only past weeks were converted; an own entry with an end stays for 70 days after it |
 | `metering.periods[].start`, `.end` | start and end of the period (Unix seconds) |
 | `metering.periods[].factor` | how much usage counts inside the period |
+| `metering.periods[].source` | `announced`, `own` or `detected`, as `week.metering.periods[].source` in `json` |
 | `metering.periods[].phase` | `upcoming`, `running` or `ended` at the time of the computation; without new measurements `budget.json` is recomputed only every 5 minutes, so it can lag that long |
+| `metering.changes[]` | own entries without an end, as `week.metering.changes[]` in `json` |
+| `metering.changes[].start`, `.factor` | from when on the change holds (Unix seconds) and how much usage counts from then on against before |
+| `percent_change` | a [detected period](forecast.md#detected-periods) in which a percent brought more or fewer tokens than usual, as `week.percent_change` in `json`, see [percent change](#percent-change); `null` without one and always in the 5-hour window. A `budget.json` written before this field existed lacks it until it is written again |
+| `percent_change.from` | start of the period (Unix seconds) |
+| `percent_change.until` | end of the period; `null` while it is running |
+| `percent_change.ratio` | how much more a percent brought than in the rest of the time: above 1 more, below 1 less |
+| `percent_change.phase` | `running` or `ended` |
 | `limit_at` | expected time of the limit (Unix seconds, estimate, source like `limit_at` in `json`); `null` for `early`, for `limited` (limit already reached) and if it would lie after `reset_at` |
 
 `budget.json` is written by `statusline`, `collect`, `json`, `budget` (also with `--reserve` and `--reserve-like`),
-`config announced_periods` when it changes the setting, and the MCP tools `budget_status` and `reserve`, under a file lock and
+`config announced_periods` and `config detected_periods` when they change the setting, and the MCP tools `budget_status` and `reserve`, under a file lock and
 atomically, only if `status`, `tightest`, one of the flags, `level`, `hint`, `used_pct`, `forecast_pct`
-(whole percent) or `metering` changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
+(whole percent), `metering` or `percent_change` changes (`limit_at` triggers no write), otherwise at most every 5 minutes. The statusline recomputes the forecast only if the
 state has changed or the file is older than 5 minutes.
 
 ## `budget --reserve` and `--reserve-like`: factor after a planned use
@@ -273,6 +378,12 @@ one that actually ran according to the transcript, not the requested one.
 | `features_total`, `features_omitted` | number of all feature items and how many are missing because of `limit` |
 | `roles_total`, `roles_omitted` | the same for `roles[]` |
 | `features_omitted_weighted`, `roles_omitted_weighted` | only in `json` (`costs` and `costs_previous`): the weighted tokens (whole number) of the rows left out of `features[]` and `roles[]`, summed over the full list before the cut; `0` if nothing is left out. `costs --json` and the MCP tool `costs` do not carry them |
+| `projects[]` | only in `json` (`costs` and `costs_previous`): points of the weekly limit per project, an estimate, see "Points per project" under "Field `costs` in `json`"; at most 50 entries, descending by `weighted`; `null` without any project name and if the usage per hour cannot be read |
+| `projects[].project` | [project](../GLOSSARY.md#project) of the usage per hour, control and bidi characters replaced by `?`; `null` for the hours stored without a name |
+| `projects[].weighted` | weighted tokens (whole number) of the project stored for the week, fast mode included |
+| `projects[].points` | estimated percentage points of the weekly limit, three decimals; `null` under 10 measured points in the week |
+| `projects[].estimate` | always `true` |
+| `projects_omitted_weighted` | only in `json`: the weighted tokens (whole number) of the projects left out of `projects[]`; `0` if nothing is left out. `costs --json` and the MCP tool `costs` carry neither of the two fields |
 | `features[]` | per project and branch, descending by `weighted` |
 | `features[].project` | working directory of the session (`cwd`), `null` if unknown |
 | `features[].feature` | branch name, `null` for `no_feature` and `no_branch` |
@@ -420,12 +531,29 @@ are the same two reports over the week before: `[week.starts_at − 7 d, week.st
 its sections "Costs" and "Guard", with the same sums (project path, branch, role, model family, tokens, no message text). The
 current cost report lives for 15 minutes in `costs-cache.json`, keyed by `since`: it is valid only for the same `since`, so a reset
 does not leave sums of the old week under the new period. The previous week is complete and stays valid as long as its `since`
-is the same, without an expiry; when only the current report has expired, only its period is read. A cache of an older form
-(one entry without `current` and `previous`, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
+is the same, without an expiry; when only the current report has expired, only its period is read. Each entry also names the
+[session log folders](#claude-codes-folder) it was read from (resolved, those that can be listed) and counts for those only,
+so a folder that appears, disappears or can be listed again rebuilds both reports. If these folders change while the logs
+are read, the report is shown but not saved. A cache of an older form
+(one entry without `current` and `previous`, entries without the log folders, or one whose reports lack `features_omitted_weighted` and `roles_omitted_weighted`, i.e. from the time of 5 rows per list) is rebuilt. Within that time `json` does not reread the histories, the costs
 then lag by up to 15 minutes. If a report fails (histories or cache not readable or writable, or an invalid period with start not
 before end), `"costs": null` appears; an invalid current period leaves the previous week as it is. `json --no-costs` does not build or read the reports at all and always gives
-`"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2; the app uses it on its tick while the window is
-hidden and while the costs are off in its settings, because only the window shows the costs. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list).
+`"costs": null` and `"costs_previous": null`, every other field unchanged and `version` still 2. The app starts every
+refresh with it and shows that answer at once. With the costs on and its window visible it then calls `json` beside
+it, one at a time, and takes `costs` and `costs_previous` from that answer and nothing else. Measured on a copy of the real data, five runs each: cold cache (both weeks) 3.6 to 6.9 s, median 4.3 s; warm cache 0.08 s per call; output about 116 KB (50 rows per list). On a loaded machine `json` with the costs took up to 62.7 s without a valid cache and 1.6 s with one, so the app gives it 100 s.
+
+**Points per project.** `costs.projects` and `costs_previous.projects` do not come from the cost report but from the
+[usage per hour](privacy.md#usage-per-hour) the collector keeps. They are computed at every call that carries the costs,
+are not part of `costs-cache.json`, and lag behind by up to one run of the collector. Their tokens therefore need not add
+up to `total_weighted`. The points of a week are those measured in its hours, as far as the search for
+[detected periods](forecast.md#detected-periods) counts them (the running hour, hours after a full weekly or 5-hour
+limit and hours before all logs were there are left out). Each project gets the share of its weighted tokens in these
+hours, without fast mode. A detected period and every start or end of a period that the forecast converts cut the week,
+and each part is shared out by its own tokens; a part with points but no tokens goes to all in proportion. So the
+points of all projects, the left-out ones too, add up to the points measured. It is an estimate: usage on claude.ai and
+in the desktop app is spread over all projects, and the split does not weigh models, so projects with much Opus tend to
+come out too low ([ADR 0006](adr/0006-reserve-like-estimates-despite-no-model-split.md)). `json --no-costs`
+computes none of it.
 
 ## `guard-stats`: looking back at the guard
 
@@ -463,8 +591,8 @@ to 156, without looking ahead (method: [forecast.md](forecast.md)). Without `--j
 (language by the setting `language`) with the error per candidate and forecast day, coverage of the upper edge per
 start day (day 0 to 6), error by distance, hint and [jump share](../GLOSSARY.md#jump-share); with `--json` the object below. No
 time limit, under a second on real data. The collector writes the same object once a day, and again when the list of
-[announced periods](forecast.md#announced-periods) in use changes, to `benchmark.json` in the data folder, numbers
-only. New fields are optional, a reader ignores the unknown.
+[converted periods](forecast.md#converting-a-finished-detected-period) changes, to `benchmark.json` in the data folder,
+numbers only. New fields are optional, a reader ignores the unknown.
 Errors and counts treat 100 % as a lower bound and leave out hours already at 100 % ([forecast.md](forecast.md#benchmark-how-well-would-each-rule-have-hit)).
 The same holds for the end of a week that stopped. All errors are in the [normal tariff](forecast.md#figures-in-the-normal-tariff).
 
@@ -472,7 +600,7 @@ The same holds for the end of a week that stopped. All errors are in the [normal
 |---|---|
 | `bench_version` | version of the case formation and error measure, 2; the forecast reads only this version |
 | `generated_at` | time of the computation (Unix seconds); the forecast discards files that are more than 48 hours old |
-| `periods` | the announced periods the computation used, a list of `{start, end, factor}` (Unix seconds); empty without any and with `announced_periods` off. The forecast reads the file only while they equal the ones in use, a missing field counts as empty |
+| `periods` | the periods the computation converted with, [announced and detected](forecast.md#converting-a-finished-detected-period) joined into one list without overlap, `{start, end, factor}` (Unix seconds); empty without any. The forecast reads the file only while they equal the ones in use, a missing field counts as empty |
 | `by_distance` | per distance `"1"` to `"7"` (whole days between start and target hour, only distances with cases): `e` mean error in points, `n` number of start days; `error_for_day` reads only these two fields, a missing distance means `n` = 0 |
 | `candidates` | per candidate `blend`, `share`, `amount`, `linear`, `previous_end`, `mean_end`: `by_day` (6 values, day 1 to 6 = hour ÷ 24, mean error in percent of the end value), `by_week` (reset time as text, mean error of the week) and for `blend`, `share`, `amount`, `linear` additionally `by_day_log` (log weeks only) |
 | `coverage_by_day` | 7 values for start day 0 to 6: share of the cases whose measured value was below the upper edge; `null` without cases |
@@ -495,6 +623,37 @@ The example shortens the lists. The collector also writes `bench_day` (local day
 as one of them differs; on an error `bench_error` and with a runtime of more than 5 seconds `bench_slow` (the result is then
 discarded) to `collector.json`.
 
+## `collect --forget-names`: remove stored names
+
+`tokentempo collect --forget-names` removes the names of folders, projects, branches, agent roles, skills and MCP
+servers from the [usage per hour](privacy.md#usage-per-hour). Rows that then differ in nothing are added up, so the
+numbers per hour stay; model, effort, speed, entry point and the plan history stay too. The database file is rebuilt
+afterwards, so the names are gone from its bytes. The reports in `costs-cache.json` are removed too,
+because they hold project, branch and role names. The time of the removal takes their place, so that a report that was
+being read meanwhile is shown but not saved. The next `json` with costs builds the file again from the session logs of
+Claude Code, with the names in them. Temporary files (`.tmp-*`) that a killed write left in the data folder are
+deleted once they are older than a minute. It does not collect anything. It does not go together with `--force`.
+
+The names are overwritten in the file together with the deletion, and the rebuild also removes what earlier changes
+left in free pages. It needs room for a second version of the file; if it fails, the exit code is 1, `names_stored`
+stays `true` and running the command again finishes it.
+
+A damaged history is [restored](#restoring-the-history) first. If that restore is still due (the history is damaged,
+or has never finished a collection while its copy has), the exit code is 1 and nothing is removed, neither the copy
+nor `costs-cache.json`. If the history gets lost or damaged while the command runs, the copy stays too. Afterwards the
+copy of the history is written again without names, and `history-damaged.sqlite3` and the leftovers of interrupted
+copies are deleted; without a history, the copy goes too. One exception: after a restart without a usable copy,
+`history-damaged.sqlite3` is the only source of the earlier percentages and stays. The names are then removed everywhere
+else, the exit code is 1 and `names_stored` stays `true` until you have deleted that file and run the command again;
+`sqlite3 history-damaged.sqlite3 .recover` can often save its values before. If the new copy cannot be written, the old one is deleted
+and the exit code is 1.
+
+One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no
+history yet. Exit code 1, with nothing changed, while the setting `collect_names` is on (the names would come back:
+run `tokentempo config collect_names off` first) or while the logs are being read and the lock stays taken for a
+second. Exit code 1 also, as above, while a restore is due, and when the database reports an error or
+`costs-cache.json` cannot be deleted; run the command again then.
+
 ## `setup` and `teardown`: install and remove
 
 `tokentempo setup` installs for the logged-in user, `tokentempo teardown` takes it back. `install.sh` and `uninstall.sh` in the clone call them. Both print one line per step and write only inside the user's account. Every step looks at the state first and writes only on a real change, so a second run with the same switches writes nothing.
@@ -512,7 +671,9 @@ discarded) to `collector.json`.
 | `--core-only` | only replace the program files and `install.json` (what `app/build.sh` runs); a statusline from before `setup` is still taken over by the next full run |
 | `--dry-run` | show what would change; writes nothing, takes no lock, creates no folder |
 
-The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the start history (only if `session_history.json` is missing), the LaunchAgent of the collector, the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+The steps, in order: Python and origin, the copy of the core (`app/` in the data folder), `install.json` and the wrapper `bin/tokentempo`, the LaunchAgent of the collector, the line `history` (`setup` reads no logs: it says `unchanged` when `session_history.json` is there, else that the first run of the collector builds it in the background, or names `tokentempo bootstrap` if the collector could not be scheduled), the statusline, the hook, the MCP entry, the skill link, and the app (`~/Applications/TokenTempo.app`, only if the origin holds a built bundle). If one of the first three fails, `setup` stops: everything after them depends on the wrapper. The later steps are independent; a failed one does not stop the others, and the next run catches it up. There is no automatic rollback. [Claude Code's folder](#claude-codes-folder) is noted in `install.json` when `CLAUDE_CONFIG_DIR` is set, also with `--core-only`. `setup.lock` in the data folder keeps two runs apart; a second one that does not get it within a second ends with `failed (another setup is running)`.
+
+While the setting `collect_names` is on, the output of `setup` ends with one line that names of projects and branches are stored for up to 400 days and how to switch that off.
 
 `teardown` takes back, in this order: the app and its login item (the app unregisters itself, 5 s limit, otherwise a hint that names "System Settings"), the statusline (an earlier statusline comes back), the hook, the MCP entry, the skill link, the LaunchAgent (a job loaded from another plist or starting another program stays loaded: `collector: kept (not ours)` with its path; only the own plist goes, and not even that if the job was loaded from it), and last `app/`, `bin/` and `install.json`. If the statusline, hook, MCP entry, skill link or collector cleanup ends with `failed`, the last three stay and a line `teardown: kept (...)` says why; the exit code is 1, and a second `teardown` tries again. For Claude Code settings, MCP and the skill link, it checks ownership against `wrote` in `install.json`. A statusline or hook must match the recorded command exactly. For a legacy installation without a record, a statusline calling the current wrapper counts as owned. If the first setup stopped early, teardown can also remove the exact command captured in `legacy_statusline`. Foreign entries are normally reported as `kept (not ours)`. If an unowned or edited statusline still calls this installation's wrapper, teardown reports an error and keeps the wrapper and install record. Remove the entry or restore the command recorded by setup before retrying. This also applies to `--purge` and is reported in `--dry-run`. It also removes what an interrupted copy or app swap left (`app.new-*`, `app.old-*` beside the copy; with `--purge` also `TokenTempo.app.new-*` and `.old-*` beside the app), as `setup` does on its next run; `--dry-run` only lists them. The usage history stays. `--purge` also deletes the data folder, `~/Applications/TokenTempo.app` and the app's own data, and refuses (`data: failed`, nothing removed) when the data folder is the home folder, a parent of it or `/`, or when it holds neither `install.json` nor the usage history (`history.sqlite3`, `session_history.json`), as with `TOKENTEMPO_HOME` pointing at a folder of something else. `teardown` runs from the copy, so it works after `brew uninstall`.
 
@@ -524,10 +685,11 @@ origin: <clone> ok
 copy: <data folder>/app would write
 wrapper: <data folder>/bin/tokentempo would write
 record: <data folder>/install.json would write
-history: would write
 collector: would write
+history: skipped (the first run of the collector builds it in the background)
 statusline: would write
 app: skipped (no app built)
+Names of projects and branches are stored for up to 400 days. To switch this off: tokentempo config collect_names off
 ```
 
 | Status | Meaning |
@@ -553,11 +715,51 @@ Exit code 0 when no line is `failed` (also with `skipped`, `warning` and `kept`)
 | `origin_path` | the origin folder |
 | `python` | the Python the wrapper starts first |
 | `installed_at` | epoch seconds |
+| `claude_config_dir` | [Claude Code's folder](#claude-codes-folder) as an absolute path, only once `setup` ran with `CLAUDE_CONFIG_DIR` |
 | `wrote` | what `setup` itself created or replaced, so that `teardown` takes back no more than that: `statusline` and `hook` (the exact command), `mcp` (`true`), `skill_link` (the target of the link) |
 | `statusline_pending` | `true` while the first setup has yet to resolve legacy statusline ownership, for example after `--core-only` or a failed statusline step. Setup removes both migration fields once it resolves ownership |
 | `legacy_statusline` | The exact legacy command found at the start of the first setup, an empty string when no matching command was found, or `null` if settings could not be read. Pending teardown uses an exact match to the recorded command. If the settings were unreadable, a regular setup can retry the migration after they are repaired |
 
 The wrapper starts the core from the Homebrew origin while its folder exists, otherwise the copy in the data folder; for an origin `clone` it starts only the copy. The field `core_version` in `json` is the version of the core that runs.
+
+## `metering`: own entries
+
+`tokentempo metering` lists, in local time, the announced periods, your own entries and the detected periods. A
+detected period says whether it is counted in the forecast, and if not why. The factor says how much usage counts
+against normal (0.5: half). Exit code 0, also when `metering.json` cannot be read; the list says so then.
+
+`tokentempo metering add --from TIME [--to TIME] --factor F` adds an entry of your own, `--ignore` instead of
+`--factor` only switches off the report of detected periods between the two times. `tokentempo metering remove
+--from TIME` removes the entry that begins at that time. What the entries do is in
+[forecast.md](forecast.md#own-entries).
+
+- **Time:** `2027-02-03T14:00`, the minutes and the time of day may be left out. Local time unless it names an offset
+  (`+01:00`, `Z`). Rounded to the nearest full hour. Of an hour that comes twice at the end of summer time the earlier
+  one is meant (the later one takes its offset), a skipped hour moves on by one.
+- **Factor:** 0.05 to 20, with a point or a comma.
+- **Refused,** with one line of text and exit code 1, the file left as it is: a time that cannot be read or lies
+  outside 2000 to 2099, a factor out of range or missing, an end not after the start, two entries with an end that
+  overlap, a start that another entry has already, `--ignore` without `--to` or together with `--factor`, lasting
+  entries that together would leave 0.05 to 20, no entry with the start to remove, a `metering.json` that cannot be
+  read (it is never written over), and another call changing the entries for more than a second.
+- **At once:** the forecast reads the entry from then on, the search over the stored usage runs again and
+  `budget.json` is written. If the search cannot run now, the output says that it takes the entry into account with the
+  next collection; the entry is saved all the same.
+
+The file `metering.json` in the data folder is
+`{"version": 1, "periods": [{"start": 1801659600, "end": null, "factor": 4.0}]}`, times in Unix seconds and full
+hours; an entry that only switches the report off has `"ignore": true` instead of `factor`. If anything in it is wrong,
+none of its entries counts, and `doctor` warns.
+
+### Claude Code's folder
+
+The app, launchd and other terminals see `CLAUDE_CONFIG_DIR` not at all or with another value, so `setup` notes it in `install.json` ([ADR 0031](adr/0031-claude-codes-folder-comes-from-setup-not-from-the-caller.md)):
+
+- **Which folder:** the noted one, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. That holds for collecting, `costs`, `json`, the MCP server, `doctor` and `teardown`. The [guard](#guard-guard-for-subagents) keeps to the variable of its own session.
+- **`setup`** itself takes the variable first, then the noted folder, so it can change it. A run without the variable keeps the noted folder and writes its entries there. To go back to the default: `CLAUDE_CONFIG_DIR=~/.claude tokentempo setup`.
+- **The MCP entry:** with `CLAUDE_CONFIG_DIR` set, even to `~/.claude`, Claude Code reads only `.claude.json` inside that folder, without it only `~/.claude.json`. `setup --mcp` and `doctor` use the one file your sessions read: the one in the folder if it is not `~/.claude`, or if the variable of the running command names `~/.claude` and `~/.claude/.claude.json` exists; else the one in the home. `teardown` removes the entry of `setup` from both files.
+- **Session logs** are read from `projects` in this folder and, as before, in `~/.claude` and `~/.config/claude`. A folder that the last successful run did not read has all logs read again, by the next run without a time limit.
+- **Out of reach:** while the noted folder, or its `projects`, cannot be listed (missing, or macOS refuses a background process an external drive), collecting reads and writes nothing and the mark of the last success stays.
 
 ## `doctor`: checking the setup
 
@@ -570,16 +772,20 @@ error. Without `--json` a table (language by the setting `language`), with `--js
 |---|---|---|---|
 | `hook` | `hooks.PreToolUse` in `settings.json` has an entry with the matcher `Agent` that calls `tokentempo guard` with the path of the installed program (a matcher `*` does not count) | `settings.json` missing or unreadable, hook entered but program missing or not executable | no such hook (the guard is optional), hook calls another path |
 | `permission` | `permissions.allow` contains `budget --json` of the program | | missing |
-| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` (scope `user` or `project`) | | not registered |
+| `mcp` | `mcpServers.tokentempo` in the `.claude.json` your sessions read (scope `user` or `project`, see [Claude Code's folder](#claude-codes-folder)) | | not registered |
 | `guard` | `agent_guard_enabled` | | off (intended, hence no error message) |
 | `budget` | `budget.json` present and fresh (`stale_after_minutes`) | | missing or stale |
 | `statusline` | `statusLine.command` is the statusline of this install, recognised as `setup` does (the wrapper of this data folder, exactly the command `setup` wrote, or a wrapper of another place); a foreign command that only contains the word `tokentempo` does not count. A chained earlier statusline is in `config.json` | | does not call it |
 | `skill` | `skills/tokentempo` in the Claude folder is a valid link (also one to the copy in the data folder, `setup --skill-link`) | | missing or points nowhere |
 | `retention` | `cleanupPeriodDays` in `settings.json` is a whole number of at least 84 (`HISTORY_WEEKS` times 7, the 12 weeks the cold start reads) | | `missing` (no entry or no valid number: Claude Code deletes after 30 days, the cold start sees about 4 of 12 weeks), `short` (below 84; the detail has `days` and `weeks`). The fix names `"cleanupPeriodDays": 90` and says that deleted logs do not come back |
+| `history` | `history.sqlite3` is not damaged, the hourly values from the logs (`session_history.json`) are there and at most a day old, and `bootstrap_error` in `collector.json` is not set | | `damaged` (SQLite's quick check, read only, finds the file broken; a locked file or one without permission is not damaged; the next run of the collector [restores it](#restoring-the-history)), `failed` (`bootstrap_error` is set; the next successful run removes it; the cause is in `collector.json` and `logs/collector.log`, not in the output), `missing` (no `session_history.json`: the first run has not finished, or there are no session logs), `stale` (written more than 24 hours ago), `restarted` (within seven days the history was started anew without a usable copy: earlier percentages are missing), `restored` (within seven days it was restored from the copy), `no_copy` (the history was collected, but its copy is missing or more than a day old). The first that applies counts, in the order `damaged`, `failed`, `missing`, `stale`, `restarted`, `restored`, `no_copy` |
+| `metering` | `metering.json` is missing or readable and valid | | `invalid`: it cannot be read or something in it is wrong, so none of its entries counts |
+| `config` | `config.json` is missing or usable; only key names appear in the output, never a value | | `damaged` (no JSON, with line and column: the defaults apply and no names are stored), `no_object` (empty or no JSON object, same effect), `invalid` (a known setting has a value that is dropped, also an unknown `bar_mode` or `language`: its default applies, `collect_names` counts as off), `typo` (an unknown key very like a setting; other unknown keys, such as abolished settings, are not reported). The first that applies counts, in this order. A file without read rights, no UTF-8, a folder or a link into nowhere ends as `unreadable` |
 | `install` | `install.json` in the data folder, the origin it names and the core the wrapper starts | `no_python` (none of the Python candidates in the wrapper is executable) | `missing` (no record, run `tokentempo setup` once), `wrapper_missing` (the wrapper `bin/tokentempo` in the data folder is gone or not executable: the statusline shows nothing; the text names its path), `origin_removed` (the Homebrew origin is gone and the copy runs; the hint names the full path of `teardown`), `copy_stale` (the fallback copy differs from the Homebrew origin), `app_outdated` (the app's version differs from the core's), `python_missing` (the Python remembered in `install.json` is gone; the wrapper takes the next candidate, named in the text). The wrapper's Python is read from its `for PY in` line and named in the text of `ok`; a wrapper without that line (before 0.2.0) says nothing about Python. Order when several apply: `wrapper_missing`, `no_python`, `origin_removed`, `copy_stale`, `python_missing`, `app_outdated` |
 | `log` | time of the last entry in `guard-log.jsonl` | | hook entered and guard on, but no entry since the last change of `settings.json` |
+| `config_dir` | [Claude Code's folder](#claude-codes-folder): the noted one can be listed, and `CLAUDE_CONFIG_DIR` of this session names the same (compared as resolved paths) | | `unreachable` (the noted folder or its `projects` cannot be listed), `differs` (the variable names another folder), `unrecorded` (the variable is set and nothing is noted) |
 
-The folder `~/.claude` and `~/.claude.json` follow `CLAUDE_CONFIG_DIR`. The warning for the log means: A newly entered
+`~/.claude` stands for [Claude Code's folder](#claude-codes-folder). The warning for the log means: A newly entered
 hook takes effect only in newly started Claude Code sessions; a session that ran before starts subagents without the guard.
 
 ## `guard`: guard for subagents

@@ -26,7 +26,13 @@ Below it a legend with the values and a sentence about the fair-pace mark.
 - Used: thick, solid. Estimated before the measurement began: thin, semi-transparent.
 - Fair pace (rhythm): dotted.
 - Forecast: dashed, with a gray band.
-- Earlier weeks: measured filled gray, estimated hatched with "~", this week dashed, with its sentence only when the bar is there; in the early phase there is no bar, but "forecast follows". When the forecast converted past weeks to the running week's rate, a sentence below the chart says so: the bars keep what counted at the time, so they do not match the usual value shown above, and the sentence explains the gap. It gives no cause, and the app names no announced period anywhere: a percent can buy more for other reasons too (another plan, other models, less work on claude.ai), and the page shows what the measurements show.
+- Earlier weeks: measured filled gray, estimated hatched with "~", this week dashed, with its sentence only when the bar is there; in the early phase there is no bar, but "forecast follows". When the forecast converted past weeks to the running week's rate, a sentence below the chart says so: the bars keep what counted at the time, so they do not match the usual value shown above, and the sentence explains the gap. It gives no cause, and the app names no announced period anywhere: a percent can buy more for other reasons too (another plan, other models, less work on claude.ai), and the page shows what the measurements show. Your own entries are not such a cause: each is named under the week bar and marked "your entry", as long as the core reports it. More than three fold behind a button, so the limit is visible and nothing is dropped silently.
+
+## What a percent buys
+
+A detected change shows as a badge next to the stage, in the same form, and as a sentence that says about when and in which direction, never why; the section names possible reasons as possibilities. In the charts, color is never alone: a changed bar carries ▲ or ▼, a legend names both, and the hint of every bar says it in words. The section starts closed, so that the page stays short.
+
+Points per project are estimates and always look like one: "~" before a whole number, "<1" below half a point (rounding would claim "none" or a full point), "–" without a value. The sentence under the costs says what the estimate leaves out.
 
 ## Language
 

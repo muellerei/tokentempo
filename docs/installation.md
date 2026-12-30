@@ -31,7 +31,9 @@ In the terminal, in the cloned folder (not from the app, macOS protects the Docu
 ./install.sh        # runs tokentempo setup from the clone
 ```
 
-`./install.sh` finds a Python and runs `tokentempo setup` from the clone, so the two are the same thing: with the core installed you can also run `"$TT" setup` (`TT` as in [Checking](#checking)), which takes the core from the origin it recorded. `setup` copies the core to `~/Library/Application Support/tokentempo/app`, writes `bin/tokentempo` and `install.json`, builds the cold start from the session logs if there is none yet, schedules the collector (launchd) and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core: it compares the files and writes only what changed, and says so line by line (`ok`, `unchanged`, `skipped`, `warning`, `failed`; exit code 1 on a `failed`). `--dry-run` shows the plan and writes nothing; every line and switch is in [cli.md](cli.md#setup-and-teardown-install-and-remove).
+`./install.sh` finds a Python and runs `tokentempo setup` from the clone, so the two are the same thing: with the core installed you can also run `"$TT" setup` (`TT` as in [Checking](#checking)), which takes the core from the origin it recorded. `setup` copies the core to `~/Library/Application Support/tokentempo/app`, writes `bin/tokentempo` and `install.json`, schedules the collector (launchd), whose first run reads the session logs in the background, and enters the statusline in `~/.claude/settings.json` (with the backup `.bak-tokentempo`; an existing statusline is chained). Run it again after every change to the core: it compares the files and writes only what changed, and says so line by line (`ok`, `unchanged`, `skipped`, `warning`, `failed`; exit code 1 on a `failed`). While names are collected, `setup` ends with a line that says that names of projects and branches are stored for up to 400 days; `tokentempo config collect_names off` switches that off (see [privacy.md](privacy.md#usage-per-hour)). `--dry-run` shows the plan and writes nothing; every line and switch is in [cli.md](cli.md#setup-and-teardown-install-and-remove).
+
+If you use `CLAUDE_CONFIG_DIR`, run `setup` with it set: it notes the folder in `install.json`, and collector, app and every command read the session logs there, whatever their own environment says. Run `setup` again after changing it ([cli.md](cli.md#claude-codes-folder)).
 
 The [origin](../GLOSSARY.md#origin) is the folder `setup` copies from; here it is the clone. `install.json` in the data folder remembers it. The wrapper always starts the copy, never the clone: the clone usually lies in Documents, which macOS closes to background processes.
 
@@ -86,14 +88,14 @@ TT="$HOME/Library/Application Support/tokentempo/bin/tokentempo"
 ```
 
 `doctor` checks the hook, the permission for `budget --json` (the entry `Bash("$HOME/Library/Application Support/tokentempo/bin/tokentempo" budget --json)` in `permissions.allow`), the MCP server,
-the guard, `budget.json`, the statusline, the skill link, the guard log, the log retention (`cleanupPeriodDays` in Claude Code's settings) and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
+the guard, `budget.json`, the statusline, the skill link, the guard log, [Claude Code's folder](cli.md#claude-codes-folder) (is the noted one there, and does this session use it), the log retention (`cleanupPeriodDays` in Claude Code's settings), the [history](cli.md#restoring-the-history) (damaged, restored, started anew or without a current copy) and the hourly values from the logs (failed, missing or out of date), your [own entries](forecast.md#own-entries), the settings file (`config.json`) and the install record (`install.json`: origin, the core the wrapper starts, a stale copy, an app older than the core). It writes nothing, at most it creates the empty data folder (like every command). Exit code 1 on an error, otherwise 0. After
 entering the hook it shows a warning until a subagent has been started in a newly started session: A session that
 is already running does not know the new hook. Details: [cli.md](cli.md).
 
 ## Installing the app
 
 The Mac app is a Tauri shell (Tauri 2.13.0) around the interface `app/ui/index.html`. It needs the installed
-core (see above) and calls it only through `tokentempo json`, `collect --force` and `config`. With Homebrew it is already installed by `tokentempo setup` (see above), and nothing here is needed. From a clone it is built locally, which needs Rust and the Tauri command line:
+core (see above) and calls it only through `tokentempo json`, `collect --force`, `collect --forget-names` and `config`. With Homebrew it is already installed by `tokentempo setup` (see above), and nothing here is needed. From a clone it is built locally, which needs Rust and the Tauri command line:
 
 ```bash
 app/build.sh     # run in the repo folder

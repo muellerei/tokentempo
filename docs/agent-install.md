@@ -54,7 +54,7 @@ cd tokentempo
 ./install.sh --dry-run     # tokentempo setup --dry-run
 ```
 
-Then install. `setup` copies the core, builds a first history from the Claude Code session logs, schedules the collector with launchd and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Before it first changes `settings.json`, it saves the file as `settings.json.bak-tokentempo`; later runs keep that backup, so it holds the state before tokentempo touched the file. Use `--no-statusline` to leave `settings.json` alone.
+Then install. `setup` copies the core, schedules the collector with launchd (its first run reads the Claude Code session logs in the background, which can take minutes) and enters the statusline in `~/.claude/settings.json`. If a statusline is already there, it is kept and chained. Before it first changes `settings.json`, it saves the file as `settings.json.bak-tokentempo`; later runs keep that backup, so it holds the state before tokentempo touched the file. Use `--no-statusline` to leave `settings.json` alone.
 
 ```bash
 tokentempo setup           # with Homebrew
@@ -69,13 +69,17 @@ origin: /Users/<user>/<clone> ok
 copy: /Users/<user>/Library/Application Support/tokentempo/app ok
 wrapper: /Users/<user>/Library/Application Support/tokentempo/bin/tokentempo ok
 record: /Users/<user>/Library/Application Support/tokentempo/install.json ok
-history: ok
 collector: ok
+history: skipped (the first run of the collector builds it in the background)
 statusline: ok
 app: skipped (no app built)
 
 Done. Use Claude Code once; the statusline shows your usage after the first answer.
+Optional fallback via the undocumented usage endpoint: "/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo" config api_fallback on
+Names of projects and branches are stored for up to 400 days. To switch this off: tokentempo config collect_names off
 ```
+
+Tell the user what the last line says: the names stay on this Mac, and they can switch the storing off. It is missing when `collect_names` is already off.
 
 With Homebrew the `origin` line names the Homebrew folder (`/opt/homebrew/Cellar/tokentempo/<version>/libexec`) instead of the clone. With the same inputs, a second run of `tokentempo setup` leaves the installed files intact. Optional steps can still say `skipped`. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `tokentempo setup` once more from a terminal window (`./install.sh` in a clone). Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
 
@@ -128,7 +132,11 @@ Statusline                ok       The statusline calls tokentempo.
 Skill link                ok       The link ~/.claude/skills/tokentempo points to a skill.
 Guard log                 ok       No entry yet.
 Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
+Usage per hour            ok       The usage per hour is current.
+Own entries               ok       Your own entries are readable or there are none.
+Settings                  ok       Nothing wrong with config.json, or there is none.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
+Claude Code folder        ok       Read from /Users/<user>/.claude.
 
 To fix:
 - Hook for Agent: Optional: add the hook to settings.json if you want the guard (...).
@@ -147,16 +155,20 @@ What each check means and what to do:
 |---|---|---|
 | `hook` | A `PreToolUse` hook with the matcher `Agent` in `~/.claude/settings.json` calls `tokentempo guard` with the path of the installed program | `missing` (warning): the user has not set up the guard. That is a choice, see step 5. `other_path` (warning): the hook calls another program; change the path or run `tokentempo setup` again. `no_binary` (error): the hook is there but the program is missing or not executable; run `tokentempo setup`. `no_settings` (error): `doctor` could not read a JSON object from `settings.json`. If it is missing, run `tokentempo setup` to create it with the statusline entry. If it contains malformed JSON or has incorrect permissions, repair it before retrying setup. |
 | `permission` | `permissions.allow` has an entry for `budget --json` of the program | Warning. Without it Claude Code asks on every call. Optional, see step 5 |
-| `mcp` | `mcpServers.tokentempo` in `~/.claude.json` | Warning. Run `tokentempo setup --mcp` (step 3) |
+| `mcp` | `mcpServers.tokentempo` in the `.claude.json` that the sessions read, in the home or in the [folder of Claude Code](cli.md#claude-codes-folder) | Warning. Run `tokentempo setup --mcp` (step 3) |
 | `guard` | the setting `agent_guard_enabled` is on | Warning when off. It is the user's choice; `"$TT" config agent_guard_enabled true` turns it on |
 | `budget` | `budget.json` exists and is fresh (observation less than 30 minutes old) | Warning, normal after an install. Right after it the finding is `budget.json is missing.`; once a first call has produced the file without a fresh observation it reads `The last observation is older than 30 minutes, the budget counts as unknown.` Either way the numbers arrive after the first answer in a Claude Code session, or run `"$TT" collect --force` |
 | `statusline` | the statusline entry calls tokentempo | Warning. Run `tokentempo setup` |
 | `skill` | `~/.claude/skills/tokentempo` is a valid link | Warning. Run `tokentempo setup --skill-link` (step 3) |
 | `retention` | `cleanupPeriodDays` in `~/.claude/settings.json` is at least 84 (12 weeks, what the cold start reads) | Warning when it is missing, not a whole number, or below 84: Claude Code then deletes session logs after 30 days (its default) or the given days, and the cold start sees fewer weeks. Add `"cleanupPeriodDays": 90` to `settings.json`. Logs already deleted do not come back |
+| `history` | the history file is not damaged, the hourly values from the session logs are there and at most a day old, and keeping them did not fail | Warning. `damaged`: `history.sqlite3` is broken; the next run of the collector restores it from its copy. `restored`, `restarted`: that happened within the last seven days (`restarted`: without a usable copy). `no_copy`: the next run of the collector makes the copy. `missing` right after the installation means the first run of the collector is still working; wait some minutes. Otherwise run `tokentempo bootstrap` and follow the hint in the finding |
+| `metering` | `metering.json`, the user's own periods, is missing or readable | Warning: none of the entries counts. The file is the user's, say so instead of changing it |
+| `config` | `config.json`, the settings, is missing or usable | Warning. `damaged`, `no_object`: the defaults apply and `tokentempo config` refuses changes until the file is corrected. `invalid`: the named setting falls back to its default. `typo`: a key looks misspelled and has no effect. The file is the user's and may hold a secret, say what `doctor` says instead of reading or changing it |
 | `install` | `install.json` is there, and what it names fits: the origin still exists, the fallback copy matches it, the app has the core's version | `missing` (warning): no record, an install from before `setup`; run `tokentempo setup` once. `wrapper_missing` (warning): the wrapper `bin/tokentempo` is gone or not executable, so the statusline shows nothing; rerun `tokentempo setup`. `origin_removed`, `copy_stale`, `app_outdated`, `python_missing` (warnings): follow the hint in the finding. `no_python` (error): none of the wrapper's Python candidates is executable. Install Python 3.9 or newer and rerun setup |
 | `log` | a started subagent has been logged since the hook was last changed | Warning only with the hook set up: a new hook acts only in Claude Code sessions started afterwards. Restart the session and start a subagent. If you start one in an old session, it will not be logged |
+| `config_dir` | the [folder of Claude Code](cli.md#claude-codes-folder) that `setup` noted can be listed, and `CLAUDE_CONFIG_DIR` of this session names the same | Warning. `unreachable`: connect the drive or allow the access. `differs` or `unrecorded`: if the folder of this session is the one that counts, run `tokentempo setup` from here; the user decides which account counts |
 
-Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude`.
+Any check can also end as `unreadable` (error): a file could not be read. Check the permissions of the files in `~/.claude` and, for `config`, of `config.json` in the data folder.
 
 The target state for a finished install without step 5: exit code 0, no error. Warnings for `hook`, `permission` and, right after the install, `budget` are expected.
 

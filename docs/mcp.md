@@ -34,7 +34,7 @@ With `--scope user` that holds for every Claude Code session, also in projects t
 not what you want, register with `--scope project` or `--scope local`. Details: [privacy.md](privacy.md).
 
 **Check.** In a new Claude Code session, `/mcp` lists `tokentempo` with its six tools. `tokentempo doctor` also checks
-that the server is registered (it reads only whether the entry exists in `~/.claude.json`).
+that the server is registered (it reads only whether the entry exists in the `.claude.json` your sessions read).
 
 **Remove.**
 
@@ -86,8 +86,13 @@ the `initialize` answer.
   cache of the budget state (`budget.json`) in the tokentempo data folder when `budget_status` or `reserve` find it stale.
 - **Errors.** A tool that fails (invalid input, unreadable data file) answers with `isError: true` and a message, and the
   session goes on. An unknown tool name is a protocol error.
-- **Announced periods.** `budget_status` says for the week which [announced periods](forecast.md#announced-periods)
-  the forecast takes into account (`metering`, fields in [budget --json](cli.md#budget---json-contract-for-agents)), so an
+- **Detected periods.** `budget_status` also carries `percent_change` for the week: whether one percent recently
+  brought more or fewer tokens than usual, found in your own data, without a cause
+  ([fields](cli.md#percent-change)).
+- **Converted periods.** `budget_status` says for the week which [announced periods](forecast.md#announced-periods),
+  [finished detected periods](forecast.md#converting-a-finished-detected-period) and
+  [entries of the user](forecast.md#own-entries) the forecast takes into account
+  (`metering`, fields in [budget --json](cli.md#budget---json-contract-for-agents)), so an
   agent can explain why a forecast changed.
 - **When to trust it.** `budget_status` and `reserve` are only a basis for decisions when `decision_allowed` is `true`.
   With `status: unknown` the budget says nothing, and an agent should decide as if tokentempo were absent.

@@ -11,7 +11,7 @@ import math
 import statistics
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import locking, paths
+from . import locking, paths, usagehours
 from .config import Config
 from .forecast import (STATUS_EARLY, STATUS_EASE, STATUS_LIMITED, STATUS_ON_PACE, STATUS_ROOM, ROOM_FACTOR,
                        WEEK_HOURS, Forecast, estimate_log_weeks, pace_factor)
@@ -96,7 +96,8 @@ def _limit_at(forecast: Forecast, reset_at: int) -> Optional[int]:
     return limit_at
 
 
-def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str, Any]],
+                  change: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     factor = _finite(forecast.factor)
     return {
         "used_pct": round(forecast.used, 1),
@@ -110,6 +111,7 @@ def _window_entry(forecast: Forecast, reset_at: int, previous: Optional[Dict[str
         "accuracy": _finite(forecast.accuracy),
         "limit_at": _limit_at(forecast, reset_at),
         "metering": forecast.metering_state,
+        "percent_change": change,
     }
 
 
@@ -126,7 +128,8 @@ def _tightness(entry: Dict[str, Any]) -> float:
 
 
 def compute_budget(snapshot: Optional[Snapshot], week: Optional[Forecast], five: Optional[Forecast],
-                   previous: Optional[Dict[str, Any]], config: Config, now: float) -> Dict[str, Any]:
+                   previous: Optional[Dict[str, Any]], config: Config, now: float,
+                   percent_change: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Budget state for the given forecasts (pure, no I/O)."""
     if snapshot is None:
         return _unknown()
@@ -139,7 +142,8 @@ def compute_budget(snapshot: Optional[Snapshot], week: Optional[Forecast], five:
             continue
         key = _WINDOW_KEYS[name]
         reset_at = snapshot.windows[name].resets_at
-        windows[key] = _window_entry(forecast, reset_at, _previous_window(previous, key, reset_at, now, config))
+        windows[key] = _window_entry(forecast, reset_at, _previous_window(previous, key, reset_at, now, config),
+                                     percent_change if key == "week" else None)
 
     candidates = {k: e for k, e in windows.items() if e is not None and _counts_for_tightest(k, e)}
     tightest = min(candidates, key=lambda k: _tightness(candidates[k])) if candidates else None
@@ -169,7 +173,8 @@ def _significant(data: Optional[Dict[str, Any]]) -> Any:
     for key, entry in (data.get("windows") or {}).items():
         if entry:
             windows[key] = (entry.get("level"), entry.get("hint"), entry.get("used_pct"),
-                            round(entry.get("forecast_pct") or 0), entry.get("metering"))
+                            round(entry.get("forecast_pct") or 0), entry.get("metering"),
+                            entry.get("percent_change"))
     return (data.get("status"), data.get("tightest"), data.get("decision_allowed"),
             data.get("upgrade_allowed"), windows)
 
@@ -198,7 +203,10 @@ def update_budget(snapshot: Optional[Snapshot], now: float, config: Config, chan
             week, five, _ = build_forecasts(snapshot, now, config)
         else:
             week, five = (forecasts[0], forecasts[1]) if forecasts else (None, None)
-        result = compute_budget(snapshot, week, five, previous, config, now)
+        change = None
+        if snapshot is not None and SEVEN_DAY in snapshot.windows:
+            change = usagehours.current_percent_change(config, snapshot.windows[SEVEN_DAY].starts_at, now)
+        result = compute_budget(snapshot, week, five, previous, config, now, change)
         if previous is not None and recent and _significant(previous) == _significant(result):
             return previous
         result["written_at"] = int(now)

@@ -6,7 +6,9 @@ window started. Idle periods therefore produce no rows at all.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 import time
 from contextlib import closing
 from pathlib import Path
@@ -20,6 +22,8 @@ MIN_CHANGE_PCT = 0.5
 RESET_TOLERANCE_SECONDS = 15 * 60
 # History older than this is pruned.
 RETENTION_DAYS = 400
+# The interface and `doctor` wait for a look into the history: a longer lock counts as "cannot be told".
+READ_WAIT_SECONDS = 1.0
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS samples (
@@ -36,17 +40,66 @@ CREATE INDEX IF NOT EXISTS idx_samples_window_time ON samples (window, observed_
 Sample = Tuple[int, float, int]  # (observed_at, used_pct, resets_at)
 
 
-class Store:
-    def __init__(self, path: Path) -> None:
-        self._path = path
+def keep_private(path: Path) -> None:
+    """The history holds project and branch names: readable by its user only.
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._path), timeout=5)
+    SQLite gives its journal the mode of the database.
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        # O_EXCL: closing a descriptor of an existing database would drop the locks of this process on it.
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+        return
+    if mode != 0o600:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass  # a file of another owner: the hooks still have to work
+
+
+def open_read_only(path: Path, timeout: Optional[float] = None) -> sqlite3.Connection:
+    """A connection that neither writes nor creates the file."""
+    wait = READ_WAIT_SECONDS if timeout is None else timeout
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)
+
+
+def has_table(conn: sqlite3.Connection, name: str) -> bool:
+    """The statusline creates the history with its samples only; the other tables come with the first collection."""
+    found = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
+    return found is not None
+
+
+def is_damaged(path: Path) -> bool:
+    """Whether the history is broken itself; locked, no permission or no file is not. Reads only."""
+    try:
+        if not path.exists():
+            return False
+        with closing(open_read_only(path)) as conn:
+            return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+    # The class is all that tells them apart before Python 3.11, and OperationalError is a DatabaseError.
+    except (sqlite3.OperationalError, OSError):
+        return False
+    except sqlite3.DatabaseError:
+        return True
+
+
+class Store:
+    def __init__(self, path: Path, wait: float = 5) -> None:
+        self._path = path
+        self._wait = wait  # seconds to wait for a lock of another process
+
+    def connect(self) -> sqlite3.Connection:
+        keep_private(self._path)
+        conn = sqlite3.connect(str(self._path), timeout=self._wait)
         conn.executescript(SCHEMA)
         return conn
 
     def last_sample(self, window: str) -> Optional[Sample]:
-        with closing(self._connect()) as conn:
+        with closing(self.connect()) as conn:
             row = conn.execute(
                 "SELECT observed_at, used_pct, resets_at FROM samples "
                 "WHERE window = ? ORDER BY observed_at DESC, id DESC LIMIT 1",
@@ -66,7 +119,7 @@ class Store:
     def record(self, snapshot: Snapshot) -> int:
         """Store all changed windows of a snapshot; return the number of rows written."""
         written = 0
-        with closing(self._connect()) as conn, conn:
+        with closing(self.connect()) as conn, conn:
             for window in snapshot.windows.values():
                 row = conn.execute(
                     "SELECT observed_at, used_pct, resets_at FROM samples "
@@ -88,7 +141,7 @@ class Store:
         return written
 
     def samples(self, window: str, since: int = 0) -> List[Sample]:
-        with closing(self._connect()) as conn:
+        with closing(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT observed_at, used_pct, resets_at FROM samples "
                 "WHERE window = ? AND observed_at >= ? ORDER BY observed_at, id",

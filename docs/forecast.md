@@ -195,6 +195,101 @@ months stay comparable.
   looks faster than the week's average. There is none in the first 24 hours of a week or without usage.
   `pace_24h`, `pace_avg_24h` and `daily_budget` stay the points Claude reported.
 
+## Detected periods
+
+Usage can count differently without anyone announcing it. After every collection tokentempo therefore searches the
+last ten weeks for [detected periods](../GLOSSARY.md#detected-period): spans in which one percent of the week limit
+brought clearly more or clearly fewer tokens than in the rest of the time. It says what was measured, never why.
+The result is stored and named in `json`, `budget --json` and `budget_status` as
+[`percent_change`](cli.md#percent-change), together with [how many tokens a percent brought](cli.md#tokens-per-point)
+(`json` only). The forecast reads it only after a period has ended
+([converting](#converting-a-finished-detected-period)).
+
+**What goes in,** hour by hour: the percent gained according to your own measurements, and the tokens from the
+[usage per hour](privacy.md#usage-per-hour), Opus and Fable weighted 1.6, all other models 1. The weight is an
+assumption: measured on one user's data over 26 days, one point brought 5.3 million tokens with Opus and 9.4 million
+with Sonnet and Haiku, and between 1.4 and 2.2 the search gives the same result. An hour counts from the first
+measurement of its week to the end of the week or now, also with no gain, because percent come in whole steps. Left
+out are:
+
+- tokens used in fast mode: a subscription pays it from credits only, so it costs no percent
+- hours before all logs were still there
+- hours before the first measurement of a week, and from the hour on at which the week stayed at the limit
+- hours in which the 5-hour window was full, since further work then runs on credits
+- a fall of the percent within a week
+
+The [announced periods](#announced-periods) do not go in. Your [own entries](#own-entries) do: the hours of an entry
+with an end, also one that only switches the report off, are left out, and lasting changes are taken out of the percent
+first. A detected period that overlaps a span you switched off is not reported.
+
+**The search** takes the span that best splits the hours into inside and outside, by
+`P_in² / T_in + P_out² / T_out - P² / T` (P percent, T tokens). Its factor is `(P_in / T_in) / (P_out / T_out)`; below
+1 a percent brought more.
+
+- First only spans with a factor below 1/1.5, and only without one, spans above 1.5.
+- A span holds at least 24 hours and 4 points, leaves at least 120 hours and 10 points outside, has 120 hours before
+  it, explains at least 80 % of what the best split of either kind explains, and keeps the distance against the time
+  before alone and, from 48 hours on, against the time after alone.
+- Its hours are taken out and the search runs again, at most three times.
+- It is running while it reaches into the last 24 hours before the newest hour with usage, else finished.
+
+**Holding on:** a finished period in which a percent brought more is kept until its end is 70 days old, so that it
+does not vanish while its weeks still count. For seven days after its end a finished result that differs by more than
+24 hours or 0.05 in the factor replaces it, and a running one removes it, because it had not ended. After that it no
+longer changes, and its hours leave the search. A dearer result never changes it.
+
+**Limits:** factors between 1/1.5 and 1.5 are mostly not found. Usage in claude.ai and on another computer is not
+visible and shifts the value. A change of models beyond the weight above, or strongly differing weeks, can show as a
+period for a while.
+
+**Running for long:** a period that has been running for more than 28 days is the usual measure: it is no longer named
+as a change, and the usual value is taken from its start on. The limit is set, not measured.
+
+`tokentempo config detected_periods off` switches the detection off: nothing is listed and nothing converted any
+more, at once. The kept periods stay stored and come back with `on`. The values of tokens per point stay, unmarked.
+
+### Converting a finished detected period
+
+A finished period in which a percent brought more (factor below 1, to two places) is converted like an
+[announced period](#announced-periods), in the forecast, the figures in the normal tariff and the benchmark. A running
+one and a dearer one are never converted.
+
+- **The list goes first,** hour by hour; with `announced_periods off` there is none. An edge of less than 24 hours by
+  which a detected period reaches beyond an announced one is left out: the search is less exact there than the list.
+  What reaches further, for example an extended promotion, is converted.
+- **One list to compute with:** the announced periods, the converted hours of the detected ones and your
+  [own entries](#own-entries), without overlap, neighbors with the same factor joined. `week.metering.periods[]` shows
+  them by source instead, `announced`, `own` or `detected`, each with its own factor. A detected period appears there
+  only with the hours it converts.
+- **Benchmark:** the benchmark file counts for one such list only. The collector computes it again after a collection
+  that changed the list.
+
+Why only after the end is in [ADR 0030](adr/0030-detected-periods-are-converted-only-after-they-ended.md).
+
+## Own entries
+
+With `tokentempo metering add` ([command](cli.md#metering-own-entries)) you say yourself how usage counted.
+
+`tariff(hour) = (own entry with an end, else announced period, else finished detected period, else 1) · all lasting entries begun by then`
+
+- **With an end** it is like a promotion: in its hours it counts instead of the list. A factor of 1 says that an
+  announced or detected period did not apply to you. An announced period that own entries cover in full is no longer named.
+- **Without an end** it is a lasting change, of the limit or the plan, and counts on top: after a switch to a plan with
+  a quarter of the limit, `--factor 4` converts the earlier weeks to it.
+- **When it is worth it:** after a switch to a smaller plan. Measured on one user's data, with a quarter of the old
+  limit the forecast was 12 points off instead of 28 in the week of the switch. After a switch to a larger plan an
+  entry helps in the first week only, later it does not or makes things a little worse.
+- **Against detected periods:** a finished period in which a percent brought more that overlaps an entry with a factor
+  and an end, or comes within 24 hours of it, is neither held nor converted, or the search would find your change again
+  across the hours left out. A second real change right next to your entry is therefore not converted either. A lasting
+  entry drops the held periods that end after its start, when it is added and when it is removed, and they are searched
+  again.
+- **Switching a report off** (`--ignore`): no badge, sentence or color for a detected period that overlaps the span.
+  The list, held periods and the forecast stay as they are. `--factor 1` says something else: that no announced or detected
+  period applied there, so none is converted.
+- After a lasting entry no hour of the running tariff is the normal one, so `jump_share.total` of the benchmark is
+  `null`.
+
 ## Band: width by days until the reset
 
 The upper edge is `max(share value, point + w)` (the share value only from 10 % of the time and with at least 3 % profile share, otherwise `point + w`), the lower `max(used, point − w)`. The half width
@@ -215,12 +310,12 @@ the normal tariff, so around an [announced period](../GLOSSARY.md#announced-peri
 tariff of the hours still to come (a period at half rate that ends at hour 84 makes it 0.75 at hour 0 and 1 from
 hour 84 on). The table is a share of `point` and is in the right tariff already. The weight 7 for the
 table is set, not measured. A benchmark file is valid while it has the current `bench_version`, is at most 48 hours
-old and was computed with the announced periods in use. Without a valid file the table alone applies. The confidence
+old and was computed with the [converted periods](#converting-a-finished-detected-period) in use. Without a valid file the table alone applies. The confidence
 (`confidence`) no longer enters the width.
 
 ## Benchmark: how well would each rule have hit
 
-Once a day, and again when the list of announced periods in use changes, the collector (`collect`) recomputes in the
+Once a day, and again when the list of [converted periods](#converting-a-finished-detected-period) changes, the collector (`collect`) recomputes in the
 background how accurately each rule would have hit on your data,
 without looking ahead: A case sees only data up to its start point. `k` comes from measured hours before
 the start (the checked week counts only in the cold start, only up to the start), and the heights of earlier weeks never contain
@@ -250,7 +345,7 @@ table.
   rate every step of one whole point would become a jump of two. An increase that holds an hour of a period is left
   out, also the first reading of a week, which holds every hour before it. A week wholly inside a period does not appear.
 - **Version and age:** The forecast reads the file only if `bench_version` (now 2) matches, `generated_at` is at most
-  48 hours ago and `periods` equals the announced periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
+  48 hours ago and `periods` equals the converted periods in use. Otherwise table B applies. If the case formation or the error measure changes, `bench_version` rises, and
   the numbers of the old version stand next to the new ones.
 
 ## Sentence under the bar
@@ -266,9 +361,9 @@ rounded up (52.5 gives 53). The header line still shows the range `low` to `high
 
 The [cold start](../GLOSSARY.md#cold-start) works like this:
 
-- At the first start (and then at most daily, until 5 fully observed weeks exist) tokentempo reads `~/.claude/projects/**/*.jsonl` of the last 12 weeks. Claude Code deletes logs that were not active for `cleanupPeriodDays` (30 days if the setting is missing), so without a higher value the cold start sees only about 4 of the 12 weeks; `tokentempo doctor` warns about it, and logs already deleted do not come back.
+- The collector reads `~/.claude/projects/**/*.jsonl` once an hour and keeps the [usage per hour](privacy.md#usage-per-hour). Its first run reads all logs that are still there. Claude Code deletes logs that were not active for `cleanupPeriodDays` (30 days if the setting is missing), so without a higher value the first run sees only about 4 of the 12 weeks used here; `tokentempo doctor` warns about it, and logs already deleted do not come back.
 - Weight per answer: `input + output + cache_creation + 0.1 · cache_read`, deduplicated over `message.id` + `requestId`.
-- Only hourly sums are stored, in `session_history.json`.
+- From the stored usage come the hourly sums of the last 12 weeks, in `session_history.json`, written again after every collection, also when many weeks are measured. For hours from before all logs were still there, the higher of the stored usage and the file as it was counts; deleted logs shrink no hour.
 - From this come: the rhythm (heat map), [log weeks](../GLOSSARY.md#log-week) (weight 0.5) and the following estimates.
 
 ## Estimates (initial fill only)

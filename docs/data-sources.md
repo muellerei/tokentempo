@@ -66,8 +66,18 @@ Every Claude Code session reports the values from its own last answer. A session
 
 - `io.github.muellerei.tokentempo.collector`, every 15 minutes, with its own pause on errors (doubled up to 240 min).
 - Reads the caches first (rank 2). Queries nothing on the network if the statusline or the cache is fresh (< 30 min) or the Mac has been unused for more than 30 minutes.
-- Starts the [cold start](../GLOSSARY.md#cold-start) from the session logs once a day, as long as fewer than 5 fully observed weeks exist.
-- Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, and again when the list of [announced periods](forecast.md#announced-periods) in use changes (an update or the setting `announced_periods`), after every run except "waiting". The file counts only for the list it was computed with. An error or a run of over 5 seconds does not hold up the collector.
+- Adds the [usage per hour](#usage-per-hour) from the session logs and writes the hourly values of the [cold start](../GLOSSARY.md#cold-start) from it.
+- Computes the [benchmark](../GLOSSARY.md#benchmark) (`benchmark.json`, [cli.md](cli.md)) once a day, and again when the list of [converted periods](forecast.md#converting-a-finished-detected-period) changes (an update, the settings `announced_periods` and `detected_periods`, or a detected period that ended). The daily run follows every collector run except "waiting"; a change found while collecting is computed right after it. The file counts only for the list it was computed with. An error or a run of over 5 seconds does not hold up the collector.
+
+## Usage per hour
+
+The same reader again: after every collector run, also after "waiting", `usagehours.py` adds the hours since the last
+success to `history.sqlite3`, at most once per hour. The first run goes back as far as the logs do, at most 400 days,
+and so does a run that finds a log folder the last success did not read. The folders are those of
+[Claude Code's folder](cli.md#claude-codes-folder); while the noted one cannot be listed, the run waits.
+Afterwards `session_history.json` is written from these rows: the weighted sum of every hour of the last 12 weeks.
+A token count that is not a number between 0 and 10⁹ leaves out its response, for every reader of the logs. Stored
+fields and retention: [privacy.md](privacy.md#usage-per-hour).
 
 ## Costs per feature and role (`costs`)
 
@@ -78,9 +88,9 @@ For a subagent's role two more sources come in: `agent-<id>.meta.json` next to i
 (`agentType`, `toolUseId`) and `guard-log.jsonl` (`subagent_type`, `family`, `level`, `factor`, linked through `toolUseId`; the log keeps 35 days). Message
 and task text stay unread. Fields and output: [cli.md](cli.md).
 
-Only the app window shows the costs, and only with "Show costs" in the settings of the app (default off). Without it
-every read is `json --no-costs` (the costs part stays `null`). With it the beat of a hidden window still runs
-`json --no-costs`, and showing the window runs `json` once.
+Only the app window shows the costs, and only with "Show costs" in the settings of the app (default off). Every
+refresh of the app reads `json --no-costs` (the costs part stays `null`). With the setting on and the window visible,
+`json` follows on its own and brings the costs; a hidden window does not run it, and showing the window does.
 
 `budget --reserve-like` uses the same report and in addition `session_history.json` (hourly activity of the
 last 12 weeks, same weighting) to calibrate the typical week. The ratio of percent per activity ([`k`](../GLOSSARY.md#k))

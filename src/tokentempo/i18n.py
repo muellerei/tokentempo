@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import time
 from datetime import date
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Dict, List, Optional
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 STRINGS: Dict[str, Dict[str, str]] = {
@@ -180,8 +182,100 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "doctor.retention.missing.fix": "\"cleanupPeriodDays\": {needed} oder mehr in ~/.claude/settings.json eintragen. Bereits gelöschte Logs kommen nicht zurück, der Wert wirkt nur ab jetzt.",
         "doctor.retention.short": "cleanupPeriodDays ist {days} Tage: der Kaltstart sieht nur etwa {weeks} der {history} Wochen.",
         "doctor.retention.short.fix": "\"cleanupPeriodDays\": {needed} oder mehr in ~/.claude/settings.json eintragen. Bereits gelöschte Logs kommen nicht zurück, der Wert wirkt nur ab jetzt.",
+        "doctor.name.history": "Verbrauch je Stunde",
+        "doctor.history.ok": "Der Verbrauch je Stunde ist aktuell.",
+        "doctor.history.damaged": "Die Datei history.sqlite3 ist beschädigt. Gemessene Prozentwerte können dadurch verloren gehen.",
+        "doctor.history.damaged.fix": "Der nächste Lauf des Sammlers (tokentempo collect) stellt den Verlauf aus der Kopie wieder her. Ohne brauchbare Kopie beginnt er neu.",
+        "doctor.history.restored": "Der Verlauf wurde aus der Kopie wiederhergestellt ({when}).",
+        "doctor.history.restored.fix": "{file}Tritt das wieder auf, die Festplatte prüfen.",
+        "doctor.history.restored.file": "Die kaputte Datei liegt als history-damaged.sqlite3 im Datenordner.",
+        "doctor.history.restarted": "Der Verlauf hat neu begonnen ({when}): Es gab keine brauchbare Kopie, frühere Prozentwerte fehlen.",
+        "doctor.history.restarted.fix": "{file}Tritt das wieder auf, die Festplatte prüfen.",
+        "doctor.history.restarted.file": "Die kaputte Datei liegt als history-damaged.sqlite3 im Datenordner. sqlite3 history-damaged.sqlite3 .recover kann ihre Werte oft noch retten.",
+        "doctor.history.no_copy": "Vom Verlauf gibt es keine Kopie, die jünger als ein Tag ist.",
+        "doctor.history.no_copy.fix": "Der nächste Lauf des Sammlers legt sie an. Sonst steht die Ursache in logs/collector.log im Datenordner.",
+        "doctor.history.missing": "Die Stundenwerte aus den Session-Logs fehlen noch.",
+        "doctor.history.missing.fix": "Kurz nach der Installation arbeitet der erste Lauf noch im Hintergrund. Sonst tokentempo bootstrap ausführen.",
+        "doctor.history.stale": "Die Stundenwerte aus den Session-Logs sind älter als einen Tag.",
+        "doctor.history.stale.fix": "tokentempo bootstrap ausführen und mit launchctl prüfen, ob der Collector läuft (docs/installation.md).",
+        "doctor.history.failed": "Das Sammeln des Verbrauchs ist beim letzten Versuch fehlgeschlagen.",
+        "doctor.history.failed.fix": "Die Ursache steht in collector.json (bootstrap_error) oder logs/collector.log im Datenordner. Der nächste erfolgreiche Lauf entfernt die Meldung.",
+        "metering.intro": "Faktor: wie viel Verbrauch gegenüber dem Normalen zählt (0,5: halb). Zeiten in lokaler Zeit.",
+        "metering.announced": "Angekündigte Aktionen:",
+        "metering.own": "Eigene Einträge (metering.json):",
+        "metering.detected": "Erkannte Zeiträume:",
+        "metering.none": "  keine",
+        "metering.off": "  in den Einstellungen abgeschaltet",
+        "metering.span": "  {start} bis {end}  {what}",
+        "metering.since": "  ab {start}  {what}",
+        "metering.factor": "Faktor {factor}",
+        "metering.lasting": "Faktor {factor}, dauerhaft",
+        "metering.ignore": "Meldung abgestellt",
+        "metering.replaces": "  Eigene Einträge mit Ende gelten in ihren Stunden anstelle dieser Aktionen.",
+        "metering.state.counted": "in die Prognose eingerechnet",
+        "metering.state.running": "läuft, vor dem Ende nicht eingerechnet",
+        "metering.state.dearer": "ein Prozent brachte weniger, nicht eingerechnet",
+        "metering.state.own": "neben deinem Eintrag, nicht eingerechnet",
+        "metering.state.listed": "von den angekündigten Aktionen abgedeckt",
+        "metering.muted": "Meldung abgestellt",
+        "metering.unreadable": "  metering.json im Datenordner ist nicht lesbar, kein eigener Eintrag gilt (tokentempo doctor).",
+        "metering.added": "Gespeichert:",
+        "metering.removed": "Entfernt:",
+        "metering.later": "Die Suche nach Zeiträumen berücksichtigt das mit dem nächsten Sammeln.",
+        "metering.refused.time": "Nichts geändert: Zeit nicht lesbar oder außerhalb von 2000 bis 2099. Form: 2027-02-03T14:00, wahlweise mit +01:00.",
+        "metering.refused.factor": "Nichts geändert: Der Faktor muss zwischen 0,05 und 20 liegen.",
+        "metering.refused.no_factor": "Nichts geändert: Es fehlt --factor (oder --ignore mit --to).",
+        "metering.refused.order": "Nichts geändert: Das Ende muss nach dem Beginn liegen.",
+        "metering.refused.overlap": "Nichts geändert: Der Zeitraum überschneidet sich mit einem vorhandenen Eintrag mit Ende.",
+        "metering.refused.same_start": "Nichts geändert: Mit diesem Beginn gibt es schon einen Eintrag. Zuerst entfernen: tokentempo metering remove --from …",
+        "metering.refused.together": "Nichts geändert: Die dauerhaften Einträge ergäben zusammen einen Faktor außerhalb von 0,05 bis 20.",
+        "metering.refused.ignore_open": "Nichts geändert: --ignore braucht ein Ende (--to).",
+        "metering.refused.ignore_factor": "Nichts geändert: --ignore und --factor schließen sich aus.",
+        "metering.refused.not_found": "Nichts geändert: Es gibt keinen Eintrag mit diesem Beginn.",
+        "metering.refused.damaged": "Nichts geändert: metering.json im Datenordner ist nicht lesbar und wird nicht überschrieben. Datei berichtigen oder wegräumen.",
+        "metering.refused.busy": "Nichts geändert: Ein anderer Aufruf ändert gerade die Einträge. Später noch einmal versuchen.",
+        "metering.failed": "Die Einträge ließen sich nicht schreiben: {error}",
+        "doctor.name.metering": "Eigene Einträge",
+        "doctor.metering.ok": "Eigene Einträge sind lesbar oder nicht vorhanden.",
+        "doctor.metering.invalid": "metering.json ist nicht lesbar, kein eigener Eintrag gilt.",
+        "doctor.metering.invalid.fix": "Die Datei metering.json im Datenordner berichtigen oder wegräumen, dann die Einträge mit tokentempo metering add neu anlegen.",
+        "doctor.name.config": "Einstellungen",
+        "doctor.config.ok": "An config.json ist nichts zu beanstanden, oder es gibt keine.",
+        "doctor.config.damaged": "config.json ist nicht lesbar (Zeile {line}, Spalte {column}): Es gelten die Vorgaben, Namen werden nicht gespeichert.",
+        "doctor.config.damaged.fix": "Die Stelle in config.json im Datenordner berichtigen; bis dahin lehnt tokentempo config Änderungen ab.",
+        "doctor.config.no_object": "config.json ist leer oder enthält kein JSON-Objekt: Es gelten die Vorgaben, Namen werden nicht gespeichert.",
+        "doctor.config.no_object.fix": "config.json im Datenordner berichtigen oder wegräumen, dann gelten die Vorgaben.",
+        "doctor.config.invalid": "config.json: der Wert von {keys} ist nicht verwendbar, es gilt die Vorgabe{note}.",
+        "doctor.config.invalid.many": "config.json: die Werte von {keys} sind nicht verwendbar, es gelten die Vorgaben{note}.",
+        "doctor.config.invalid.fix": "Neu setzen mit tokentempo config KEY VALUE oder config.json im Datenordner berichtigen.",
+        "doctor.config.names_off": " (collect_names zählt als aus)",
+        "doctor.config.typo": "config.json: unbekannte Einstellung {keys}, sie wirkt nicht.",
+        "doctor.config.typo.many": "config.json: unbekannte Einstellungen {keys}, sie wirken nicht.",
+        "doctor.config.typo.pair": "{name} (gemeint: {meant}?)",
+        "doctor.config.typo.fix": "Den Namen in config.json im Datenordner berichtigen.",
+        "doctor.config.more": "und {count} weitere",
+        "config.refused.damaged": "config.json ist nicht lesbar (Zeile {line}, Spalte {column}), nichts wurde geändert. Näheres: tokentempo doctor",
+        "config.refused.no_object": "config.json ist leer oder kein JSON-Objekt, nichts wurde geändert. Näheres: tokentempo doctor",
+        "config.refused.unreadable": "config.json ist nicht lesbar, nichts wurde geändert. Näheres: tokentempo doctor",
+        "setup.names": "Namen von Projekten und Branches werden bis zu 400 Tage gespeichert. Abschalten: tokentempo config collect_names off",
+        "forget.ok": "Gespeicherte Namen gelöscht, die Zahlen bleiben. Die Kosten zeigen weiter Namen aus den Logs von Claude Code. Namen stehen auch in guard-log.jsonl (Agentenrollen) und in Sicherungen wie Time Machine.",
+        "forget.none": "Es gibt noch keinen Verlauf, also auch keine gespeicherten Namen.",
+        "forget.names_on": "Nichts geändert: Namen werden noch gesammelt und kämen zurück. Zuerst abschalten: tokentempo config collect_names off",
+        "forget.busy": "Nichts geändert: Gerade werden die Logs gelesen. Später noch einmal versuchen.",
+        "forget.copy_failed": "Die Namen sind aus dem Verlauf gelöscht, aber seine Kopie ließ sich nicht neu schreiben: {error}. Die alte Kopie wurde gelöscht.",
+        "forget.damaged_kept": "Namen gelöscht, außer in history-damaged.sqlite3 im Datenordner: Nur diese Datei enthält noch die Prozentwerte von vor dem Neubeginn. Werte bei Bedarf retten (sqlite3 history-damaged.sqlite3 .recover), dann die Datei löschen und den Befehl erneut ausführen.",
+        "forget.failed": "Die Namen ließen sich nicht vollständig löschen: {error}. Den Befehl erneut ausführen.",
         "doctor.name.install": "Installationsvermerk",
         "doctor.install.ok": "install.json vorhanden (Herkunft: {origin}, gestarteter Kern: {core}).",
+        "doctor.name.config_dir": "Ordner von Claude Code",
+        "doctor.config_dir.ok": "Gelesen wird aus {path}.",
+        "doctor.config_dir.unreachable": "Der von setup gemerkte Ordner {path} ist nicht erreichbar, der Verbrauch je Stunde steht still.",
+        "doctor.config_dir.unreachable.fix": "Den Ordner wieder verfügbar machen (Laufwerk anschließen, Zugriff erlauben) oder CLAUDE_CONFIG_DIR auf den richtigen Ordner setzen und tokentempo setup ausführen.",
+        "doctor.config_dir.differs": "Diese Sitzung nutzt {variable}, gelesen wird aus dem gemerkten Ordner {path}.",
+        "doctor.config_dir.differs.fix": "Soll der Ordner dieser Sitzung zählen, tokentempo setup von hier ausführen.",
+        "doctor.config_dir.unrecorded": "CLAUDE_CONFIG_DIR ist {variable}, setup hat sich keinen Ordner gemerkt: App und Collector sehen ihn nicht.",
+        "doctor.config_dir.unrecorded.fix": "Soll dieser Ordner zählen, tokentempo setup von hier ausführen.",
+        "bootstrap.unreachable": "Der von setup gemerkte Ordner {path} ist nicht erreichbar, es wurde nichts gelesen. Den Ordner wieder verfügbar machen oder CLAUDE_CONFIG_DIR setzen und tokentempo setup ausführen.",
         "doctor.install.missing": "Keine install.json: die Installation stammt aus der Zeit vor tokentempo setup.",
         "doctor.install.missing.fix": "Einmal tokentempo setup (oder ./install.sh im Klon) ausführen, das schreibt die Datei.",
         "doctor.install.wrapper_missing": "Der Wrapper {wrapper} fehlt oder ist nicht ausführbar: Die Statusline zeigt nichts.",
@@ -428,8 +522,100 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "doctor.retention.missing.fix": "Add \"cleanupPeriodDays\": {needed} or more to ~/.claude/settings.json. Logs already deleted do not come back; the value only acts from now on.",
         "doctor.retention.short": "cleanupPeriodDays is {days} days: the cold start sees only about {weeks} of the {history} weeks.",
         "doctor.retention.short.fix": "Add \"cleanupPeriodDays\": {needed} or more to ~/.claude/settings.json. Logs already deleted do not come back; the value only acts from now on.",
+        "doctor.name.history": "Usage per hour",
+        "doctor.history.ok": "The usage per hour is current.",
+        "doctor.history.damaged": "The file history.sqlite3 is damaged. Measured percentages can be lost because of it.",
+        "doctor.history.damaged.fix": "The next run of the collector (tokentempo collect) restores the history from the copy. Without a usable copy it starts anew.",
+        "doctor.history.restored": "The history was restored from the copy ({when}).",
+        "doctor.history.restored.fix": "{file}If this happens again, check the disk.",
+        "doctor.history.restored.file": "The broken file is history-damaged.sqlite3 in the data folder.",
+        "doctor.history.restarted": "The history started anew ({when}): there was no usable copy, earlier percentages are missing.",
+        "doctor.history.restarted.fix": "{file}If this happens again, check the disk.",
+        "doctor.history.restarted.file": "The broken file is history-damaged.sqlite3 in the data folder. sqlite3 history-damaged.sqlite3 .recover can often still save its values.",
+        "doctor.history.no_copy": "There is no copy of the history that is less than a day old.",
+        "doctor.history.no_copy.fix": "The next run of the collector makes one. Otherwise the cause is in logs/collector.log in the data folder.",
+        "doctor.history.missing": "The hourly values from the session logs are not there yet.",
+        "doctor.history.missing.fix": "Shortly after the installation the first run is still working in the background. Otherwise run tokentempo bootstrap.",
+        "doctor.history.stale": "The hourly values from the session logs are more than a day old.",
+        "doctor.history.stale.fix": "Run tokentempo bootstrap and check with launchctl that the collector runs (docs/installation.md).",
+        "doctor.history.failed": "Keeping the usage per hour failed at the last try.",
+        "doctor.history.failed.fix": "The cause is in collector.json (bootstrap_error) or logs/collector.log in the data folder. The next successful run removes this note.",
+        "metering.intro": "Factor: how much usage counts against normal (0.5: half). Times are local.",
+        "metering.announced": "Announced periods:",
+        "metering.own": "Your entries (metering.json):",
+        "metering.detected": "Detected periods:",
+        "metering.none": "  none",
+        "metering.off": "  switched off in the settings",
+        "metering.span": "  {start} to {end}  {what}",
+        "metering.since": "  from {start}  {what}",
+        "metering.factor": "factor {factor}",
+        "metering.lasting": "factor {factor}, lasting",
+        "metering.ignore": "report switched off",
+        "metering.replaces": "  Your entries with an end count instead of these periods in their hours.",
+        "metering.state.counted": "counted in the forecast",
+        "metering.state.running": "running, not counted before it ends",
+        "metering.state.dearer": "a percent brought less, not counted",
+        "metering.state.own": "next to your entry, not counted",
+        "metering.state.listed": "covered by the announced periods",
+        "metering.muted": "report switched off",
+        "metering.unreadable": "  metering.json in the data folder cannot be read, no entry of yours counts (tokentempo doctor).",
+        "metering.added": "Saved:",
+        "metering.removed": "Removed:",
+        "metering.later": "The search for detected periods takes it into account with the next collection.",
+        "metering.refused.time": "Nothing was changed: time not readable or outside 2000 to 2099. Form: 2027-02-03T14:00, optionally with +01:00.",
+        "metering.refused.factor": "Nothing was changed: the factor must be between 0.05 and 20.",
+        "metering.refused.no_factor": "Nothing was changed: --factor is missing (or --ignore with --to).",
+        "metering.refused.order": "Nothing was changed: the end must be after the start.",
+        "metering.refused.overlap": "Nothing was changed: the period overlaps an entry with an end.",
+        "metering.refused.same_start": "Nothing was changed: there is an entry with this start already. Remove it first: tokentempo metering remove --from …",
+        "metering.refused.together": "Nothing was changed: the lasting entries together would give a factor outside 0.05 to 20.",
+        "metering.refused.ignore_open": "Nothing was changed: --ignore needs an end (--to).",
+        "metering.refused.ignore_factor": "Nothing was changed: --ignore and --factor exclude each other.",
+        "metering.refused.not_found": "Nothing was changed: there is no entry with this start.",
+        "metering.refused.damaged": "Nothing was changed: metering.json in the data folder cannot be read and is not overwritten. Correct or move the file.",
+        "metering.refused.busy": "Nothing was changed: another call is changing the entries. Try again later.",
+        "metering.failed": "The entries could not be written: {error}",
+        "doctor.name.metering": "Own entries",
+        "doctor.metering.ok": "Your own entries are readable or there are none.",
+        "doctor.metering.invalid": "metering.json cannot be read, no entry of yours counts.",
+        "doctor.metering.invalid.fix": "Correct or move metering.json in the data folder, then add the entries again with tokentempo metering add.",
+        "doctor.name.config": "Settings",
+        "doctor.config.ok": "Nothing wrong with config.json, or there is none.",
+        "doctor.config.damaged": "config.json cannot be read (line {line}, column {column}): the defaults apply, no names are stored.",
+        "doctor.config.damaged.fix": "Correct that place in config.json in the data folder; until then tokentempo config refuses changes.",
+        "doctor.config.no_object": "config.json is empty or holds no JSON object: the defaults apply, no names are stored.",
+        "doctor.config.no_object.fix": "Correct config.json in the data folder or move it away, then the defaults apply.",
+        "doctor.config.invalid": "config.json: the value of {keys} cannot be used, the default applies{note}.",
+        "doctor.config.invalid.many": "config.json: the values of {keys} cannot be used, the defaults apply{note}.",
+        "doctor.config.invalid.fix": "Set it again with tokentempo config KEY VALUE, or correct config.json in the data folder.",
+        "doctor.config.names_off": " (collect_names counts as off)",
+        "doctor.config.typo": "config.json: unknown setting {keys}, it has no effect.",
+        "doctor.config.typo.many": "config.json: unknown settings {keys}, they have no effect.",
+        "doctor.config.typo.pair": "{name} (meant: {meant}?)",
+        "doctor.config.typo.fix": "Correct the name in config.json in the data folder.",
+        "doctor.config.more": "and {count} more",
+        "config.refused.damaged": "config.json cannot be read (line {line}, column {column}), nothing was changed. See tokentempo doctor",
+        "config.refused.no_object": "config.json is empty or holds no JSON object, nothing was changed. See tokentempo doctor",
+        "config.refused.unreadable": "config.json cannot be read, nothing was changed. See tokentempo doctor",
+        "setup.names": "Names of projects and branches are stored for up to 400 days. To switch this off: tokentempo config collect_names off",
+        "forget.ok": "Stored names removed, the numbers stay. The costs still show names from the logs of Claude Code. Names also remain in guard-log.jsonl (agent roles) and in backups such as Time Machine.",
+        "forget.none": "There is no history yet, so no names are stored.",
+        "forget.names_on": "Nothing was changed: names are still collected and would come back. Switch that off first: tokentempo config collect_names off",
+        "forget.busy": "Nothing was changed: the logs are being read right now. Try again later.",
+        "forget.copy_failed": "The names are removed from the history, but its copy could not be written again: {error}. The old copy was deleted.",
+        "forget.damaged_kept": "Names removed, except in history-damaged.sqlite3 in the data folder: only this file still holds the percentages from before the restart. Save them if you need them (sqlite3 history-damaged.sqlite3 .recover), then delete the file and run the command again.",
+        "forget.failed": "The names could not be removed completely: {error}. Run the command again.",
         "doctor.name.install": "Install record",
         "doctor.install.ok": "install.json found (origin: {origin}, core started: {core}).",
+        "doctor.name.config_dir": "Claude Code folder",
+        "doctor.config_dir.ok": "Read from {path}.",
+        "doctor.config_dir.unreachable": "The folder {path} that setup noted cannot be reached, the usage per hour stands still.",
+        "doctor.config_dir.unreachable.fix": "Make the folder available again (connect the drive, allow the access), or set CLAUDE_CONFIG_DIR to the right folder and run tokentempo setup.",
+        "doctor.config_dir.differs": "This session uses {variable}, what is read comes from the noted folder {path}.",
+        "doctor.config_dir.differs.fix": "If the folder of this session is the one that counts, run tokentempo setup from here.",
+        "doctor.config_dir.unrecorded": "CLAUDE_CONFIG_DIR is {variable} and setup noted no folder: the app and the collector do not see it.",
+        "doctor.config_dir.unrecorded.fix": "If this folder is the one that counts, run tokentempo setup from here.",
+        "bootstrap.unreachable": "The folder {path} that setup noted cannot be reached, nothing was read. Make it available again, or set CLAUDE_CONFIG_DIR and run tokentempo setup.",
         "doctor.install.missing": "No install.json: this install predates tokentempo setup.",
         "doctor.install.missing.fix": "Run tokentempo setup (or ./install.sh in the clone) once; it writes the file.",
         "doctor.install.wrapper_missing": "The wrapper {wrapper} is missing or not executable: the statusline shows nothing.",
@@ -511,18 +697,42 @@ STRINGS: Dict[str, Dict[str, str]] = {
 STATUS_SYMBOLS = {"room": "↗", "onpace": "→", "ease": "↘", "limited": "■", "early": "…", "none": "?"}
 
 
+SYSTEM_LANGUAGE_KEY = "AppleLanguages"
+
+
+def _system_languages() -> List[str]:
+    """The languages the system is set to, the preferred one first; empty if they cannot be told.
+
+    The preference file is read directly because `defaults` is a process of its own, which hangs
+    under load and then changes the language of the output. Apple does not promise where the file
+    lies, so `defaults` stays as the fallback.
+    """
+    try:
+        import plistlib  # late: only `auto` needs it, and this module is loaded by every command
+        with open(Path.home() / "Library" / "Preferences" / ".GlobalPreferences.plist", "rb") as handle:
+            value = plistlib.load(handle)[SYSTEM_LANGUAGE_KEY]
+        if isinstance(value, list):
+            languages = [entry for entry in value if isinstance(entry, str) and entry]
+            if languages:
+                return languages
+    except Exception:  # a damaged file raises many types (InvalidFileException, ExpatError, ...)
+        pass
+    try:
+        result = subprocess.run(["defaults", "read", "-g", SYSTEM_LANGUAGE_KEY],
+                                capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    # A list in brackets, one entry per line, in quotes only where the entry is not a plain word.
+    entries = (entry.strip().strip('"') for entry in result.stdout.strip().strip("()").split(","))
+    return [entry for entry in entries if entry]
+
+
 def detect_language(preference: str = "auto") -> str:
     if preference in STRINGS:
         return preference
-    candidates = [os.environ.get("LC_ALL", ""), os.environ.get("LANG", "")]
-    try:
-        result = subprocess.run(["defaults", "read", "-g", "AppleLocale"],
-                                capture_output=True, text=True, timeout=2, check=False)
-        candidates.insert(0, result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    candidates = _system_languages() + [os.environ.get("LC_ALL", ""), os.environ.get("LANG", "")]
     for value in candidates:
-        code = value[:2].lower()
+        code = re.split(r"[-_.@]", value, maxsplit=1)[0].lower()  # "den-CA" is not German
         if code in STRINGS:
             return code
     return "en"

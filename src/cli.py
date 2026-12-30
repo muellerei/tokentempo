@@ -4,9 +4,13 @@
 Subcommands:
   statusline        read Claude Code statusline JSON from stdin, print status text
   collect [--force] run one background collector cycle (launchd)
+  collect --forget-names  remove the stored names from the usage per hour
   json              print all data as JSON (desktop app)
-  bootstrap         rebuild a start history from Claude Code session logs
+  bootstrap         read the Claude Code session logs now and write the hourly history
   config KEY VALUE  change a setting
+  metering          announced periods, your own entries and detected periods
+  metering add --from T [--to T] (--factor F | --ignore)   say yourself how usage counted
+  metering remove --from T                                  remove your entry that begins then
   budget --json     print the budget state for agents (budget.json, schema in docs/cli.md)
   budget --reserve N | --reserve-like BRANCH   week factor after using N % of the weekly limit
   costs [--json]    token costs per feature (branch) and per agent role
@@ -81,14 +85,38 @@ def main(argv: "list[str] | None" = None) -> int:
 
     command("statusline", "Read Claude Code statusline JSON from stdin, record it, print the statusline text.")
     collect = command("collect", "Run one background collector cycle (started by launchd).")
-    collect.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
+    collect_mode = collect.add_mutually_exclusive_group()
+    collect_mode.add_argument("--force", action="store_true", help="ignore the backoff and poll now")
+    collect_mode.add_argument("--forget-names", action="store_true",
+                              help="instead of a cycle: remove the stored names of projects, branches and so on from "
+                                   "the usage per hour, the numbers stay (needs config collect_names off)")
     json_cmd = command("json", "Print all data as JSON (used by the desktop app).")
     json_cmd.add_argument("--no-costs", action="store_true", help="skip the cost reports (\"costs\" and \"costs_previous\" are null)")
-    boot = command("bootstrap", "Rebuild a start history from the Claude Code session logs.")
-    boot.add_argument("--force", action="store_true", help="rebuild even if a history exists")
+    boot = command("bootstrap", "Read the Claude Code session logs now, however far behind, and write the hourly "
+                                "history of the forecast (the collector does this once an hour).")
+    boot.add_argument("--force", action="store_true", help="read all logs again, not only what is new; no hour shrinks")
     config = command("config", "Change a setting in config.json (see docs/settings.md).")
     config.add_argument("key", help="setting name")
     config.add_argument("value", help="new value; lists comma separated, 'none' empties them")
+    meter = command("metering", "Show the announced periods, your own entries and the detected periods, or change "
+                                "your entries (see docs/forecast.md). Worth it after a switch to a smaller plan: "
+                                "with a quarter of the old limit the forecast of that week was 12 points off "
+                                "instead of 28. After a switch to a larger plan an entry helps in the first week only.")
+    actions = meter.add_subparsers(dest="action", metavar="ACTION")
+    add = actions.add_parser("add", help="add an entry of your own", description=(
+        "Add an entry. With --to it counts in its hours instead of the announced periods; without, it is a lasting "
+        "change (limit, plan) and counts on top. Times are local unless they name an offset "
+        "(2027-02-03T14:00 or 2027-02-03T14:00+01:00) and are rounded to the full hour."))
+    add.add_argument("--from", dest="start", required=True, metavar="TIME", help="start of the entry")
+    add.add_argument("--to", dest="end", default=None, metavar="TIME", help="end; without it the change lasts")
+    add.add_argument("--factor", default=None, metavar="F",
+                     help="how much usage counts against before, 0.05 to 20 (4: four times as much, as with a "
+                          "quarter of the old limit; 1: an announced period did not apply)")
+    add.add_argument("--ignore", action="store_true",
+                     help="only switch off the report of detected periods from --from to --to; the forecast stays")
+    remove = actions.add_parser("remove", help="remove an entry of your own",
+                                description="Remove your entry that begins at TIME.")
+    remove.add_argument("--from", dest="start", required=True, metavar="TIME", help="start of the entry")
     budget = command("budget", "Print the budget state for agents (budget.json, schema in docs/cli.md). "
                                "With --reserve or --reserve-like: the week factor after a planned consumption.")
     budget.add_argument("--json", action="store_true",
@@ -133,7 +161,8 @@ def main(argv: "list[str] | None" = None) -> int:
                                   "if another blend exponent fits better, and the share of use in jumps.")
     bench.add_argument("--json", action="store_true", help="JSON output instead of the table")
     doctor = command("doctor", "Check the setup: hook for Agent, permission, MCP server, guard switch, budget.json, "
-                               "statusline, skill link, guard log. Read only; exit 1 on an error, 0 on ok or warnings.")
+                               "statusline, skill link, guard log, log retention, usage per hour, own entries, config.json, "
+                               "install record, Claude Code folder. Read only; exit 1 on an error, 0 on ok or warnings.")
     doctor.add_argument("--json", action="store_true", help="JSON output instead of the table")
     setup = command("setup", "Install tokentempo for this user: copy of the core, wrapper, install record, "
                              "collector (launchd) and statusline; the switches --guard, --mcp and --skill-link add "
@@ -164,13 +193,27 @@ def main(argv: "list[str] | None" = None) -> int:
     if args.command == "statusline":
         print(app.handle_statusline(sys.stdin.read()))
     elif args.command == "collect":
+        if args.forget_names:
+            code, text = app.forget_names()
+            print(text)
+            return code
         print(app.collect(force=args.force))
     elif args.command == "bootstrap":
-        print(app.bootstrap(force=args.force))
+        outcome = app.bootstrap(force=args.force)
+        print(app.unreachable_text() if outcome == "unreachable" else outcome)
+        return 1 if outcome == "failed" else 0
     elif args.command == "json":
         print(app.export_json(costs=not args.no_costs))
     elif args.command == "config":
         print(app.set_config(args.key, args.value))
+    elif args.command == "metering":
+        if args.action is None:
+            print(app.metering_text())
+            return 0
+        code, text = (app.metering_add(args.start, args.end, args.factor, args.ignore) if args.action == "add"
+                      else app.metering_remove(args.start))
+        print(text)
+        return code
     elif args.command == "budget":
         if args.reserve is None and args.reserve_like is None:
             if args.project is not None or args.days is not None:

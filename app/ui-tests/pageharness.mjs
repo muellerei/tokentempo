@@ -13,12 +13,13 @@ const pageScript = html.match(/<script>\s*\n(\(\(\) => \{[\s\S]*?)<\/script>/)[1
 
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
 
-function element(id) {
+function element(id, log) {
   const el = {
     id, innerHTML: "", textContent: "", hidden: false, open: false, title: "", className: "", children: [],
     onclick: null, onchange: null, style: {},
     replaceChildren(...nodes) { el.children = nodes; }, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, appendChild() {}, addEventListener() {},
     showModal() { el.open = true; }, close() { el.open = false; },
+    focus() { if (log) log.focused = id; },
   };
   return el;
 }
@@ -31,14 +32,16 @@ const canvas = () => ({
 
 // `data` is what `tokentempo json` prints (or a function returning it); `options.installed`
 // false plays a Mac without the core; `options.trayAccepts` is what tray.set answers (default true); `options.stored` is the localStorage content;
+// The writes of the page are in `log.stored`, so a second run with it plays a restart;
 // `options.appVersion` and `options.appVersionFails` play the version the app reports about itself;
+// `options.hold` (args => promise) delays the answer of a `json` call for as long as the test likes;
 // `options.notifyState` (value or function) is what macOS says about notifications (default "allowed"),
 // `options.notifyStateFails` and `options.notifyFails` play a shell that cannot read it or cannot send.
 export async function runPage(data, options = {}) {
-  const log = { calls: [], order: [], windowCalls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [] };
+  const log = { calls: [], order: [], windowCalls: [], trays: [], notifications: [], menus: [], badges: [], reloads: 0, warnings: [], stored: { ...(options.stored ?? {}) } };
   const elements = {};
   const form = element("form");
-  const get = id => (elements[id] ??= element(id));
+  const get = id => (elements[id] ??= element(id, log));
   get("sample-data").textContent = sampleText;
   get("settingsDlg").querySelector = sel => (sel === "form" ? form : null);
   const documentElement = { lang: "" };
@@ -53,7 +56,10 @@ export async function runPage(data, options = {}) {
       if (args[0] === "json") {
         const d = structuredClone(typeof data === "function" ? data() : data);
         if (args.includes("--no-costs")) { d.costs = null; d.costs_previous = null; } // what the core prints with the option
-        return { code: 0, stdout: JSON.stringify(d), stderr: "" };
+        // The answer holds the data as of the call; `options.hold` decides when it arrives. A result object
+        // it resolves to replaces the answer, a rejection plays a failing shell.
+        const instead = await options.hold?.(args);
+        return instead ?? { code: 0, stdout: JSON.stringify(d), stderr: "" };
       }
       return { code: options.configCode ?? 0, stdout: "", stderr: options.configCode ? "invalid value" : "" };
     },
@@ -98,7 +104,7 @@ export async function runPage(data, options = {}) {
       getElementById: get, createElement: tag => (tag === "canvas" ? canvas() : element(tag)),
       addEventListener: listen("document"), visibilityState: "visible", hasFocus: () => true, documentElement,
     },
-    localStorage: { getItem: key => (options.stored ?? {})[key] ?? null, setItem: noop },
+    localStorage: { getItem: key => log.stored[key] ?? null, setItem: (key, value) => { log.stored[key] = String(value); } },
     location: { reload: () => { log.reloads += 1; } },
     console: { warn: (...a) => log.warnings.push(a), log: noop },
     setTimeout, Date, Math, JSON, Promise, Number, String, Object, Array, Error, isFinite,

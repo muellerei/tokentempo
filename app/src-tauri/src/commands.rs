@@ -1,4 +1,5 @@
-//! Thin Tauri commands: they only call modules without a Tauri dependency.
+//! Thin Tauri commands without logic of their own. The logic sits in modules without a Tauri dependency;
+//! `tray`, `window`, `system` and `appmenu` bind it to Tauri.
 
 use crate::core;
 use crate::{appmenu, autostart, notifications, system, tray, window};

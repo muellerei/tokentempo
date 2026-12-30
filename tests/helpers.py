@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +19,66 @@ WEEK = 7 * DAY
 # weight per response: 10 + 5 + 20 + 0.1 * 100 = 45
 USAGE = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 100}
 SECRET = "geheimer Auftragstext"
+
+
+DAMAGE_KINDS = ("garbage", "header", "truncated", "pages", "schema")
+
+
+def save_config(config) -> None:
+    """A config.json with every setting written out."""
+    from tokentempo import paths
+    from tokentempo.jsonio import write_json_atomic
+    write_json_atomic(paths.config_file(), config.to_dict())
+
+
+def fill_samples(path: Path) -> None:
+    """Enough measured values that the history has pages to damage."""
+    with closing(sqlite3.connect(str(path))) as conn, conn:
+        conn.executemany("INSERT INTO samples (observed_at, window, used_pct, resets_at, source) "
+                         "VALUES (?, 'seven_day', 1, 2, 'x')", [(i,) for i in range(2000)])
+
+
+def remember_claude_dir(value: object) -> None:
+    """Note Claude Code's folder in ``install.json`` of the data folder, as ``setup`` does."""
+    from tokentempo import paths
+    (paths.data_dir() / "install.json").write_text(json.dumps({"claude_config_dir": value}, default=str))
+
+
+def damage_history(path: Path, kind: str) -> None:
+    """Make the history unreadable, as a failing disk or an interrupted copy would."""
+    from tokentempo.store import Store
+    path.unlink(missing_ok=True)
+    Store(path).connect().close()
+    fill_samples(path)
+    damage_file(path, kind)
+
+
+def damage_file(path: Path, kind: str) -> None:
+    """Break an existing history in one of the ways of `DAMAGE_KINDS`."""
+    raw = path.read_bytes()
+    if kind == "garbage":
+        path.write_bytes(b"not a database " * 1000)
+    elif kind == "header":
+        path.write_bytes(b"\xff" * 100 + raw[100:])
+    elif kind == "truncated":
+        path.write_bytes(raw[:len(raw) // 2])
+    elif kind == "pages":
+        path.write_bytes(raw[:2 * 4096] + b"\xa5" * (len(raw) - 2 * 4096))
+    elif kind == "schema":
+        path.write_bytes(raw[:100] + b"\xa5" * (4096 - 100) + raw[4096:])
+    else:
+        raise ValueError(kind)
+
+
+@contextmanager
+def locked_history(path: Path):
+    """Another process holds the history: nobody else may read or write."""
+    with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            yield
+        finally:
+            conn.execute("ROLLBACK")
 
 
 def shaped_week(resets_at: int, end: float, power: float = 1.0):
@@ -70,22 +133,19 @@ class TempHomeTestCase(unittest.TestCase):
     """Runs each test with an isolated data directory."""
 
     def setUp(self) -> None:
+        # Undone as cleanups, last in first out: a test that replaces one of these names once more undoes its own
+        # replacement first. From `tearDown` ours would go first, and theirs would then put ours back for good.
         self._tmp = tempfile.TemporaryDirectory()
-        self._old = os.environ.get("TOKENTEMPO_HOME")
-        os.environ["TOKENTEMPO_HOME"] = self._tmp.name
-        # Never scan the real ~/.claude session logs (slow, machine dependent).
+        self.addCleanup(self._tmp.cleanup)
         from unittest import mock
-        self._no_real_logs = mock.patch("tokentempo.sessionlogs.log_roots", return_value=[])
-        self._no_real_logs.start()
-        # The shipped periods are dated; with them a result would depend on the day the tests run.
-        self._no_periods = mock.patch("tokentempo.metering.ANNOUNCED", ())
-        self._no_periods.start()
-
-    def tearDown(self) -> None:
-        self._no_periods.stop()
-        self._no_real_logs.stop()
-        if self._old is None:
-            os.environ.pop("TOKENTEMPO_HOME", None)
-        else:
-            os.environ["TOKENTEMPO_HOME"] = self._old
-        self._tmp.cleanup()
+        for patcher in (
+                mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": self._tmp.name}),
+                # Never scan the real ~/.claude session logs (slow, machine dependent).
+                mock.patch("tokentempo.sessionlogs.log_roots", return_value=[]),
+                # The shipped periods are dated; with them a result would depend on the day the tests run.
+                mock.patch("tokentempo.metering.ANNOUNCED", ()),
+                # Nor the real settings of Claude Code, which say how long the logs are kept.
+                mock.patch("tokentempo.usagehours._settings_file",
+                           return_value=Path(self._tmp.name) / "claude-settings.json")):
+            patcher.start()
+            self.addCleanup(patcher.stop)

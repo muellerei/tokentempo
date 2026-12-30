@@ -326,8 +326,8 @@ test("index.html: start() listens for the desktop event and refreshes only on th
 });
 
 test("index.html: the calls use argument lists", () => {
-  for (const call of ['core(withCosts ? ["json"] : ["json", "--no-costs"])', 'core(["collect", "--force"])',
-    'core(["config", "api_fallback", on ? "on" : "off"])']) {
+  for (const call of ['core(["json", "--no-costs"])', 'core(["json"])', 'core(["collect", "--force"])',
+    'core(["config", key, on ? "on" : "off"])', 'toggleCoreSwitch("api_fallback", t.checked)']) {
     assert.ok(html.includes(call), `${call} missing`);
   }
   assert.ok(html.includes("desktop.coreInstalled()"));

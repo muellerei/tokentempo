@@ -15,14 +15,14 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, WEEK, TempHomeTestCase, response, synthetic_week
+from helpers import DAY, WEEK, TempHomeTestCase, response, synthetic_week, save_config
 from test_costs import write_lines, write_meta
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import cli  # noqa: E402
 
 from tokentempo import app, mcp, paths  # noqa: E402
-from tokentempo.config import Config, save_config  # noqa: E402
+from tokentempo.config import Config  # noqa: E402
 from tokentempo.jsonio import write_json_atomic  # noqa: E402
 from tokentempo.model import Snapshot, Window  # noqa: E402
 from tokentempo.store import Store  # noqa: E402

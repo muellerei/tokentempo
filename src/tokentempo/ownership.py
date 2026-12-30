@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -82,6 +82,12 @@ class Layout:
 def layout(home: Optional[Path] = None) -> Layout:
     home = Path(home) if home is not None else Path.home()
     return Layout(home, paths.data_path(home), paths.claude_dir(home))
+
+
+def setup_layout(home: Optional[Path] = None) -> Layout:
+    """The places ``setup`` writes into: here the variable goes first, or the noted folder could never change."""
+    lay = layout(home)
+    return replace(lay, claude=paths.env_claude_dir() or lay.claude)
 
 
 # ---------------------------------------------------------------- the copy and the record

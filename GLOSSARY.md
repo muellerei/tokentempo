@@ -49,10 +49,21 @@ The folder `setup` takes the installed core from: the clone, or Homebrew's `opt/
 The command Claude Code runs after each answer. tokentempo registers itself there, receives the limits in its input, and may append a warning segment to the line.
 
 <a id="collector"></a>**collector**:
-The background run (`collect`, started by launchd) that fills the snapshot when the statusline is silent, rebuilds the rhythm from session logs, and runs the **benchmark** once a day. Its state is `collector.json`.
+The background run (`collect`, started by launchd) that fills the snapshot when the statusline is silent, runs the **benchmark** once a day, keeps the **usage per hour** and writes the hourly values of the **cold start** from it. Its state is `collector.json`.
 
 <a id="session-logs"></a>**session logs**:
-Claude Code's own transcript files. tokentempo reads only timestamps, token counts, model, branch, working directory and the subagent role, never message text.
+Claude Code's own transcript files. tokentempo reads only timestamps, token counts and metadata such as model, branch, working directory and the subagent role, never message text.
+
+<a id="usage-per-hour"></a>**usage per hour**:
+What the tokens of each hour were used for, kept from the session logs for 400 days in `history.sqlite3`: raw token sums and responses per folder, project, branch, model and further labels (table `usage_hours`). It is stored unweighted and not shown anywhere itself; `session_history.json` holds its weighted sum per hour.
+_Avoid_: hourly history, harvest (the run that fills it), session history (that is `session_history.json`)
+
+<a id="project"></a>**project**:
+In the usage per hour, the repository a working directory belongs to: the nearest folder upwards with `.git`, for a worktree its main repository, else the folder itself. The cost report still groups by working directory; its field `projects` in `json` groups by project and estimates for each its **points per project**.
+
+<a id="points-per-project"></a>**points per project**:
+The estimated share of the percentage points measured in a week that falls to one **project**, by its **weighted tokens** (`costs.projects[].points` in `json`). Always an estimate (`estimate`), none under 10 measured points.
+_Avoid_: project usage, cost in percent
 
 ## Forecast
 
@@ -128,15 +139,27 @@ A measured week that stood at 100 % from some hour to its end (`stop_idx`); afte
 _Avoid_: full week, capped week
 
 <a id="announced-period"></a>**announced period**:
-A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1. tokentempo ships the list and converts past weeks to the tariff of the running week; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
+A span of full hours, announced by Anthropic, in which usage counts with a factor against normal (0.5: half). The **tariff** of an hour is the factor of the period that holds it, else 1; a finished **detected period** in which a percent brought more counts as such a period too, in the hours the list leaves to it. tokentempo ships the list and converts past weeks to the tariff of the running week; an **own entry** changes it; the setting `announced_periods` switches all of them off. A period that touches the running week is `upcoming`, `running` or `ended` (its **phase** in `metering`).
 _Avoid_: promotion, discount window
+
+<a id="own-entry"></a>**own entry**:
+A period the user entered with `metering add` (`metering.json`). With an end it counts in its hours instead of the **announced period**s. Without one it is a **lasting change** (limit, plan) that multiplies the tariff from its start on. One that only ignores switches the report of **detected period**s off and leaves the tariff as it is.
+_Avoid_: override, manual promotion
+
+<a id="detected-period"></a>**detected period**:
+A span of full hours, found in your own data, in which one percent of the week limit brought more or fewer tokens than in the rest of the last ten weeks. Its factor is the percent per token inside against outside (below 1: a percent brought more). It is `running` or finished. Unlike an **announced period** it states no cause. Once finished, one in which a percent brought more is converted like an announced period; a running or a dearer one never is.
+_Avoid_: promotion, anomaly, discount
+
+<a id="tokens-per-point"></a>**tokens per point**:
+How many million weighted tokens of Claude Code one percentage point of the week limit brought: the sum of the tokens divided by the sum of the points over the same hours. Higher means more work for the same limit. Without the model weight of the search for detected periods.
+_Avoid_: price per percent, exchange rate
 
 <a id="k"></a>**k**:
 The percent of the limit one unit of session-log activity costs at the normal rate, taken from measured hours of finished weeks (converted around an **announced period**). It turns log activity into percent for log weeks and for the typical level.
 _Avoid_: calibration factor, scale
 
 <a id="cold-start"></a>**cold start**:
-The first rhythm and the **log weeks**, rebuilt from the session logs of the last 12 weeks (`bootstrap`) because no measured history exists yet. It runs at the first start and then at most daily until 5 fully observed weeks exist.
+The first rhythm and the **log weeks**, taken from the session logs because no measured history exists yet. They rest on the hourly values of the last 12 weeks, written from the **usage per hour** after every collection (`bootstrap` collects on demand); the first run reads the logs that still exist.
 _Avoid_: bootstrap (the command name only), initial fill
 
 <a id="confidence"></a>**confidence**:

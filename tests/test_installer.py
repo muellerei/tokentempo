@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import shlex
 import shutil
 import stat
 import subprocess
@@ -116,6 +117,11 @@ class InstallerTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        # setup remembers this variable, so the tests must not take it from the machine.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
         self.root = Path(self._tmp.name)
         self.home = self.root / "home"
         self.home.mkdir()
@@ -125,7 +131,6 @@ class InstallerTestCase(unittest.TestCase):
         self.runner.claude_json = self.home / ".claude.json"
         self.origin = self.make_origin(self.root / "clone")
         self.pythons = [self.make_python(self.root / "py1"), self.make_python(self.root / "py2")]
-        self.bootstrap_calls = 0
 
     # ---- fixtures
 
@@ -145,15 +150,9 @@ class InstallerTestCase(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
-    def fake_bootstrap(self) -> str:
-        self.bootstrap_calls += 1
-        (self.lay.data).mkdir(parents=True, exist_ok=True)
-        (self.lay.data / "session_history.json").write_text("{}")
-        return "rebuilt from 0 session files"
-
     def setup(self, **kw) -> installer.Result:
         args = dict(origin=self.origin, running_core=None, runner=self.runner, uid=os.getuid(), admin_gid=80,
-                    candidates=self.pythons, probe=lambda path: True, bootstrap=self.fake_bootstrap, now=1000.0)
+                    candidates=self.pythons, probe=lambda path: True, now=1000.0)
         args.update(kw)
         names = ("no_statusline", "core_only", "dry_run", "guard", "mcp", "skill_link", "replace_collector")
         args["options"] = installer.Options(**{name: args.pop(name) for name in names if name in args})
@@ -228,10 +227,30 @@ class SetupBasicsTest(InstallerTestCase):
         self.assertFalse((self.lay.claude / "skills").exists())
         self.assertFalse([c for c in self.runner.calls if c[0] == "claude"])
 
-    def test_history_is_built_once_and_launchctl_is_called(self) -> None:
-        self.setup()
-        self.assertEqual(self.bootstrap_calls, 1)
+    def history_line(self, result: installer.Result) -> installer.Line:
+        labels = [x.label for x in result.lines]
+        self.assertGreater(labels.index("history"), labels.index("collector"))
+        return [x for x in result.lines if x.label == "history"][0]
+
+    def test_setup_reads_no_logs_and_leaves_the_first_run_to_the_collector(self) -> None:
+        line = self.history_line(self.setup())
+        self.assertEqual(line.status, "skipped")
+        self.assertIn("background", line.text)
+        self.assertFalse((self.lay.data / "session_history.json").exists())
         self.assertEqual([c[1] for c in self.runner.writes()], ["bootstrap"])
+
+    def test_without_a_collector_the_history_names_the_command(self) -> None:
+        self.runner.bootstrap_rc = 5
+        line = self.history_line(self.setup())
+        self.assertEqual(line.status, "skipped")
+        self.assertIn("tokentempo bootstrap", line.text)
+        self.assertNotIn("background", line.text)
+
+    def test_an_existing_history_is_left_as_it_is(self) -> None:
+        self.lay.data.mkdir(parents=True)
+        (self.lay.data / "session_history.json").write_text("old")
+        self.assertEqual(self.history_line(self.setup()).status, "unchanged")
+        self.assertEqual((self.lay.data / "session_history.json").read_text(), "old")
 
     def test_a_failing_launchctl_bootstrap_is_a_warning_with_code_0(self) -> None:
         self.runner.bootstrap_rc = 5
@@ -248,7 +267,6 @@ class SetupBasicsTest(InstallerTestCase):
         self.assertTrue((self.lay.data / "install.json").is_file())
         self.assertTrue((self.lay.data / "bin/tokentempo").is_file())
         self.assertEqual(self.runner.calls, [])
-        self.assertEqual(self.bootstrap_calls, 0)
         self.assertFalse(self.lay.claude.exists())
         self.assertFalse((self.home / "Library/LaunchAgents").exists())
 
@@ -262,6 +280,7 @@ class SetupBasicsTest(InstallerTestCase):
 class IdempotencyTest(InstallerTestCase):
     def test_second_run_changes_nothing(self) -> None:
         self.setup()
+        (self.lay.data / "session_history.json").write_text("{}")  # the collector's first run
         before = snapshot(self.home)
         calls_before = len(self.runner.calls)
         result = self.setup(now=5000.0)
@@ -270,7 +289,6 @@ class IdempotencyTest(InstallerTestCase):
         steps = [x for x in result.lines if x.label and x.label not in ("python", "origin", "app")]
         self.assertEqual([x.status for x in steps], ["unchanged"] * len(steps), [x.text for x in result.lines])
         self.assertEqual([c for c in self.runner.calls[calls_before:] if c[1] != "print"], [])
-        self.assertEqual(self.bootstrap_calls, 1)
 
     def test_a_changed_file_in_the_origin_is_copied_without_a_new_version(self) -> None:
         self.setup()
@@ -403,7 +421,6 @@ class DryRunTest(InstallerTestCase):
         planned = self.setup(dry_run=True)
         self.assertEqual(list(self.home.rglob("*")), [])
         self.assertEqual(self.runner.writes(), [])
-        self.assertEqual(self.bootstrap_calls, 0)
         self.assertTrue(all(x.status.startswith("would") or x.status in ("ok", "", "skipped")
                             for x in planned.lines if x.label),
                         [x.text for x in planned.lines])
@@ -635,6 +652,18 @@ class StatuslineTest(InstallerTestCase):
         self.assertEqual(self.read_settings()["statusLine"]["command"], self.own_command())
         self.assertEqual((self.lay.claude / "settings.json.bak-tokentempo").read_text().count("other.sh"), 1)
 
+    def test_an_empty_config_is_not_filled_with_the_chained_command(self) -> None:
+        for content in ("", " \n", "[]", "{"):
+            with self.subTest(content):
+                self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
+                before = (self.lay.claude / "settings.json").read_bytes()
+                self.lay.data.mkdir(parents=True, exist_ok=True)
+                (self.lay.data / "config.json").write_text(content)
+                result = self.setup()
+                self.assertEqual(self.statuses(result)["statusline"], "failed")
+                self.assertEqual((self.lay.data / "config.json").read_text(), content)
+                self.assertEqual((self.lay.claude / "settings.json").read_bytes(), before)
+
     def test_writing_the_statusline_keeps_an_earlier_backup(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": "other.sh"}})
         backup = self.lay.claude / "settings.json.bak-tokentempo"
@@ -754,11 +783,9 @@ class StatuslineTest(InstallerTestCase):
     def test_takeover_after_a_first_run_interrupted_before_the_statusline(self) -> None:
         self.settings({"statusLine": {"type": "command", "command": self.own_command(), "padding": 0}})
 
-        def interrupted() -> str:
-            raise KeyboardInterrupt
-
-        with self.assertRaises(KeyboardInterrupt):
-            self.setup(bootstrap=interrupted)
+        with mock.patch.object(installer, "step_collector", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.setup()
         self.setup()
         self.assertEqual(self.record()["wrote"], {"statusline": self.own_command()})
         self.assertNotIn("statusline_pending", self.record())
@@ -1340,18 +1367,19 @@ class SyncFallbackCopyTest(HomebrewTestCase):
             with mock.patch.object(locking, "_acquire", side_effect=wait_on_old_lock):
                 collector = pool.submit(self.sync)
 
-                def bootstrap():
+                def during_setup(*args) -> list:
                     # Setup holds the new lock and has already written the new install record.
                     (self.cellar / module).write_text("X = 2\n")
                     resume.set()
                     self.assertEqual(collector.result(timeout=5), "busy")
                     self.assertEqual((self.lay.app / module).read_text(), "X = 1\n")
-                    return "checked"
+                    return [installer.Line("collector", "unchanged")]
 
                 try:
                     self.assertTrue(opened.wait(5))
                     self.assertEqual(self.teardown(purge=True).code, 0)
-                    self.assertEqual(self.setup_from_brew(bootstrap=bootstrap).code, 0)
+                    with mock.patch.object(installer, "step_collector", side_effect=during_setup):
+                        self.assertEqual(self.setup_from_brew().code, 0)
                 finally:
                     resume.set()
 
@@ -1460,6 +1488,7 @@ class AppBundleStepTest(HomebrewTestCase):
     def test_teardown_keeps_the_bundle_without_purge_and_removes_it_with_purge(self) -> None:
         self.make_bundle(self.cellar)
         self.bundle_step()
+        (self.lay.data / "history.sqlite3").write_text("x")  # the collector's first run
         self.teardown()
         self.assertTrue((self.home / "Applications/TokenTempo.app").exists())
         self.teardown(purge=True)
@@ -1973,6 +2002,344 @@ class AllSwitchesTest(InstallerTestCase):
         self.setup(core_only=True, guard=True, mcp=True, skill_link=True)
         self.assertFalse(self.mcp_calls("add"))
         self.assertFalse(os.path.lexists(self.link()))
+
+
+class CollectorPlistTest(InstallerTestCase):
+    """The folder reaches the collector through the install record, not through the plist."""
+
+    def test_the_plist_carries_no_environment(self) -> None:
+        log = str(self.lay.data / "logs" / "collector.log")
+        expected = plistlib.dumps({
+            "Label": LABEL, "ProgramArguments": [str(self.lay.wrapper), "collect"], "StartInterval": 900,
+            "RunAtLoad": True, "ProcessType": "Background", "LowPriorityIO": True,
+            "StandardOutPath": log, "StandardErrorPath": log})
+        for value in (None, "", str(self.root / "cc")):
+            with self.subTest(value=value):
+                if value is not None:
+                    os.environ["CLAUDE_CONFIG_DIR"] = value
+                self.assertEqual(installer.plist_bytes(self.lay), expected)
+
+
+class RememberedFolderTest(InstallerTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["HOME"] = str(self.home)
+        os.environ.pop("TOKENTEMPO_HOME", None)
+        self.cc = self.root / "cc"
+
+    def with_variable(self, folder: object, **kw) -> installer.Result:
+        os.environ["CLAUDE_CONFIG_DIR"] = str(folder)
+        try:
+            self.lay = installer.setup_layout(self.home)
+            return self.setup(**kw)
+        finally:
+            del os.environ["CLAUDE_CONFIG_DIR"]
+
+    def without_variable(self, **kw) -> installer.Result:
+        self.lay = installer.setup_layout(self.home)
+        return self.setup(**kw)
+
+    def test_setup_remembers_the_variable_as_an_absolute_path(self) -> None:
+        for value, expected in (("~/cc", self.home / "cc"), ("cc", Path.cwd() / "cc"), (self.cc, self.cc)):
+            with self.subTest(value=value):
+                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(value)}):
+                    self.lay = installer.setup_layout(self.home)
+                    self.setup(core_only=True)
+                self.assertEqual(self.record()["claude_config_dir"], str(expected))
+                self.assertNotIn("CLAUDE_CONFIG_DIR", self.lay.wrapper.read_text())
+
+    def test_without_the_variable_the_folder_stays(self) -> None:
+        self.with_variable(self.cc, guard=True)
+        for switches in ({}, {"core_only": True}, {"guard": True, "mcp": True, "skill_link": True}):
+            with self.subTest(switches=switches):
+                self.without_variable(**switches)
+                self.assertEqual(self.record()["claude_config_dir"], str(self.cc))
+
+    def test_without_the_variable_the_entries_go_into_the_remembered_folder(self) -> None:
+        self.with_variable(self.cc, core_only=True)
+        self.without_variable(guard=True, skill_link=True)
+        self.assertIn("statusLine", json.loads((self.cc / "settings.json").read_text()))
+        self.assertTrue((self.cc / "skills" / "tokentempo").is_symlink())
+        self.assertFalse((self.home / ".claude" / "settings.json").exists())
+
+    def test_the_variable_changes_the_folder(self) -> None:
+        self.with_variable(self.cc)
+        self.with_variable(self.home / ".claude")
+        self.assertEqual(self.record()["claude_config_dir"], str(self.home / ".claude"))
+        self.assertEqual(installer.layout(self.home).claude, self.home / ".claude")
+
+    def test_teardown_follows_the_remembered_folder(self) -> None:
+        self.with_variable(self.cc)
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "other")
+        self.lay = installer.layout(self.home)
+        self.assertEqual(self.lay.claude, self.cc)
+        self.teardown()
+        self.assertNotIn("statusLine", json.loads((self.cc / "settings.json").read_text()))
+
+    def test_claude_is_told_the_folder_the_entry_belongs_to(self) -> None:
+        self.with_variable(self.cc, core_only=True)
+        seen, claude = self.claude_by_variable()
+        self.without_variable(mcp=True, runner=claude)
+        self.lay = installer.layout(self.home)
+        self.teardown(runner=claude)
+        self.assertEqual({folder for verb, folder in seen if verb in ("add", "remove")}, {str(self.cc)})
+        self.assertEqual([verb for verb, _ in seen if verb in ("add", "remove")], ["add", "remove"])
+        self.assertNotIn("CLAUDE_CONFIG_DIR", os.environ)
+
+    def watched(self) -> "tuple[list, object]":
+        """The calls of ``claude mcp`` with the variable each of them saw."""
+        seen: list = []
+        runner = self.runner
+
+        def watching(cmd, timeout: float = 30.0):
+            if cmd[:2] == ["claude", "mcp"]:
+                seen.append((cmd[2], os.environ.get("CLAUDE_CONFIG_DIR")))
+            return runner(cmd, timeout)
+
+        return seen, watching
+
+    def test_claude_gets_no_variable_for_the_default_folder(self) -> None:
+        default = self.home / ".claude"
+        seen, watching = self.watched()
+        self.with_variable(default, mcp=True, runner=watching)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(default)}):
+            self.lay = installer.layout(self.home)
+            self.teardown(runner=watching)
+            self.assertEqual(os.environ["CLAUDE_CONFIG_DIR"], str(default))
+        self.assertEqual([entry for entry in seen if entry[0] in ("add", "remove")], [("add", None), ("remove", None)])
+
+    def hints(self, folder: Path) -> "list[str]":
+        """What ``setup`` and ``teardown`` say to run by hand while ``claude`` is not found."""
+        runner = self.runner
+
+        def missing(cmd, timeout: float = 30.0):
+            return (127, "") if cmd[0] == "claude" else runner(cmd, timeout)
+
+        added = self.with_variable(folder, mcp=True, runner=missing)
+        runner.claude_json = (folder if folder != self.home / ".claude" else self.home) / ".claude.json"
+        runner.claude_json.parent.mkdir(parents=True, exist_ok=True)
+        runner.claude_json.write_text(json.dumps({"mcpServers": {"tokentempo": {
+            "command": str(self.lay.wrapper), "args": ["mcp"]}}}))
+        record = self.record()
+        record["wrote"]["mcp"] = True
+        (self.lay.data / "install.json").write_text(json.dumps(record))
+        self.lay = installer.layout(self.home)
+        removed = self.teardown(runner=missing)
+        return [line.detail.split("run: ", 1)[1] for result in (added, removed) for line in result.lines
+                if line.label == "mcp"]
+
+    def test_the_commands_to_run_by_hand_name_another_folder(self) -> None:
+        folder = self.root / "it's here"
+        found = self.hints(folder)
+        self.assertEqual(len(found), 2)
+        for hint, verb in zip(found, ("add", "remove")):
+            self.assertEqual(shlex.split(hint)[:4], [f"CLAUDE_CONFIG_DIR={folder}", "claude", "mcp", verb])
+
+    def test_the_commands_to_run_by_hand_name_no_folder_for_the_default(self) -> None:
+        found = self.hints(self.home / ".claude")
+        self.assertEqual(len(found), 2)
+        for hint in found:
+            self.assertTrue(hint.startswith("claude mcp "), hint)
+
+    def test_the_command_against_a_foreign_entry_names_the_folder_too(self) -> None:
+        for folder, prefix in ((self.cc, f"CLAUDE_CONFIG_DIR={self.cc} "), (self.home / ".claude", "")):
+            with self.subTest(folder=folder):
+                lay = ownership.Layout(self.home, self.lay.data, folder)
+                with mock.patch.object(claude_config, "_mcp_entry", return_value={"command": "/elsewhere/tt"}):
+                    lines, _ = claude_config.step_mcp(lay, False, lambda command: (0, ""))
+                self.assertIn(f"instead run: {prefix}claude mcp remove --scope user tokentempo, then", lines[1].text)
+
+    def sessions_use_the_variable(self) -> Path:
+        """The default folder with the ``.claude.json`` Claude Code only creates there while the variable is set."""
+        default = self.home / ".claude"
+        default.mkdir(exist_ok=True)
+        (default / ".claude.json").write_text("{}")
+        self.runner.claude_json = default / ".claude.json"
+        return default
+
+    def test_claude_gets_the_variable_where_the_sessions_use_it_for_the_default_folder(self) -> None:
+        default = self.sessions_use_the_variable()
+        for value in (str(default), f"{default}/", "~/.claude"):
+            with self.subTest(value=value):
+                self.runner.calls.clear()
+                seen, watching = self.watched()
+                self.with_variable(value, mcp=True, runner=watching)
+                self.assertIn("tokentempo", self.servers())
+                again = self.with_variable(value, mcp=True, runner=watching)
+                self.assertEqual(self.statuses(again)["mcp"], "unchanged")
+                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": value}):
+                    self.lay = installer.layout(self.home)
+                    self.assertEqual(self.statuses(self.teardown(runner=watching))["mcp"], "ok")
+                    self.assertEqual(os.environ["CLAUDE_CONFIG_DIR"], value)
+                self.assertEqual([entry for entry in seen if entry[0] in ("add", "remove")],
+                                 [("add", str(default)), ("remove", str(default))])
+
+    def test_a_linked_default_folder_counts_the_same(self) -> None:
+        (self.root / "dotfiles").mkdir()
+        (self.home / ".claude").symlink_to(self.root / "dotfiles")
+        default = self.sessions_use_the_variable()
+        seen, watching = self.watched()
+        self.with_variable(default, mcp=True, runner=watching)
+        self.assertEqual([entry for entry in seen if entry[0] == "add"], [("add", str(default))])
+
+    def test_without_the_variable_the_file_in_the_default_folder_changes_nothing(self) -> None:
+        default = self.sessions_use_the_variable()
+        (default / ".claude.json").write_text(
+            json.dumps({"mcpServers": {"tokentempo": {"command": "/elsewhere/tt"}}}))
+        self.runner.claude_json = self.home / ".claude.json"
+        seen, watching = self.watched()
+        added = self.without_variable(mcp=True, runner=watching)
+        self.assertEqual(self.statuses(added)["mcp"], "ok")
+        self.assertEqual(self.statuses(self.without_variable(mcp=True, runner=watching))["mcp"], "unchanged")
+        self.teardown(runner=watching)
+        self.assertEqual([entry for entry in seen if entry[0] in ("add", "remove")], [("add", None), ("remove", None)])
+
+    def test_the_commands_to_run_by_hand_name_the_default_folder_the_sessions_use(self) -> None:
+        default = self.sessions_use_the_variable()
+
+        def missing(cmd, timeout: float = 30.0):
+            return (127, "") if cmd[0] == "claude" else self.runner(cmd, timeout)
+
+        added = self.with_variable(default, mcp=True, runner=missing)
+        self.runner.claude_json.write_text(json.dumps({"mcpServers": {"tokentempo": {
+            "command": str(self.lay.wrapper), "args": ["mcp"]}}}))
+        record = self.record()
+        record["wrote"]["mcp"] = True
+        (self.lay.data / "install.json").write_text(json.dumps(record))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(default)}):
+            self.lay = installer.layout(self.home)
+            removed = self.teardown(runner=missing)
+        hints = [line.detail.split("run: ", 1)[1] for result in (added, removed) for line in result.lines
+                 if line.label == "mcp"]
+        self.assertEqual([shlex.split(hint)[:4] for hint in hints],
+                         [[f"CLAUDE_CONFIG_DIR={default}", "claude", "mcp", verb] for verb in ("add", "remove")])
+
+    def claude_by_variable(self) -> "tuple[list, object]":
+        """A fake that picks its file by the variable and refuses to remove what is not in it, as ``claude`` does."""
+        seen: list = []
+
+        def run(cmd, timeout: float = 30.0):
+            if cmd[:2] != ["claude", "mcp"]:
+                return self.runner(cmd, timeout)
+            folder = os.environ.get("CLAUDE_CONFIG_DIR")
+            seen.append((cmd[2], folder))
+            self.runner.claude_json = Path(folder or self.home) / ".claude.json"
+            if cmd[2] == "remove" and "tokentempo" not in self.servers():
+                return 1, ""
+            return self.runner(cmd, timeout)
+
+        return seen, run
+
+    def entry_in(self, folder: Path) -> "object":
+        try:
+            return json.loads((folder / ".claude.json").read_text())["mcpServers"].get("tokentempo")
+        except (OSError, KeyError):
+            return None
+
+    def register(self, folder: Path, command: object) -> None:
+        folder.mkdir(exist_ok=True)
+        (folder / ".claude.json").write_text(
+            json.dumps({"mcpServers": {"tokentempo": {"command": str(command), "args": ["mcp"]}}}))
+
+    def folders_with_the_variable(self):
+        """Another folder and the default one the sessions use with the variable, each in a fresh case."""
+        for name in ("another folder", "default folder"):
+            with self.subTest(name):
+                for folder in (self.home, self.cc):
+                    (folder / ".claude.json").unlink(missing_ok=True)
+                yield self.cc if name == "another folder" else self.sessions_use_the_variable()
+
+    def installed_in_both(self, folder: Path, claude: object) -> None:
+        """``setup --mcp`` first without the variable, then with it."""
+        self.without_variable_recorded(mcp=True, runner=claude)
+        self.with_variable(folder, mcp=True, runner=claude)
+
+    def without_variable_recorded(self, **kw) -> installer.Result:
+        """A run without the variable and without a folder noted by an earlier one."""
+        self.lay = ownership.Layout(self.home, self.lay.data, self.home / ".claude")
+        (self.lay.data / "install.json").unlink(missing_ok=True)
+        return self.setup(**kw)
+
+    def test_setup_registers_where_the_sessions_look_although_the_home_has_the_entry(self) -> None:
+        for folder in self.folders_with_the_variable():
+            seen, claude = self.claude_by_variable()
+            self.without_variable_recorded(mcp=True, runner=claude)
+            added = self.with_variable(folder, mcp=True, runner=claude)
+            self.assertEqual(self.statuses(added)["mcp"], "ok")
+            self.assertEqual(seen, [("add", None), ("add", str(folder))])
+            self.assertEqual(self.entry_in(folder), self.entry_in(self.home))
+
+    def test_teardown_removes_our_entry_from_both_files(self) -> None:
+        for folder in self.folders_with_the_variable():
+            seen, claude = self.claude_by_variable()
+            self.installed_in_both(folder, claude)
+            seen.clear()
+            self.lay = installer.layout(self.home)
+            result = self.teardown(runner=claude)
+            self.assertEqual((result.code, self.statuses(result)["mcp"]), (0, "ok"))
+            self.assertEqual(seen, [("remove", None), ("remove", str(folder))])
+            self.assertEqual((self.entry_in(self.home), self.entry_in(folder)), (None, None))
+
+    def test_teardown_leaves_a_foreign_entry_in_either_file(self) -> None:
+        for foreign_at_home in (True, False):
+            for folder in self.folders_with_the_variable():
+                seen, claude = self.claude_by_variable()
+                self.installed_in_both(folder, claude)
+                seen.clear()
+                foreign, ours = (self.home, folder) if foreign_at_home else (folder, self.home)
+                self.register(foreign, "/elsewhere/tt")
+                self.lay = installer.layout(self.home)
+                result = self.teardown(runner=claude)
+                self.assertEqual((result.code, self.statuses(result)["mcp"]), (0, "ok"))
+                self.assertEqual(len(seen), 1)
+                self.assertIsNone(self.entry_in(ours))
+                self.assertEqual(self.entry_in(foreign)["command"], "/elsewhere/tt")
+
+    def test_one_failing_removal_is_failed_and_the_next_run_finishes(self) -> None:
+        for failing in (None, str(self.cc)):
+            with self.subTest(failing=failing):
+                seen, claude = self.claude_by_variable()
+                self.installed_in_both(self.cc, claude)
+
+                def refusing(cmd, timeout: float = 30.0):
+                    if cmd[:3] == ["claude", "mcp", "remove"] and os.environ.get("CLAUDE_CONFIG_DIR") == failing:
+                        return 1, ""
+                    return claude(cmd, timeout)
+
+                self.lay = installer.layout(self.home)
+                first = self.teardown(runner=refusing)
+                self.assertEqual((first.code, self.statuses(first)["mcp"]), (1, "failed"))
+                left = [folder for folder in (self.home, self.cc) if self.entry_in(folder)]
+                self.assertEqual(left, [self.home if failing is None else self.cc])
+                second = self.teardown(runner=claude)
+                self.assertEqual((second.code, self.statuses(second)["mcp"]), (0, "ok"))
+
+    def test_the_commands_to_run_by_hand_name_both_removals(self) -> None:
+        for folder in self.folders_with_the_variable():
+            _, claude = self.claude_by_variable()
+            self.installed_in_both(folder, claude)
+
+            def missing(cmd, timeout: float = 30.0):
+                return (127, "") if cmd[0] == "claude" else self.runner(cmd, timeout)
+
+            self.lay = installer.layout(self.home)
+            result = self.teardown(runner=missing)
+            self.assertEqual((result.code, self.statuses(result)["mcp"]), (0, "warning"))
+            detail = [line.detail for line in result.lines if line.label == "mcp"][0]
+            remove = "claude mcp remove --scope user tokentempo"
+            self.assertEqual(detail.split("run: ", 1)[1].split("; "),
+                             [f"env -u CLAUDE_CONFIG_DIR {remove}", f"CLAUDE_CONFIG_DIR={folder} {remove}"])
+
+    def test_two_names_of_one_file_are_removed_once(self) -> None:
+        _, claude = self.claude_by_variable()
+        self.without_variable_recorded(mcp=True, runner=claude)
+        self.cc.mkdir()
+        (self.cc / ".claude.json").symlink_to(self.home / ".claude.json")
+        seen, claude = self.claude_by_variable()
+        self.lay = ownership.Layout(self.home, self.lay.data, self.cc)
+        result = self.teardown(runner=claude)
+        self.assertEqual((result.code, self.statuses(result)["mcp"]), (0, "ok"))
+        self.assertEqual(seen, [("remove", None)])
 
 
 class ForeignCollectorTest(InstallerTestCase):

@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
-from . import __version__, benchmark, budget, costs, doctor as doctor_module, guardstats, metering, paths
-from .config import Config, load_config, parse_float, save_config
-from .forecast import MIN_WEEKS_STAGE3, WEEK_HOURS, completed_weeks, STATUS_EARLY, Forecast
-from .forecasts import (HISTORY_DAYS, announced_periods, build_forecasts, current_rhythm, rhythm_inputs,
+from . import (__version__, benchmark, budget, changes, costs, doctor as doctor_module, guardstats, historycopy,
+               locking, metering, ownentries, paths, sessionlogs, usagehours)
+from .config import LANGUAGE_VALUES, Config, ConfigError, load_config, parse_setting, read_raw_config
+from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
+from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
                         store)
-from .i18n import STATUS_SYMBOLS, STRINGS, Translator, detect_language
-from .jsonio import read_json, safe_text, write_json_atomic
+from .i18n import STATUS_SYMBOLS, Translator, detect_language
+from .jsonio import TEMP_PREFIX, encodable, read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
-from .sessionlogs import build_history
 
 if TYPE_CHECKING:
     from . import installer
@@ -112,7 +116,8 @@ def handle_statusline(raw_input: str, config: Optional[Config] = None, now: Opti
             # Refresh the file only when values changed or it is getting old, to keep writes rare.
             if changed or current - previous.observed_at > 300:
                 save_snapshot(snapshot, previous)
-            store().record(snapshot)
+            # A skipped sample comes with the next call: `record` compares with the last stored one.
+            store(DISPLAY_WAIT_SECONDS).record(snapshot)
         except Exception as exc:  # noqa: BLE001 - never break the statusline
             print(f"tokentempo: {exc}", file=sys.stderr)
     shown = snapshot or load_snapshot()
@@ -214,7 +219,7 @@ BENCH_MAX_SECONDS = 5.0
 
 def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] = time.monotonic,
                run: Optional[Callable[..., Dict[str, object]]] = None, config: Optional[Config] = None) -> None:
-    """Run the bench once a day and after a change of the announced periods, and store its result;
+    """Run the bench once a day and after a change of the converting periods, and store its result;
     never raises (SystemExit aside).
 
     The day is written before the run, so an attempt the app cancels after its time limit counts too
@@ -222,10 +227,15 @@ def _run_bench(state: Dict[str, object], now: float, clock: Callable[[], float] 
     result that took longer.
     """
     try:
-        _bench_once(state, now, clock, run, announced_periods(config))
+        _bench_once(state, now, clock, run, effective_periods(config, now).converting)
     except OSError:
         # The collector's own result is already stored; a full disk or missing permission only costs the bench.
         pass
+
+
+def _save_state(state: Dict[str, object]) -> None:
+    historycopy.keep_note(state)  # another run may have healed the history since `state` was read
+    write_json_atomic(paths.collector_state_file(), state)
 
 
 def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float],
@@ -235,24 +245,24 @@ def _bench_once(state: Dict[str, object], now: float, clock: Callable[[], float]
     if state.get("bench_day") == today and state.get("bench_periods", []) == used:
         return
     state.update(bench_day=today, bench_periods=used)
-    write_json_atomic(paths.collector_state_file(), state)
+    _save_state(state)
     started = clock()
     try:
         history, log_hours = rhythm_inputs(now)
         result = (run or benchmark.run)(history, log_hours, now, periods)
     except Exception as exc:  # noqa: BLE001 - the bench must never stop a collector cycle
         state["bench_error"] = str(exc)
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
         return
     elapsed = clock() - started
     if elapsed > BENCH_MAX_SECONDS:
         state["bench_slow"] = round(elapsed, 1)
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
         return
     write_json_atomic(paths.benchmark_file(), result)
     stale = [state.pop("bench_error", None), state.pop("bench_slow", None)]
     if any(value is not None for value in stale):
-        write_json_atomic(paths.collector_state_file(), state)
+        _save_state(state)
 
 
 def _core_root() -> Path:
@@ -263,108 +273,183 @@ def _core_root() -> Path:
 def collect(force: bool = False, config: Optional[Config] = None, now: Optional[float] = None) -> str:
     """Run one collector cycle (started by launchd every 15 minutes).
 
+    The usage per hour is kept last, however the cycle ends: it can take minutes.
+    A forced run has a caller with a time limit and leaves a long backlog to the background.
     Returns a short description of what happened (for logs and tests).
     """
     config = config or load_config()
     current = now if now is not None else time.time()
+    historycopy.heal(current)  # before anything reads the history or the state
     state: Dict[str, object] = read_json(paths.collector_state_file(), default={}) or {}
     for key in RETIRED_STATE_KEYS:
         state.pop(key, None)
-    base = config.poll_base_minutes * 60
-    interval = float(state.get("interval", base) or base)
 
-    def finish(outcome: str, next_interval: float) -> str:
-        next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
-        state.update(interval=next_interval, next_poll_at=current + next_interval,
-                     last_run=current, last_outcome=outcome)
-        write_json_atomic(paths.collector_state_file(), state)
-        _update_budget(load_snapshot(), current, config)
-        _run_bench(state, current, config=config)
-        return outcome
+    def poll() -> str:
+        base = config.poll_base_minutes * 60
+        interval = float(state.get("interval", base) or base)
+
+        def finish(outcome: str, next_interval: float) -> str:
+            next_interval = max(base, min(next_interval, config.poll_max_minutes * 60))
+            state.update(interval=next_interval, next_poll_at=current + next_interval,
+                         last_run=current, last_outcome=outcome)
+            _save_state(state)
+            _update_budget(load_snapshot(), current, config)
+            _run_bench(state, current, config=config)
+            return outcome
+
+        # Before the "waiting" return, so it runs in every 15-minute cycle.
+        try:
+            from . import installer  # late: the statusline path does not need it
+
+            installer.sync_fallback_copy(installer.layout(), _core_root())
+        except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
+            print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
+        if not force and current < float(state.get("next_poll_at", 0) or 0):
+            return "waiting"
+
+        # Source order (see docs/data-sources.md):
+        #   1. statusline rate_limits (pushed by the hook, local)
+        #   2. shared caches of other local tools (local file read, no request)
+        #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
+        #   4. last known value, shown with its age
+        # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
+        snapshot = load_snapshot()
+        max_age = config.stale_after_minutes * 60
+        shared = read_shared_cache(config.shared_caches, current, max_age)
+        if shared is not None:
+            if snapshot is not None:
+                shared.plan = snapshot.plan
+            merged = merge_monotonic(snapshot, shared, current)
+            if snapshot is None or merged.observed_at > snapshot.observed_at:
+                if not _same_values(snapshot, merged):
+                    store().record(merged)
+                save_snapshot(merged, snapshot)
+                snapshot = merged
+        fresh_data = bool(snapshot and current - snapshot.observed_at < max_age)
+        crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
+        if fresh_data and not crosscheck:
+            return finish("fresh-shared-cache" if shared is not None else "fresh", base)
+        if not config.api_fallback:
+            return finish("stale-no-fallback", base)
+        if not force:
+            idle = mac_idle_seconds()
+            if idle is not None and idle > config.idle_pause_minutes * 60:
+                return finish("idle", interval)
+
+        # Fallback (opt-in): the undocumented OAuth usage endpoint.
+        credentials = read_credentials()
+        if not credentials:
+            return finish("no-credentials", interval * 2)
+        try:
+            fresh = fetch_usage(credentials, now=current)
+        except RateLimitedError:
+            return finish("rate-limited", max(interval * 2, 3600))
+        except SourceError as exc:
+            state["last_error"] = str(exc)
+            return finish("error", interval * 2)
+
+        fresh.plan = plan_label(credentials)
+        fresh = merge_monotonic(snapshot, fresh, current)
+        changed = not _same_values(snapshot, fresh)
+        save_snapshot(fresh, snapshot)
+        store().record(fresh)
+        return finish("changed" if changed else "unchanged", base if changed else interval * 2)
 
     try:
-        bootstrap(now=current)
-    except Exception as exc:  # noqa: BLE001 - the cold start must never block collecting
-        state["bootstrap_error"] = str(exc)
-    # Before the "waiting" return, so it runs in every 15-minute cycle.
+        outcome = poll()
+    except Exception:
+        _harvest(current, backlog=not force)
+        raise
+    harvested = _harvest(current, backlog=not force)
+    _bench_changed_periods(current, config)
+    if harvested == "ok":
+        _update_budget(load_snapshot(), current, config)  # what was just derived, not only the next run
+    return outcome
+
+
+def _bench_changed_periods(now: float, config: Config) -> None:
+    """Gathering can change the periods after the run of the bench; its file counts for one list only."""
+    # Read again: gathering writes its own notes into this file.
+    state = read_json(paths.collector_state_file(), default={}) or {}
+    if state.get("bench_periods", []) != benchmark.listed(effective_periods(config, now).converting):
+        _run_bench(state, now, config=config)
+
+
+def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
+    """`collect --forget-names` as (exit code, output)."""
+    config = config or load_config()
+    t = Translator(detect_language(config.language))
+    if config.collect_names:  # the next run would bring the names back
+        return 1, t("forget.names_on")
     try:
-        from . import installer  # late: the statusline path does not need it
+        # One lock for all the files: a collection in between would copy names again or write over the copy.
+        with locking.exclusive(paths.usage_lock_file()) as held:
+            if not held:
+                return 1, t("forget.busy")
+            outcome = usagehours.forget_names()
+            _drop_costs_cache(time.time())
+            _drop_stale_temp_files(time.time())
+            try:
+                kept = historycopy.forget(outcome == "ok")
+            except historycopy.CopyKept:
+                raise
+            except (OSError, sqlite3.Error) as exc:
+                return 1, t("forget.copy_failed", error=safe_text(exc))
+    except (OSError, sqlite3.Error) as exc:
+        return 1, t("forget.failed", error=safe_text(exc))
+    if kept:
+        return 1, t("forget.damaged_kept")
+    return 0, t(f"forget.{outcome}")
 
-        installer.sync_fallback_copy(installer.layout(), _core_root())
-    except Exception as exc:  # noqa: BLE001 - the copy is a fallback; collecting goes on, the log tells
-        print(f"tokentempo: could not refresh the fallback copy: {safe_text(exc)}", file=sys.stderr)
-    if not force and current < float(state.get("next_poll_at", 0) or 0):
-        return "waiting"
 
-    # Source order (see docs/data-sources.md):
-    #   1. statusline rate_limits (pushed by the hook, local)
-    #   2. shared caches of other local tools (local file read, no request)
-    #   3. OAuth usage endpoint (opt-in; cross-check only when no shared cache is fresh)
-    #   4. last known value, shown with its age
-    # Conflicts are resolved by merge_monotonic: same window -> higher value, new window -> newer.
-    snapshot = load_snapshot()
-    max_age = config.stale_after_minutes * 60
-    shared = read_shared_cache(config.shared_caches, current, max_age)
-    if shared is not None:
-        if snapshot is not None:
-            shared.plan = snapshot.plan
-        merged = merge_monotonic(snapshot, shared, current)
-        if snapshot is None or merged.observed_at > snapshot.observed_at:
-            if not _same_values(snapshot, merged):
-                store().record(merged)
-            save_snapshot(merged, snapshot)
-            snapshot = merged
-    fresh_data = bool(snapshot and current - snapshot.observed_at < max_age)
-    crosscheck = fresh_data and shared is None and config.api_fallback and config.api_crosscheck
-    if fresh_data and not crosscheck:
-        return finish("fresh-shared-cache" if shared is not None else "fresh", base)
-    if not config.api_fallback:
-        return finish("stale-no-fallback", base)
-    if not force:
-        idle = mac_idle_seconds()
-        if idle is not None and idle > config.idle_pause_minutes * 60:
-            return finish("idle", interval)
+def _drop_costs_cache(now: float) -> None:
+    """It holds names too, and with the costs off nothing would ever write it again.
 
-    # Fallback (opt-in): the undocumented OAuth usage endpoint.
-    credentials = read_credentials()
-    if not credentials:
-        return finish("no-credentials", interval * 2)
-    try:
-        fresh = fetch_usage(credentials, now=current)
-    except RateLimitedError:
-        return finish("rate-limited", max(interval * 2, 3600))
-    except SourceError as exc:
-        state["last_error"] = str(exc)
-        return finish("error", interval * 2)
+    What takes its place tells a report that is still being read not to save its names (`costs_detail`).
+    """
+    cache = paths.costs_cache_file()
+    cache.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # the names are gone either way
+        write_json_atomic(cache, {"cleared_at": now})
 
-    fresh.plan = plan_label(credentials)
-    fresh = merge_monotonic(snapshot, fresh, current)
-    changed = not _same_values(snapshot, fresh)
-    save_snapshot(fresh, snapshot)
-    store().record(fresh)
-    return finish("changed" if changed else "unchanged", base if changed else interval * 2)
+
+def _drop_stale_temp_files(now: float) -> None:
+    """What a killed write left behind may hold names; a younger file may belong to a writer at work."""
+    for path in paths.data_dir().glob(TEMP_PREFIX + "*"):
+        with contextlib.suppress(FileNotFoundError):
+            if now - path.lstat().st_mtime > TEMP_STALE_SECONDS:
+                path.unlink()
 
 
 # ---------------------------------------------------------------- forecasts
 
 def bootstrap(force: bool = False, now: Optional[float] = None) -> str:
-    """Start-up run: rebuild a history from Claude Code session logs while own data is thin.
+    """Read the session logs now, however far behind; ``force`` reads all of them again.
 
-    Skipped once enough real weeks are recorded; otherwise refreshed at most daily.
+    Returns "collected", "cached" (already done this hour), "no-session-logs", "unreachable" (the folder ``setup``
+    noted cannot be listed), "busy" or "failed".
     """
     current = now if now is not None else time.time()
-    if not force:
-        weeks = completed_weeks(store().samples(SEVEN_DAY, since=int(current - HISTORY_DAYS * 86400)), current)
-        if len(weeks) >= MIN_WEEKS_STAGE3:
-            return "enough-own-data"
-        cached = read_json(paths.session_history_file())
-        if isinstance(cached, dict) and current - float(cached.get("generated_at", 0)) < 86400:
-            return "cached"
-    history = build_history(now=current)
-    if history is None:
+    outcome = _harvest(current, backlog=True, full=force)
+    if outcome not in ("ok", "fresh"):
+        return outcome
+    if not paths.session_history_file().exists():
         return "no-session-logs"
-    write_json_atomic(paths.session_history_file(), history)
-    return f"rebuilt from {history['files']} session files"
+    return "collected" if outcome == "ok" else "cached"
+
+
+def unreachable_text(config: Optional[Config] = None) -> str:
+    """What `bootstrap` says instead of the outcome "unreachable"."""
+    t = Translator(detect_language((config or load_config()).language))
+    return t("bootstrap.unreachable", path=safe_text(usagehours.unreachable_folder() or paths.claude_dir()))
+
+
+def _harvest(now: float, backlog: bool, full: bool = False) -> str:
+    snapshot = load_snapshot()
+    outcome = usagehours.harvest(now, backlog=backlog, plan=snapshot.plan if snapshot else None, full=full)
+    if outcome == "ok":
+        historycopy.refresh()
+    return outcome
 
 
 # ---------------------------------------------------------------- statusline title
@@ -401,6 +486,7 @@ def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float) ->
 # ---------------------------------------------------------------- costs
 
 COSTS_CACHE_SECONDS = 15 * 60
+TEMP_STALE_SECONDS = 60  # a write takes milliseconds
 COSTS_DETAIL_LIMIT = 50
 BASIS_WEEK = "week"
 BASIS_LAST_7_DAYS = "last_7_days"
@@ -425,11 +511,19 @@ _COSTS_FIELDS = {"main", "subagent", "features", "roles", "total_weighted", "win
                  "features_omitted_weighted", "roles_omitted_weighted"}  # an entry without the last two has 5 rows: rebuilt
 
 
-def _cached_costs(saved: object, slot: str, key: Optional[float], now: float,
+def _resolved_folders(roots: List[Path]) -> List[str]:
+    """The log folders that can be listed right now, as a cache entry names them: the others add nothing to a report,
+    and it is computed again when one comes back. Encodable, or the file could not be written."""
+    return sorted(encodable(str(root.resolve())) for root in roots if paths.listable(root))
+
+
+def _cached_costs(saved: object, slot: str, key: Optional[float], folders: List[str], now: float,
                   max_age: Optional[float]) -> Optional[Dict[str, Any]]:
-    """The cached entry (`saved_at`, `since`, `data`) of ``slot`` if it is for the start ``key``, not future-dated, not older than ``max_age``."""
+    """The cached entry (`saved_at`, `since`, `roots`, `data`) of ``slot`` if it is for the start ``key`` and the log
+    ``folders``, not future-dated, not older than ``max_age``."""
     entry = saved.get(slot) if isinstance(saved, dict) else None
     if not (isinstance(entry, dict) and "since" in entry and entry["since"] == key
+            and entry.get("roots") == folders
             and isinstance(entry.get("saved_at"), (int, float)) and isinstance(entry.get("data"), dict)):
         return None
     age = now - entry["saved_at"]
@@ -439,6 +533,15 @@ def _cached_costs(saved: object, slot: str, key: Optional[float], now: float,
     if (_COSTS_FIELDS <= set(data) and isinstance(data["main"], dict) and isinstance(data["subagent"], dict)):
         return entry
     return None
+
+
+def _data_folder() -> "Optional[tuple[int, int]]":
+    """Which folder holds the data right now, without creating it; another one after a removal."""
+    try:
+        info = paths.data_path().stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
 
 
 def _detail_report(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -461,15 +564,22 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
     `costs --json` (project, branch, role, tokens), no message text. The current report is valid for 15 minutes and
     only for the same start, so that after a reset the sums of the old week do not stay under the new heading; the
     rolling 7 days have no fixed start and are keyed by `null`. The previous week is complete and stays valid as
-    long as its start is the same. What is missing is read in one pass over the logs, from the earliest start of
-    the missing reports; if only the current one is, that is the current week alone. A missing, damaged,
-    future-dated or old-form cache (no `current` entry) is rebuilt; a failing rebuild gives no report.
+    long as its start is the same. An entry also names the resolved log folders that could be listed and counts for
+    those only; nothing is saved if they changed while the logs were read, the report is only shown then. What is
+    missing is read in one pass over the logs, from the earliest start of the missing reports; if only the current one
+    is, that is the current week alone. A missing, damaged, future-dated or old-form cache (no `current` entry) is
+    rebuilt; a failing rebuild gives no report. Nothing is saved either if the cache or the data folder changed while
+    the logs were read: the names were forgotten or everything was removed meanwhile, or another run saved its report.
     """
     span, previous_span, basis = detail_spans(now, period)
     keys = {"current": None if period is None else period[0], "previous": previous_span[0] if previous_span else None}
     saved = read_json(paths.costs_cache_file(), default=None)
-    entries = {"current": _cached_costs(saved, "current", keys["current"], now, COSTS_CACHE_SECONDS),
-               "previous": _cached_costs(saved, "previous", keys["previous"], now, None) if previous_span else None}
+    folder = _data_folder()
+    roots = sessionlogs.log_roots()
+    folders = _resolved_folders(roots)
+    entries = {"current": _cached_costs(saved, "current", keys["current"], folders, now, COSTS_CACHE_SECONDS),
+               "previous": (_cached_costs(saved, "previous", keys["previous"], folders, now, None)
+                            if previous_span else None)}
     rebuild = []
     for slot, wanted in (("current", span), ("previous", previous_span)):
         if wanted is None or entries[slot] is not None:
@@ -481,16 +591,38 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
         rebuild.append((slot, wanted))
     if rebuild:
         try:
-            reports = costs.report_periods([wanted for _, wanted in rebuild], now=now)
+            reports = costs.report_periods([wanted for _, wanted in rebuild], now=now, roots=roots)
             for (slot, wanted), data in zip(rebuild, reports):
                 data = _detail_report(data)
                 data.update({"until": int(wanted[1]), "basis": basis})
-                entries[slot] = {"saved_at": int(now), "since": keys[slot], "data": data}
-            write_json_atomic(paths.costs_cache_file(), entries)
+                entries[slot] = {"saved_at": int(now), "since": keys[slot], "roots": folders, "data": data}
+            # The folder first: naming the cache file would create a removed one again.
+            if (_resolved_folders(sessionlogs.log_roots()) == folders and _data_folder() == folder
+                    and read_json(paths.costs_cache_file(), default=None) == saved):
+                write_json_atomic(paths.costs_cache_file(), entries)
         except (OSError, ValueError):
             return None, None
     current, previous = entries["current"], entries["previous"]
     return (current["data"] if current else None), (previous["data"] if previous else None)
+
+
+def _add_projects(reports: "tuple", spans: "tuple", now: float, config: Config) -> None:
+    """`projects` and `projects_omitted_weighted` in the cost reports of `json`.
+
+    Added after the cache was written: they come from the usage per hour, which costs no time to read.
+    """
+    wanted = [None if report is None else span for report, span in zip(reports, spans)]
+    if not any(wanted):
+        return
+    found = usagehours.project_usage(wanted, now, effective_periods(config, now).converting, config)
+    for report, rows in zip(reports, found):
+        if report is None:
+            continue
+        report["projects"] = None if rows is None else [
+            {"project": None if name is None else safe_text(name), "weighted": round(weighted),
+             "points": _json_number(points), "estimate": True}
+            for name, weighted, points in rows[:COSTS_DETAIL_LIMIT]]
+        report["projects_omitted_weighted"] = round(sum(row[1] for row in (rows or [])[COSTS_DETAIL_LIMIT:]))
 
 
 def guard_stats_detail(now: float, period: Optional["tuple[float, float]"] = None) -> Optional[Dict[str, object]]:
@@ -536,6 +668,7 @@ def _forecast_dict(fc: Forecast, window_resets_at: int, window_starts_at: int) -
         "past_weeks": [[r, round(v, 1)] for r, v in fc.past_weeks],
         "estimated_weeks": [[r, round(v, 1)] for r, v in fc.estimated_weeks],
         "metering": fc.metering_state,
+        "percent_change": None, "tokens_per_point": None,  # the week only, filled by the caller
     }
 
 
@@ -560,6 +693,9 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     snapshot = load_snapshot()
     result: Dict[str, object] = {"version": EXPORT_VERSION, "core_version": __version__, "now": int(current),
                                  "api_fallback": config.api_fallback,
+                                 "collect_names": config.collect_names,
+                                 "names_stored": usagehours.names_stored(),
+                                 "detected_periods": config.detected_periods,
                                  "language": detect_language(config.language),
                                  "language_setting": config.language if config.language in LANGUAGE_VALUES else "auto",
                                  "snapshot": None, "week": None, "five": None, "rhythm": None,
@@ -575,7 +711,9 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
         _update_budget(snapshot, current, config, forecasts=(week, five))
         if week:
             w = snapshot.windows[SEVEN_DAY]
-            result["week"] = _forecast_dict(week, w.resets_at, w.starts_at)
+            result["week"] = {**_forecast_dict(week, w.resets_at, w.starts_at),
+                              "percent_change": usagehours.current_percent_change(config, w.starts_at, current),
+                              "tokens_per_point": usagehours.current_tokens_per_point(config, w.resets_at)}
         if five:
             w = snapshot.windows[FIVE_HOUR]
             result["five"] = _forecast_dict(five, w.resets_at, w.starts_at)
@@ -586,6 +724,8 @@ def export_json(config: Optional[Config] = None, now: Optional[float] = None, co
     result["guard_stats"] = guard_stats_detail(current, period)
     result["guard_stats_previous"] = guard_stats_detail(current, previous) if previous else None
     result["costs"], result["costs_previous"] = costs_detail(current, period) if costs else (None, None)
+    _add_projects((result["costs"], result["costs_previous"]), (detail_spans(current, period)[0], previous),
+                  current, config)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -605,7 +745,7 @@ def benchmark_data(now: Optional[float] = None, config: Optional[Config] = None)
     """The bench computed fresh from the stored samples and session history (no time limit)."""
     current = now if now is not None else time.time()
     history, log_hours = rhythm_inputs(current)
-    return benchmark.run(history, log_hours, current, announced_periods(config))
+    return benchmark.run(history, log_hours, current, effective_periods(config, current).converting)
 
 
 def benchmark_json(now: Optional[float] = None) -> str:
@@ -647,8 +787,13 @@ def setup(origin: Optional[str] = None, no_statusline: bool = False, core_only: 
 
     options = installer.Options(no_statusline=no_statusline, core_only=core_only, dry_run=dry_run, guard=guard,
                                 mcp=mcp, skill_link=skill_link, replace_collector=replace_collector)
-    return installer.setup(installer.layout(home), options=options, origin=Path(origin) if origin else None,
-                           running_core=_core_root(), bootstrap=lambda: bootstrap())
+    result = installer.setup(installer.setup_layout(home), options=options, origin=Path(origin) if origin else None,
+                             running_core=_core_root())
+    # Loading the config creates the data folder, which a dry run must not do.
+    config = load_config() if paths.data_path(home).is_dir() else Config()
+    if config.collect_names:
+        result.lines.append(installer.info(Translator(detect_language(config.language))("setup.names")))
+    return result
 
 
 def teardown(purge: bool = False, dry_run: bool = False, home: Optional[Path] = None) -> "installer.Result":
@@ -827,40 +972,195 @@ def reserve_text(data: Dict[str, object], config: Optional[Config] = None) -> st
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- own entries
+
+_GIVEN_TIME = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}(:\d{2}(:\d{2})?)?)?(Z|[+-]\d{2}:\d{2})?")
+
+
+def parse_time(text: str) -> Optional[int]:
+    """A time as given on the command line, rounded to the full hour; None if it is no time.
+
+    Local time unless it names an offset. Of an hour that comes twice the earlier one is meant, one that is
+    skipped moves on by the skipped hour.
+    """
+    given = _GIVEN_TIME.fullmatch(text)
+    if not given:
+        return None
+    if not given.group(1):  # else `fromisoformat` takes the sign of an offset after a date for the separator
+        text = f"{text[:10]}T00:00{text[10:]}"
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return int((stamp + 1800) // 3600) * 3600
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _local_time(stamp: int) -> str:
+    """Local time in the form `parse_time` takes, with the offset only where it would name another hour."""
+    text = time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+    if parse_time(text) == stamp:
+        return text
+    offset = time.strftime("%z", time.localtime(stamp))
+    return f"{text}{offset[:3]}:{offset[3:]}"
+
+
+def _span_line(t: Translator, start: int, end: Optional[int], what: str) -> str:
+    if end is None:
+        return t("metering.since", start=_local_time(start), what=what)
+    return t("metering.span", start=_local_time(start), end=_local_time(end), what=what)
+
+
+def _entry_line(t: Translator, entry: ownentries.Entry) -> str:
+    if entry.ignore:
+        what = t("metering.ignore")
+    else:
+        factor = t.number(entry.factor, 2, trim=True)
+        what = t("metering.lasting" if entry.end is None else "metering.factor", factor=factor)
+    return _span_line(t, entry.start, entry.end, what)
+
+
+def _detected_state(entry: Dict[str, Any], periods: metering.Periods, own: Sequence[metering.Period]) -> str:
+    # First what is never converted: such a one can lie over a counted one.
+    if entry["running"]:
+        return "running"
+    if entry["factor"] >= 1:
+        return "dearer"
+    if any(s.source == "detected" and s.start < entry["end"] and entry["start"] < s.end for s in periods.shown):
+        return "counted"
+    return "own" if metering.reaches(int(entry["start"]), int(entry["end"]), own) else "listed"
+
+
+def metering_text(config: Optional[Config] = None, now: Optional[float] = None) -> str:
+    """`metering`: the announced list, the own entries and the detected periods, each with what counts of it."""
+    config = config or load_config()
+    current = now if now is not None else time.time()
+    t = Translator(detect_language(config.language))
+    loaded = ownentries.load()
+    entries = loaded or []
+    own = ownentries.own_periods(entries)
+    lines = [t("metering.intro"), "", t("metering.announced")]
+    if not config.announced_periods:
+        lines.append(t("metering.off"))
+    else:
+        lines += [_span_line(t, p.start, p.end, t("metering.factor", factor=t.number(p.factor, 2, trim=True)))
+                  for p in metering.ANNOUNCED] or [t("metering.none")]
+        if own:
+            lines.append(t("metering.replaces"))
+    lines += ["", t("metering.own")]
+    if loaded is None:
+        lines.append(t("metering.unreadable"))
+    else:
+        lines += [_entry_line(t, e) for e in entries] or [t("metering.none")]
+    lines += ["", t("metering.detected")]
+    if not config.detected_periods:
+        lines.append(t("metering.off"))
+        return "\n".join(lines)
+    detected = changes.read_detected(read_json(paths.session_history_file()))
+    periods = effective_periods(config, current)
+    shown = changes.visible(detected, ownentries.muted(entries))
+    for entry in detected:
+        what = t("metering.factor", factor=t.number(entry["factor"], 2, trim=True))
+        what += "  " + t(f"metering.state.{_detected_state(entry, periods, own)}")
+        if entry not in shown:
+            what += ", " + t("metering.muted")
+        lines.append(_span_line(t, int(entry["start"]), int(entry["end"]), what))
+    if not detected:
+        lines.append(t("metering.none"))
+    return "\n".join(lines)
+
+
+def metering_add(start: str, end: Optional[str] = None, factor: Optional[str] = None, ignore: bool = False,
+                 config: Optional[Config] = None) -> "tuple[int, str]":
+    """`metering add` as (exit code, output); every refused call leaves the file as it is."""
+    config = config or load_config()
+    begin = parse_time(start)
+    until = None if end is None else parse_time(end)
+    if begin is None or (end is not None and until is None):
+        return _refused(config, "time")
+    number = None
+    if factor is not None:
+        try:
+            number = float(factor.replace(",", "."))
+        except ValueError:
+            return _refused(config, "factor")
+    if not ignore and number is None:
+        return _refused(config, "no_factor")
+    return _change_entries(config, "metering.added",
+                           lambda: ownentries.add(ownentries.Entry(begin, until, number, ignore)))
+
+
+def metering_remove(start: str, config: Optional[Config] = None) -> "tuple[int, str]":
+    config = config or load_config()
+    begin = parse_time(start)
+    if begin is None:
+        return _refused(config, "time")
+    return _change_entries(config, "metering.removed", lambda: ownentries.remove(begin))
+
+
+def _refused(config: Config, reason: str) -> "tuple[int, str]":
+    return 1, Translator(detect_language(config.language))(f"metering.refused.{reason}")
+
+
+def _apply_now(now: float) -> bool:
+    """Search the stored usage again; False if that has to wait for the next collection."""
+    try:
+        return usagehours.refresh_changes(now) == "ok"
+    except Exception as exc:  # noqa: BLE001 - what was changed is saved; the next collection applies it
+        print(f"tokentempo: could not search the usage per hour: {safe_text(exc)}", file=sys.stderr)
+        return False
+
+
+def _change_entries(config: Config, done: str, change: Callable[[], ownentries.Entry]) -> "tuple[int, str]":
+    """Change the file, then apply it at once to the findings, the bench and budget.json."""
+    t = Translator(detect_language(config.language))
+    try:
+        entry = change()
+    except ownentries.Refused as exc:
+        return _refused(config, exc.reason)
+    except OSError as exc:
+        return 1, t("metering.failed", error=safe_text(exc))
+    lines = [t(done), _entry_line(t, entry)]
+    now = time.time()
+    if paths.database_file().exists():
+        if not _apply_now(now):
+            lines.append(t("metering.later"))
+        _bench_changed_periods(now, config)
+    _update_budget(load_snapshot(), now, config)
+    return 0, "\n".join(lines)
+
+
 # ---------------------------------------------------------------- config
-
-LANGUAGE_VALUES = ("auto", *STRINGS)
-
 
 def set_config(key: str, value: str) -> str:
     config = load_config()
-    if not hasattr(config, key):
+    if key not in config.to_dict():
         raise SystemExit(f"unknown setting: {key}")
-    if key == "language" and value not in LANGUAGE_VALUES:
-        raise SystemExit(f"invalid value for {key}: {value} (one of {', '.join(LANGUAGE_VALUES)} expected)")
     current = getattr(config, key)
-    if isinstance(current, bool):
-        setattr(config, key, value.lower() in ("1", "true", "on", "yes"))
-    elif isinstance(current, float):
-        number = parse_float(key, value)
-        if number is None:
-            raise SystemExit(f"invalid value for {key}: {value}")
-        setattr(config, key, number)
-    elif isinstance(current, int):
-        try:
-            number = int(value)
-        except ValueError:
-            number = 0
-        if number <= 0:
-            raise SystemExit(f"invalid value for {key}: {value} (positive whole number expected)")
-        setattr(config, key, number)
-    elif isinstance(current, list):
-        items = [item.strip() for item in value.split(",") if item.strip()]
-        setattr(config, key, [] if items == ["none"] else items)
-    else:
-        setattr(config, key, value)
-    save_config(config)
+    try:
+        typed = parse_setting(key, value)
+    except ValueError as exc:
+        shown = safe_text(value)[:40]
+        raise SystemExit(f"invalid value for {key}: {shown} ({exc} expected)") from None
+    setattr(config, key, typed)
+    _store_setting(config, key)
     if key == "announced_periods" and config.announced_periods != current:
         # The bench file of the other list is dropped on reading; budget.json would stand for up to 5 minutes.
         _update_budget(load_snapshot(), time.time(), config)
-    return f"{key} = {getattr(config, key)}"
+    later = ""
+    if key == "detected_periods" and config.detected_periods != current and paths.database_file().exists():
+        now = time.time()
+        later = "" if _apply_now(now) else " (takes effect with the next collection)"
+        _update_budget(load_snapshot(), now, config)
+    return f"{key} = {getattr(config, key)}{later}"
+
+
+def _store_setting(config: Config, key: str) -> None:
+    """Change this one key in the file; whatever else is in there stays, also what this version does not know."""
+    try:
+        raw = read_raw_config()
+    except ConfigError as exc:
+        # The app cuts the text at 200 characters: no path in it.
+        t = Translator(detect_language(config.language))
+        raise SystemExit(t(f"config.refused.{exc.reason}", line=exc.line, column=exc.column)) from None
+    raw[key] = getattr(config, key)
+    write_json_atomic(paths.config_file(), raw)

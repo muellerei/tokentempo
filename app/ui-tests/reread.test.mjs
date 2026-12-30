@@ -135,3 +135,64 @@ test("the week switch and the folds keep the banner of the failed read", async (
     assert.match(p.view(), /could not be read: no numbers/, id);
   }
 });
+
+// -------------------------------------------------------------- while the collecting runs
+
+const BUTTON = /<button type="button" id="refreshBtn"( disabled)?>([^<]*)<\/button>/;
+
+// The collecting hangs until `p.collected()`.
+async function collecting(options) {
+  const p = await page(...options ?? []);
+  const inner = p.desktop.core;
+  const running = [];
+  p.collects = 0;
+  p.desktop.core = async args => {
+    if (args[0] !== "collect") return inner(args);
+    p.collects += 1;
+    await new Promise(resolve => running.push(resolve));
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  p.collected = async () => { running.splice(0).forEach(resolve => resolve()); await p.settle(); };
+  p.button = () => { const [, disabled, text] = p.view().match(BUTTON); return { locked: !!disabled, text }; };
+  p.menuRefresh = async () => { p.log.menus.at(-1)[0].submenu[1].click(); await p.settle(); };
+  p.click = async () => { p.el("refreshBtn").onclick(); await p.settle(); };
+  return p;
+}
+
+const LOCKED = { locked: true, text: "Refreshing …" };
+const FREE = { locked: false, text: "Refresh" };
+
+for (const [name, start] of [["the button", p => p.click()], ["the menu", p => p.menuRefresh()]]) {
+  test(`collecting started by ${name} keeps the button locked through redraws and starts no second one`, async () => {
+    const p = await collecting([{ showCosts: true }]);
+    p.state.hold.full = true;
+    p.tick();
+    await p.settle();
+    await start(p);
+    assert.deepEqual(p.button(), LOCKED);
+    await p.releaseAll();
+    assert.deepEqual(p.button(), LOCKED, "after the costs answer");
+    p.tick();
+    await p.settle();
+    assert.deepEqual(p.button(), LOCKED, "after a tick");
+    await p.click();
+    await p.menuRefresh();
+    assert.equal(p.collects, 1);
+    p.state.hold.full = false;
+    await p.collected();
+    assert.deepEqual(p.button(), FREE);
+    await p.click();
+    assert.equal(p.collects, 2);
+  });
+}
+
+test("the button is free again after a failed read", async () => {
+  const p = await collecting();
+  await p.click();
+  p.state.fail = true;
+  await p.collected();
+  assert.match(p.view(), /could not be read/);
+  assert.deepEqual(p.button(), FREE);
+  await p.click();
+  assert.equal(p.collects, 2);
+});

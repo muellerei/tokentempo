@@ -33,6 +33,7 @@ tokentempo now keeps, per hour, what your tokens were used for, and shows from i
 
 ### Fixed
 
+- The "Refresh" button of the Mac app stays locked until the new numbers are there. Before, a redraw in between could free it, and another click started a second collection beside the first. App version 61.
 - The model mix in the Mac app ordered its columns by a sum the table does not show, so the order looked random and changed with the numbers. It is now fixed: fable, opus, sonnet, haiku, then any other names, with other and unknown last. App version 60. [docs/features.md](docs/features.md#detail-view-app-window)
 - In the Mac app, a change of language or "Refresh" could show values read before it, until the next refresh, and switching the guard or costs section took away the message about values that could not be read, or drew old values over the hint about a newer core. App version 59.
 - The Mac app showed no current numbers when calculating the costs took longer than 30 s, which happens on a loaded machine without a valid cost cache. It now reads the numbers first and shows them at once, then the costs on their own with a limit of 100 s. The costs section says when they are being read for the first time and when reading them failed, and so does the settings dialog right under "Show costs", at once when you switch it on. App version 60. [docs/features.md](docs/features.md#detail-view-app-window)

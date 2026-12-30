@@ -765,7 +765,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     const sourceKey = { api: "source.api", "shared-cache": "source.cache" }[data.snapshot && data.snapshot.source] || "source.statusline";
     const src = data.snapshot ? `${txt(sourceKey)} · ${txt("source.age", { age: duration(dataAge(data)) })}` : txt("status.none");
     const queried = new Date(queriedAt).toLocaleTimeString(I18N.locale, { hour: "2-digit", minute: "2-digit" });
-    parts.push(`<section class="foot"><span>${txt("app.footer.source", { source: src })}</span>${opts.live ? `<span>${txt("app.footer.queried", { time: queried })}</span><button type="button" id="refreshBtn">${txt("app.refresh_button")}</button>` : ""}</section>`);
+    parts.push(`<section class="foot"><span>${txt("app.footer.source", { source: src })}</span>${opts.live ? `<span>${txt("app.footer.queried", { time: queried })}</span><button type="button" id="refreshBtn"${collecting ? " disabled" : ""}>${txt(collecting ? "app.refreshing" : "app.refresh_button")}</button>` : ""}</section>`);
     if (opts.live && trayState !== "active" && trayState !== "unknown") parts.unshift(trayNotice());
     view.innerHTML = parts.join("");
     // The switch redraws from the data in hand; it asks the core for nothing. In the app that is the last
@@ -790,11 +790,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       if (b) b.onclick = () => { listOpen[key] = !listOpen[key]; again(); };
     }
     const btn = $("refreshBtn");
-    if (btn) btn.onclick = async () => {
-      btn.disabled = true;
-      btn.textContent = txt("app.refreshing");
-      await refresh(true);
-    };
+    if (btn) btn.onclick = () => refresh(true);
     if (opts.live) wireTrayButtons(view);
     // Settings gear sits at the right end of the first heading row (below the window's drag strip).
     const head = view.querySelector(".row");
@@ -827,7 +823,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "60";
+  const APP_VERSION = "61";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -855,6 +851,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   let costsError = "";
   // Switched on, and the read of the costs waits for the numbers it follows.
   let costsAwaited = false;
+  // A forced refresh is collecting; a redraw must not offer to start another one.
+  let collecting = false;
   let showGear = false;
 
   function loadSettings() {
@@ -1318,6 +1316,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   }
 
   async function refresh(force) {
+    if (force) {
+      if (collecting) return;
+      collecting = true;
+      redraw();
+    }
     try {
       if (force) {
         await core(["collect", "--force"]).catch(() => {});
@@ -1325,6 +1328,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         await inflight?.catch(() => {});
       }
       const data = await readNumbers();
+      if (force) collecting = false;
       fetchedAt = Date.now() / 1000;
       queriedAt = Date.now();
       readBanner = "";
@@ -1344,6 +1348,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       render(data, { live: true });
       await maybeNotify(data);
     } catch (e) {
+      if (force) collecting = false;
       const error = esc(e.message).slice(0, 200);
       queriedAt = Date.now();
       schemaNewer = false;

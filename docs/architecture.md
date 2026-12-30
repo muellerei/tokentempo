@@ -47,11 +47,11 @@ The core gets its numbers in three ways, stores them locally and computes the fo
  │                                  │        │
  │  Shell: Rust/Tauri (src-tauri)   │        └── mcp (stdio) ────────────────────▶ agents via MCP
  │   • calls the core only from a   │            budget_status, reserve, costs,     (docs/mcp.md)
- │     fixed list: json, collect    │            baseline_compare, rhythm,
- │     --force, collect             │            guard_stats
- │     --forget-names and config    │
- │     for api_fallback, language,  │
- │     detected_periods,            │
+ │     fixed list: json, json       │            baseline_compare, rhythm,
+ │     --no-costs, collect --force, │            guard_stats
+ │     collect --forget-names and   │
+ │     config for api_fallback,     │
+ │     language, detected_periods,  │
  │     collect_names                │
  │   • menu bar, Dock, window,      │
  │     ticker every 3 min           │
@@ -236,6 +236,8 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
 | `history-copy.sqlite3` | copy of `history.sqlite3` to restore it from, `0600` |
 | `history-damaged.sqlite3` | the last broken history, or a damaged copy beside a lost one, set aside, `0600` |
+| `history.sqlite3-journal`, `history-copy.sqlite3-journal`, `history-damaged.sqlite3-journal` | SQLite journals of the three |
+| `history.sqlite3.new`, `history-copy.sqlite3.new`, `history-damaged.sqlite3.new`, `history.sqlite3.empty` | short-lived files of a copy, a restore or a set-aside (`historycopy.py`) |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
 | `percent_value.json` | what one percent of the week limit brought, written from the usage per hour ([fields](cli.md#tokens-per-point)) |
@@ -243,6 +245,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `install.json` | the install record: origin, Python, Claude Code's folder, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
+| `app.new-*`, `app.old-*` | the new and the previous copy while the copy is replaced (`installer.replace_tree`) |
 | `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run and `history_restored` (when the history was last restored, and whether from the copy) |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
@@ -252,7 +255,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `budget.json`, `budget.lock` | budget state for agents (schema in [cli.md](cli.md)) and its write lock |
 | `guard-log.jsonl` | starts that the guard has seen (written by `guard.py`, read by `costs` and `guardstats`), 35 days |
 | `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | lock for appending and counting; marker of the last cleanup (at most once a day) |
-| `.tmp-*` | short-lived temp files when writing the JSON files atomically; `guard-log.jsonl.tmp` when cleaning up the log. Both disappear on the rename |
+| `.tmp-*`, `guard-log.jsonl.tmp` | short-lived temp files when writing a file atomically and when cleaning up the log. Both disappear on the rename |
 | `baseline.json` | starting state of the model shares (`paths.baseline_file()`, written by `costs --baseline`) |
 
 Outside the data folder the Mac app creates only:

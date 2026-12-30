@@ -1,11 +1,13 @@
 #!/bin/sh
-# Runs the parts of scripts/check.sh that the staged files touch; a commit of docs alone runs nothing.
-# Active through `git config core.hooksPath scripts/hooks`.
+# Runs the parts of scripts/check.sh that the staged files can break. Active through `git config core.hooksPath scripts/hooks`.
+# The core tests run for every commit: they also read the docs, the changelog, the workflows, the scripts and app/,
+# and a list of those paths would go stale. The other two run for their folder and for what their tests read outside
+# it: the interface tests compare their texts with src/tokentempo, the shell tests read docs/cli.md.
 root=$(git rev-parse --show-toplevel)
-staged=$(git diff --cached --name-only)
-parts=""
-printf '%s\n' "$staged" | grep -qE '^(src|tests)/' && parts="$parts python"
-printf '%s\n' "$staged" | grep -qE '^app/ui(-tests)?/' && parts="$parts ui"
-printf '%s\n' "$staged" | grep -q '^app/src-tauri/' && parts="$parts rust"
-[ -z "$parts" ] && exit 0
+# Without --no-renames a file moved out of a folder shows its new path only, and the tests of the old one stay out.
+staged=$(git diff --cached --name-only --no-renames)
+[ -z "$staged" ] && exit 0
+parts="python"
+printf '%s\n' "$staged" | grep -qE '^(app/ui(-tests)?|src/tokentempo)/' && parts="$parts ui"
+printf '%s\n' "$staged" | grep -qE '^(app/src-tauri/|docs/cli\.md$)' && parts="$parts rust"
 exec "$root/scripts/check.sh" $parts

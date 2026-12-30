@@ -7,6 +7,7 @@ All notable changes to tokentempo are listed here. The format follows [Keep a Ch
 ### Changed
 
 - [docs/privacy.md](docs/privacy.md#files-libraryapplication-supporttokentempo) and [docs/architecture.md](docs/architecture.md) now list every file tokentempo can leave in its data folder, also the locks and the short-lived files of a write, and a test keeps those lists and the calls of the Mac app in step with the code.
+- For contributors: the pre-commit hook runs the core tests for every commit, also one of docs alone.
 
 ## [0.5.0] - 2026-12-30
 

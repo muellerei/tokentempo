@@ -209,7 +209,7 @@ the statusline, only once a day in `collect`.
 | `src/tokentempo/` | core (modules see below) |
 | `src/cli.py` | command line, entry point for all calls |
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`), all at the same time; single parts with `python`, `ui`, `rust` |
-| `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
+| `scripts/hooks/pre-commit` | before every commit with staged files runs the core tests (they also read the docs, workflows, scripts and `app/`), plus `ui` for `app/ui`, `app/ui-tests` and `src/tokentempo`, plus `rust` for `app/src-tauri` and `docs/cli.md`; active with `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
 | `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version, the file of licence notices; used by the release and testable alone |
 | `scripts/check-licence-notices.py` | checks the file of licence notices against `cargo tree` of both targets: every crate, a text of its own for every needed part of its licence, no placeholder, a source line for MPL-2.0 ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)) |

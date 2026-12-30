@@ -65,6 +65,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("tokentempo-${{ env.VERSION }}.tar.gz", publish[attest:])
         self.assertLess(attest, publish.index("gh release create"))
 
+    def test_only_the_build_runs_on_a_mac_and_the_later_jobs_need_no_mac_tool(self) -> None:
+        all_jobs = jobs()
+        self.assertIn("runs-on: macos-15\n", all_jobs["build"])
+        for name in ("publish", "rehearsal"):
+            self.assertIn("runs-on: ubuntu-24.04\n", all_jobs[name], name)
+            for tool in ("ditto", "codesign", "lipo", "hdiutil", "xcrun"):
+                self.assertNotRegex(all_jobs[name], rf"\b{tool}\b", name)
+
     def test_the_build_job_leaves_no_token_in_the_checkout(self) -> None:
         self.assertIn("persist-credentials: false", jobs()["build"])
 

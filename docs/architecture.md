@@ -213,6 +213,7 @@ the statusline, only once a day in `collect`.
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
 | `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version, the file of licence notices; used by the release and testable alone |
 | `scripts/check-licence-notices.py` | checks the file of licence notices against `cargo tree` of both targets: every crate, a text of its own for every needed part of its licence, no placeholder, a source line for MPL-2.0 ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)) |
+| `scripts/ci-retry.sh` | `<run-id> [<owner/repo>]`: waits for a run of GitHub Actions and starts its failed jobs again, at most five times, only when GitHub had no runner for every one of them (read from the annotation of the job, because such a job ends as `cancelled` like one cancelled by hand); needs `gh` |
 | `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, texts `texts.js`, sentence text `weektext.js`; the folder the app bundles), `ui-tests/` (tests of the interface), `src-tauri/` (shell in Rust), `build.sh` |
@@ -336,7 +337,7 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps on the zip it gets from `build` as an artifact, and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on pinned images, in two stages: the job `build` on `macos-15`, the jobs after it on `ubuntu-24.04`, because macOS runners are scarce and they need no Mac tool. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps on the zip it gets from `build` as an artifact, and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
 2. The job `publish` downloads the zip of step 6 with `actions/download-artifact`, which compares the digest with the one measured at upload and stops on a difference (`digest-mismatch: error`, set in the workflow and held by a test). That protects the transfer between the jobs only, not against a build that was manipulated in `build`. It then makes the source archive `tokentempo-<version>.tar.gz` with `git archive`; the SHA-256 of both files goes into the notes.

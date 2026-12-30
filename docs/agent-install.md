@@ -75,7 +75,11 @@ statusline: ok
 app: skipped (no app built)
 
 Done. Use Claude Code once; the statusline shows your usage after the first answer.
+Optional fallback via the undocumented usage endpoint: "/Users/<user>/Library/Application Support/tokentempo/bin/tokentempo" config api_fallback on
+Names of projects and branches are stored for up to 400 days. To switch this off: tokentempo config collect_names off
 ```
+
+Tell the user what the last line says: the names stay on this Mac, and they can switch the storing off. It is missing when `collect_names` is already off.
 
 With Homebrew the `origin` line names the Homebrew folder (`/opt/homebrew/Cellar/tokentempo/<version>/libexec`) instead of the clone. With the same inputs, a second run of `tokentempo setup` leaves the installed files intact. Optional steps can still say `skipped`. The exit code is 1 if any line says `failed`. Warnings and failures go to stderr. If the collector line reads `warning (could not schedule the collector, run setup once from Terminal)`, run `tokentempo setup` once more from a terminal window (`./install.sh` in a clone). Everything else still works without the collector, but the budget then updates only when a Claude Code session is open.
 
@@ -129,6 +133,7 @@ Skill link                ok       The link ~/.claude/skills/tokentempo points t
 Guard log                 ok       No entry yet.
 Log retention             ok       cleanupPeriodDays is 90: the logs cover the cold start.
 Usage per hour            ok       The usage per hour is current.
+Own entries               ok       Your own entries are readable or there are none.
 Settings                  ok       Nothing wrong with config.json, or there is none.
 Install record            ok       install.json found (origin: clone, core started: copy, Python: /usr/bin/python3).
 Claude Code folder        ok       Read from /Users/<user>/.claude.

@@ -6,7 +6,7 @@ command shows its options with `--help`.
 | Command | Who calls it | What it does |
 |---|---|---|
 | `statusline` | Claude Code after every answer | reads the statusline JSON from stdin, stores the limits, updates `budget.json`, prints the statusline line |
-| `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | fallback when the statusline has delivered nothing for a while |
+| `collect [--force]` | launchd every 15 minutes, Mac app (`--force`) | restores a broken [history](#restoring-the-history), queries the sources when the statusline has delivered nothing for a while, keeps the [usage per hour](privacy.md#usage-per-hour) and computes the benchmark once a day |
 | `collect --forget-names` | by hand, Mac app | removes the stored names from the usage per hour (below) |
 | `json [--no-costs]` | Mac app | all data as JSON, fields and schema in the section `json` below; `--no-costs` skips the cost reports (`costs` and `costs_previous` are `null`); including `guard_stats` (guard) and `costs` (costs) |
 | `setup [--origin PATH] [--no-statusline] [--guard] [--mcp] [--skill-link] [--replace-collector] [--core-only] [--dry-run]` | by hand once, `install.sh` | `tokentempo setup` installs for the current user, one line per step (below) |
@@ -178,7 +178,8 @@ reaches into the running week. It is `null`
 - without such a period,
 - once a period has been running for more than 28 days (it is the usual measure then; `usual` and `usual_range` are
   computed from its start on),
-- while the setting `detected_periods` is off.
+- while the setting `detected_periods` is off,
+- when one of your [own entries](#metering-own-entries) with `--ignore` overlaps the period.
 
 It says what was measured, never why.
 
@@ -688,6 +689,7 @@ collector: would write
 history: skipped (the first run of the collector builds it in the background)
 statusline: would write
 app: skipped (no app built)
+Names of projects and branches are stored for up to 400 days. To switch this off: tokentempo config collect_names off
 ```
 
 | Status | Meaning |

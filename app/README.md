@@ -40,6 +40,7 @@ Tests:
 - `src-tauri/src/core.rs`: the fixed list of core calls, no shell, with a time limit and process group (no Tauri, testable)
 - `src-tauri/src/commands.rs`: thin Tauri commands; `lib.rs` assembles the app (plugins, menu, ticker, first start); `events.rs`: events from the shell to the page
 - `src-tauri/src/tray.rs`, `window.rs`, `layout.rs`: menu bar item and the window under the icon; `icon.rs`: tray image from a PNG data URL; `menu.rs`: the tray menu as the page sends it; `appmenu.rs`: app menu; `system.rs`: Dock badge, the shortcut `⌥⇧T`; `notifications.rs`: permission and notifications through `UserNotifications` ([ADR 0027](../docs/adr/0027-notifications-go-straight-to-usernotifications.md))
+- `src-tauri/src/windowstate.rs`: the remembered size and position of the window (no Tauri, testable)
 - `src-tauri/src/ticker.rs`: refresh every 3 minutes, also while the window is hidden; `autostart.rs`: login item through `SMAppService` (first-start rule, switch `--unregister-login-item`)
 - `src-tauri/tests/`: core call against a test program (`core_cli.rs`) and the app's permissions (`capabilities.rs`)
 - Plugins: `global-shortcut`, `single-instance` (the login item goes directly through `objc2-service-management`, notifications through `objc2-user-notifications`); permissions in `src-tauri/capabilities/default.json`

@@ -45,7 +45,7 @@ Apply every rule, in this order:
    pace. It is an estimate; compare it with `reset_at` when you quote it ("limit around Thu 14:00, reset Fri
    09:00"). `null` means no limit is expected before the reset (also `null` when `level` is `limited`, the limit is already reached).
 9. **`metering`** on the week window: usage periods behind the forecast. `factor` is how much usage counts
-   now against normal (0.5: half), `periods` lists those that touch the running week with `source` (`announced` by
+   now against normal (0.5: half), `periods` lists those that touch the running week, and own entries that ended before it within the last 70 days, with `source` (`announced` by
    Anthropic, `own` by the user with `metering add`, or `detected` in the user's own data after it ended) and `phase`
    `upcoming`, `running` or `ended`, `changes` lists the user's lasting changes (`start`, `factor`, on top of the
    periods), and `repriced_weeks` counts the past weeks converted to the running week's rate. Use it to explain why a forecast changed. `null` means no period plays a part.

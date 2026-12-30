@@ -238,6 +238,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `history-damaged.sqlite3` | the last broken history, or a damaged copy beside a lost one, set aside, `0600` |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
+| `percent_value.json` | what one percent of the week limit brought, written from the usage per hour ([fields](cli.md#tokens-per-point)) |
 | `metering.json`, `metering.lock` | your own periods (`metering add`) and the lock for changing them |
 | `install.json` | the install record: origin, Python, Claude Code's folder, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |

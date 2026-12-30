@@ -161,7 +161,8 @@ def main(argv: "list[str] | None" = None) -> int:
                                   "if another blend exponent fits better, and the share of use in jumps.")
     bench.add_argument("--json", action="store_true", help="JSON output instead of the table")
     doctor = command("doctor", "Check the setup: hook for Agent, permission, MCP server, guard switch, budget.json, "
-                               "statusline, skill link, guard log. Read only; exit 1 on an error, 0 on ok or warnings.")
+                               "statusline, skill link, guard log, log retention, usage per hour, own entries, config.json, "
+                               "install record, Claude Code folder. Read only; exit 1 on an error, 0 on ok or warnings.")
     doctor.add_argument("--json", action="store_true", help="JSON output instead of the table")
     setup = command("setup", "Install tokentempo for this user: copy of the core, wrapper, install record, "
                              "collector (launchd) and statusline; the switches --guard, --mcp and --skill-link add "

@@ -83,5 +83,5 @@ Only on a change to "↘ ease off" or "■ limit reached", not on every update. 
 
 ## Deliberately left out
 
-- No to-do suggestions, no analysis of projects or contents.
+- No to-do suggestions, no analysis of message contents.
 - No color as the only signal.

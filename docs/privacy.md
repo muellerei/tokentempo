@@ -29,7 +29,9 @@
 | `state.json` | last state of the limits |
 | `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor) and the lasting entries they were computed with, and the paths of the log folders the last successful collection read; readable by your user only (`0600`) |
 | `history-copy.sqlite3` | a copy of `history.sqlite3`, renewed after each collection that read the session logs, at most about once an hour, so with the same contents, names included; `0600` |
-| `history-damaged.sqlite3` | only after a damage: the last broken `history.sqlite3`, or a damaged copy found beside a history that was gone, set aside, names included (with `history-damaged.sqlite3-journal` if there was a journal); at most one; `0600` |
+| `history-damaged.sqlite3` | only after a damage: the last broken `history.sqlite3`, or a damaged copy found beside a history that was gone, set aside, names included; at most one; `0600` |
+| `history.sqlite3-journal`, `history-copy.sqlite3-journal`, `history-damaged.sqlite3-journal` | the SQLite journals of these three: there while one is written, left behind by an interrupted write (and set aside with a damaged history); pages of the database, names included |
+| `history.sqlite3.new`, `history-copy.sqlite3.new`, `history-damaged.sqlite3.new`, `history.sqlite3.empty` | only while a copy, a restore or a set-aside is under way: the new file before it takes the place of the old one (`.new`, names included), and an empty history to restore from when there is no usable copy (`.empty`, no data); `0600` |
 | `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `metering.json` | your [own entries](forecast.md#own-entries) (start, end, factor or `ignore`), only there after `metering add`; readable by your user only (`0600`) |
@@ -40,12 +42,17 @@
 | `pending_drop.json` | unconfirmed big drop (possible early reset) |
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |
+| `budget.lock` | empty lock that keeps two writes of `budget.json` apart |
 | `guard-log.jsonl` | subagent starts of the last 35 days: time (`ts`), session (`session_id`), identifier (`toolUseId`), type (`subagent_type`), model (`model`), family (`family`), level (`level`) and factor (`factor`) and the guard's decision (`decision`: `none`, `hint`, `ask`, `ask_unattended`); no task text |
+| `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | empty files: the lock for counting and appending, and the mark of the last cleanup of the log (at most one a day) |
+| `guard-log.jsonl.tmp` | only during that cleanup: the lines of `guard-log.jsonl` that stay, before they take its place |
 | `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), and the paths of the log folders they were read from; no message text. After `collect --forget-names` only the time of the removal, until the next report |
 | `baseline.json` | shares per model family (main session, subagents) over 14 days, once before the steering |
 | `logs/collector.log` | output of the collector |
 | `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, the path of Claude Code's folder if `CLAUDE_CONFIG_DIR` was set, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |
 | `app/`, `bin/tokentempo`, `setup.lock` | the copy of the core, the wrapper that starts it, the lock that keeps two runs of `setup` apart |
+| `app.new-*`, `app.old-*` | only while `setup` or the collector replaces the copy of the core: the new and the previous copy, program files only; an interrupted run can leave them behind until the next replacement or `teardown` removes them |
+| `.tmp-*` | a file being written, before it takes the place of the one it replaces, so with the same contents, names included for the cost reports; `0600`; a killed write leaves one behind, `collect --forget-names` removes those older than a minute |
 
 ## Usage per hour
 

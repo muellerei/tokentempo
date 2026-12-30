@@ -47,11 +47,11 @@ The core gets its numbers in three ways, stores them locally and computes the fo
  │                                  │        │
  │  Shell: Rust/Tauri (src-tauri)   │        └── mcp (stdio) ────────────────────▶ agents via MCP
  │   • calls the core only from a   │            budget_status, reserve, costs,     (docs/mcp.md)
- │     fixed list: json, collect    │            baseline_compare, rhythm,
- │     --force, collect             │            guard_stats
- │     --forget-names and config    │
- │     for api_fallback, language,  │
- │     detected_periods,            │
+ │     fixed list: json, json       │            baseline_compare, rhythm,
+ │     --no-costs, collect --force, │            guard_stats
+ │     collect --forget-names and   │
+ │     config for api_fallback,     │
+ │     language, detected_periods,  │
  │     collect_names                │
  │   • menu bar, Dock, window,      │
  │     ticker every 3 min           │
@@ -209,10 +209,11 @@ the statusline, only once a day in `collect`.
 | `src/tokentempo/` | core (modules see below) |
 | `src/cli.py` | command line, entry point for all calls |
 | `scripts/check.sh` | all tests: core under `python3` and `/usr/bin/python3` (3.9), interface (`node --test`), shell (`cargo test`), all at the same time; single parts with `python`, `ui`, `rust` |
-| `scripts/hooks/pre-commit` | before every commit calls the parts of `check.sh` that touch the staged files; active with `git config core.hooksPath scripts/hooks` |
+| `scripts/hooks/pre-commit` | before every commit with staged files runs the core tests (they also read the docs, workflows, scripts and `app/`), plus `ui` for `app/ui`, `app/ui-tests` and `src/tokentempo`, plus `rust` for `app/src-tauri` and `docs/cli.md`; active with `git config core.hooksPath scripts/hooks` |
 | `install.sh`, `uninstall.sh` | thin shells for the clone: find a Python and run `tokentempo setup` and `tokentempo teardown` |
 | `scripts/check-app-bundle.sh` | judges a built app: fixed identifier, valid signature, both architectures, version, the file of licence notices; used by the release and testable alone |
 | `scripts/check-licence-notices.py` | checks the file of licence notices against `cargo tree` of both targets: every crate, a text of its own for every needed part of its licence, no placeholder, a source line for MPL-2.0 ([ADR 0026](adr/0026-licence-notices-come-from-cargo-about.md)) |
+| `scripts/ci-retry.sh` | `<run-id> [<owner/repo>]`: waits for a run of GitHub Actions and starts its failed jobs again, at most five times, only when GitHub had no runner for every one of them (read from the annotation of the job, because such a job ends as `cancelled` like one cancelled by hand); needs `gh` |
 | `.github/workflows/` | `ci.yml` (checks on every push and pull request), `release.yml` (the release, see [Release](#release)) |
 | `tests/` | tests with `unittest` |
 | `app/` | Mac app: `ui/` (interface `index.html`, adapter `desktop.js`, texts `texts.js`, sentence text `weektext.js`; the folder the app bundles), `ui-tests/` (tests of the interface), `src-tauri/` (shell in Rust), `build.sh` |
@@ -236,6 +237,8 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `history.sqlite3` | history (changes only) and the [usage per hour](privacy.md#usage-per-hour), `0600` |
 | `history-copy.sqlite3` | copy of `history.sqlite3` to restore it from, `0600` |
 | `history-damaged.sqlite3` | the last broken history, or a damaged copy beside a lost one, set aside, `0600` |
+| `history.sqlite3-journal`, `history-copy.sqlite3-journal`, `history-damaged.sqlite3-journal` | SQLite journals of the three |
+| `history.sqlite3.new`, `history-copy.sqlite3.new`, `history-damaged.sqlite3.new`, `history.sqlite3.empty` | short-lived files of a copy, a restore or a set-aside (`historycopy.py`) |
 | `usage.lock`, `changes.lock` | locks of the usage per hour: reading the logs, writing the database |
 | `session_history.json` | weighted activity per hour of the last 12 weeks, written from the usage per hour |
 | `percent_value.json` | what one percent of the week limit brought, written from the usage per hour ([fields](cli.md#tokens-per-point)) |
@@ -243,6 +246,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `install.json` | the install record: origin, Python, Claude Code's folder, what `setup` wrote ([cli.md](cli.md#installjson)) |
 | `setup.lock` | lock that keeps two runs of `setup` or `teardown` apart |
 | `app/`, `bin/tokentempo` | the copy of the core and the wrapper |
+| `app.new-*`, `app.old-*` | the new and the previous copy while the copy is replaced (`installer.replace_tree`) |
 | `collector.json` | beat and pauses of the collector, plus `bench_day`, `bench_periods`, `bench_error`, `bench_slow` of the benchmark run and `history_restored` (when the history was last restored, and whether from the copy) |
 | `benchmark.json` | result of the daily benchmark, [cli.md](cli.md) |
 | `config.json` | settings (optional), see [settings.md](settings.md) |
@@ -252,7 +256,7 @@ switches: [cli.md](cli.md#setup-and-teardown-install-and-remove). The decision: 
 | `budget.json`, `budget.lock` | budget state for agents (schema in [cli.md](cli.md)) and its write lock |
 | `guard-log.jsonl` | starts that the guard has seen (written by `guard.py`, read by `costs` and `guardstats`), 35 days |
 | `guard-log.jsonl.lock`, `guard-log.jsonl.pruned` | lock for appending and counting; marker of the last cleanup (at most once a day) |
-| `.tmp-*` | short-lived temp files when writing the JSON files atomically; `guard-log.jsonl.tmp` when cleaning up the log. Both disappear on the rename |
+| `.tmp-*`, `guard-log.jsonl.tmp` | short-lived temp files when writing a file atomically and when cleaning up the log. Both disappear on the rename |
 | `baseline.json` | starting state of the model shares (`paths.baseline_file()`, written by `costs --baseline`) |
 
 Outside the data folder the Mac app creates only:
@@ -333,7 +337,7 @@ as long as it fulfills this contract.
 
 ## Release
 
-A pushed tag `v<version>` runs `.github/workflows/release.yml` on a pinned `macos-15` image, in two stages. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps on the zip it gets from `build` as an artifact, and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
+A pushed tag `v<version>` runs `.github/workflows/release.yml` on pinned images, in two stages: the job `build` on `macos-15`, the jobs after it on `ubuntu-24.04`, because macOS runners are scarce and they need no Mac tool. The job `build` (steps 1 and 3 to 6) runs code that is not ours (`cargo install`, the build scripts of every crate), so it holds a read token only and no OIDC token. The job `publish` (steps 2, 7 and 8) holds the rights to publish and to sign, runs only our own steps on the zip it gets from `build` as an artifact, and starts only after `build` has passed. In this order, and a failing step stops the release before anything is published:
 
 1. The tag must equal `__version__` in `src/tokentempo/__init__.py`, and the changelog needs a non-empty section for the version (`scripts/release-notes.sh`), which becomes the release notes.
 2. The job `publish` downloads the zip of step 6 with `actions/download-artifact`, which compares the digest with the one measured at upload and stops on a difference (`digest-mismatch: error`, set in the workflow and held by a test). That protects the transfer between the jobs only, not against a build that was manipulated in `build`. It then makes the source archive `tokentempo-<version>.tar.gz` with `git archive`; the SHA-256 of both files goes into the notes.

@@ -2,6 +2,14 @@
 
 All notable changes to tokentempo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- [docs/privacy.md](docs/privacy.md#files-libraryapplication-supporttokentempo) and [docs/architecture.md](docs/architecture.md) now list every file tokentempo can leave in its data folder, also the locks and the short-lived files of a write, and a test keeps those lists and the calls of the Mac app in step with the code.
+- For contributors: the pre-commit hook runs the core tests for every commit, also one of docs alone.
+- For contributors: `scripts/ci-retry.sh` starts a run of GitHub Actions again when GitHub had no runner for it, and the release jobs after the build run on Linux.
+
 ## [0.5.0] - 2026-12-30
 
 tokentempo now keeps, per hour, what your tokens were used for, and shows from it what one percent of the weekly limit brings. When a percent suddenly brings clearly more or fewer tokens, the app says so without guessing why. The costs section estimates how many points each project took, and `tokentempo metering add` lets you enter a change of plan yourself. The measured history now heals from a copy, and the app shows its numbers before the costs are ready.

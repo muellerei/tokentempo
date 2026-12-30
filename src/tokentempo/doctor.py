@@ -284,7 +284,8 @@ def check_history(ctx: Context) -> Dict[str, Any]:
     restored = state.get(historycopy.NOTE) if isinstance(state, dict) else None
     at = restored.get("at") if isinstance(restored, dict) else None
     if isinstance(at, (int, float)) and ctx.now - at <= 7 * 86400:
-        return _result("history", "restored" if restored.get("from_copy") else "restarted", last=at)
+        return _result("history", "restored" if restored.get("from_copy") else "restarted", last=at,
+                       damaged=paths.history_damaged_file().exists())
     copy = paths.history_copy_file()
     if historycopy.has_collected(paths.database_file()):
         try:
@@ -395,6 +396,7 @@ def message_keys() -> List[str]:
                 keys.append("doctor.install.ok.python")
             if status != OK:
                 keys.append(f"doctor.{check}.{code}.fix")
+    keys += ["doctor.history.restored.file", "doctor.history.restarted.file"]
     keys += ["doctor.config.invalid.many", "doctor.config.typo.many", "doctor.config.names_off",
              "doctor.config.typo.pair", "doctor.config.more"]
     return keys
@@ -414,6 +416,8 @@ def _text(t: Translator, check: Dict[str, Any], suffix: str = "") -> str:
     if check["code"] == UNREADABLE:
         return t(f"doctor.{UNREADABLE}{suffix}")
     key = f"doctor.{check['id']}.{check['code']}"
+    if "damaged" in detail:  # name the file set aside only while it is there
+        detail["file"] = t(f"{key}.file") + " " if detail["damaged"] else ""
     if key == "doctor.install.ok" and detail.get("python"):
         key += ".python"  # the wrapper's interpreter is known (a wrapper before 0.2.0 does not tell)
     if check["id"] == "config" and check["code"] in ("invalid", "typo"):

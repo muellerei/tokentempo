@@ -213,7 +213,7 @@ class ForgetNamesCommandTests(TempHomeTestCase):
         paths.costs_cache_file().write_text('{"current": "geheimzweig"}')
         code, text = self.forget()
         self.assertEqual(code, 0, text)
-        self.assertFalse(paths.costs_cache_file().exists())
+        self.assertNotIn("geheimzweig", paths.costs_cache_file().read_text())
 
     def test_the_costs_cache_goes_without_a_history_too(self) -> None:
         self.config("en", False)
@@ -222,7 +222,7 @@ class ForgetNamesCommandTests(TempHomeTestCase):
         code, text = self.forget()
         self.assertEqual(code, 0, text)
         self.assertIn("no history", text)
-        self.assertFalse(paths.costs_cache_file().exists())
+        self.assertNotIn("geheimzweig", paths.costs_cache_file().read_text())
 
     def test_the_costs_cache_stays_when_nothing_is_changed(self) -> None:
         def busy() -> "tuple[int, str]":

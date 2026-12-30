@@ -14,6 +14,9 @@ from typing import Any, Dict, List, Optional, Union
 _UNSAFE_TEXT = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 
 
+TEMP_PREFIX = ".tmp-"  # of the files `write_atomic` swaps in; a killed write leaves one behind
+
+
 def safe_text(value: Any) -> str:
     """Text for a terminal: every control or bidi character of a foreign value becomes ``?``."""
     return _UNSAFE_TEXT.sub("?", str(value))
@@ -61,7 +64,7 @@ def write_atomic(path: Path, content: Union[str, bytes], mode: Optional[int] = N
     The file is ``0600`` (``mkstemp``) unless ``mode`` says otherwise; a failed write leaves no temporary file behind.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(content.encode("utf-8") if isinstance(content, str) else content)

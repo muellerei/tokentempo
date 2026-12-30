@@ -39,12 +39,13 @@ The measured percentages are stored only in `history.sqlite3`. After each run th
 `bootstrap`), tokentempo copies it to `history-copy.sqlite3`; a copy that fails SQLite's quick check or cannot be
 written leaves the older one in place and does not make the run fail. The history is restored when it is damaged, or
 when it is missing, empty or has never finished a collection while the copy has: by `collect` before anything else,
-and by whoever is about to write into it (the collection of `collect` and `bootstrap`, `collect --forget-names`),
+and by the reading of the session logs (`collect`, `bootstrap`) and `collect --forget-names` before they write,
 under the same lock as the writing, so that a `collect` whose first attempt failed tries again. A damaged file is
-copied to `history-damaged.sqlite3` before; without a usable copy the history then starts empty. A locked file and one
-without permission are left alone. What was measured after the copy was made is lost, usually a value or none; the
-collection then reads the logs since the copy again. `collector.json` notes it as `history_restored`, and `doctor`
-tells it for seven days.
+copied to `history-damaged.sqlite3` before; without a usable copy the history then starts empty. A damaged copy beside a
+history that is gone or has never finished a collection is moved to `history-damaged.sqlite3` too, unless a file is
+there already, and counts as such a restart. A locked file and one without permission are left alone. What was measured
+after the copy was made is lost, usually a value or none; the collection then reads the logs since the copy again.
+`collector.json` notes it as `history_restored`, and `doctor` tells it for seven days.
 
 While a restore is still due, nothing is written over the copy. If it fails (a lock, a full disk) or the copy cannot
 be read at the moment, a history that is damaged or has never finished a collection collects nothing: the run notes
@@ -626,9 +627,11 @@ discarded) to `collector.json`.
 `tokentempo collect --forget-names` removes the names of folders, projects, branches, agent roles, skills and MCP
 servers from the [usage per hour](privacy.md#usage-per-hour). Rows that then differ in nothing are added up, so the
 numbers per hour stay; model, effort, speed, entry point and the plan history stay too. The database file is rebuilt
-afterwards, so the names are gone from its bytes. `costs-cache.json` is deleted too, because it holds project,
-branch and role names; the next `json` with costs builds it again from the session logs of Claude Code, with the names
-in them. It does not collect anything. It does not go together with `--force`.
+afterwards, so the names are gone from its bytes. The reports in `costs-cache.json` are removed too,
+because they hold project, branch and role names. The time of the removal takes their place, so that a report that was
+being read meanwhile is shown but not saved. The next `json` with costs builds the file again from the session logs of
+Claude Code, with the names in them. Temporary files (`.tmp-*`) that a killed write left in the data folder are
+deleted once they are older than a minute. It does not collect anything. It does not go together with `--force`.
 
 The names are overwritten in the file together with the deletion, and the rebuild also removes what earlier changes
 left in free pages. It needs room for a second version of the file; if it fails, the exit code is 1, `names_stored`
@@ -638,7 +641,10 @@ A damaged history is [restored](#restoring-the-history) first. If that restore i
 or has never finished a collection while its copy has), the exit code is 1 and nothing is removed, neither the copy
 nor `costs-cache.json`. If the history gets lost or damaged while the command runs, the copy stays too. Afterwards the
 copy of the history is written again without names, and `history-damaged.sqlite3` and the leftovers of interrupted
-copies are deleted; without a history, the copy goes too. If the new copy cannot be written, the old one is deleted
+copies are deleted; without a history, the copy goes too. One exception: after a restart without a usable copy,
+`history-damaged.sqlite3` is the only source of the earlier percentages and stays. The names are then removed everywhere
+else, the exit code is 1 and `names_stored` stays `true` until you have deleted that file and run the command again;
+`sqlite3 history-damaged.sqlite3 .recover` can often save its values before. If the new copy cannot be written, the old one is deleted
 and the exit code is 1.
 
 One line of text in the language of the setting `language`. Exit code 0 when the names are removed or there is no

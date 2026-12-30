@@ -470,14 +470,14 @@ const FORGET = {
     question: "Gespeicherte Namen endgültig entfernen? Die Zahlen bleiben. Die Kosten zeigen weiter Namen aus den Protokollen von Claude Code, auch in Backups können noch welche stehen.",
     yes: "Entfernen", no: "Abbrechen",
     done: "Gespeicherte Namen entfernt.",
-    failed: "Die Namen konnten nicht entfernt werden: ",
+    failed: "Das Entfernen der Namen ist nicht abgeschlossen: ",
   },
   en: {
     button: "Remove stored names",
     question: "Remove the stored names for good? The numbers stay. The costs still show names from the session logs of Claude Code, and backups may contain some too.",
     yes: "Remove", no: "Cancel",
     done: "Stored names removed.",
-    failed: "The names could not be removed: ",
+    failed: "Removing the names is not finished: ",
   },
 };
 const FORGET_CALL = "collect --forget-names";

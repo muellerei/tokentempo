@@ -82,11 +82,16 @@ def restore(now: float) -> None:
         _heal(now)
     except Exception as exc:  # noqa: BLE001 - what counts is the state it leaves
         failure = exc
-    history = paths.database_file()
-    # A history that is only locked must not fail here earlier than the write that follows would.
-    if is_damaged(history) or _behind_the_copy(history, WAIT_SECONDS):
-        raise failure or sqlite3.OperationalError("the history is not restored from its copy yet, nothing was "
-                                                  "changed; the next run tries again")
+    history, cause, behind = paths.database_file(), None, True
+    if not is_damaged(history):
+        # A history that is only locked must not fail here earlier than the write that follows would.
+        try:
+            behind = not _collected(history, WAIT_SECONDS) and usable_copy() is not False
+        except (sqlite3.Error, OSError) as exc:  # why it cannot be told is what stops the write
+            behind, cause = usable_copy() is not False, exc
+    if behind:
+        raise failure or cause or sqlite3.OperationalError("the history is not restored from its copy yet, nothing "
+                                                           "was changed; the next run tries again")
     if failure is not None:
         print(f"tokentempo: could not restore the history: {safe_text(failure)}", file=sys.stderr)
 
@@ -114,16 +119,19 @@ def name_files() -> Tuple[Tuple[Path, ...], Tuple[Path, ...]]:
     return (copy, _beside(copy, ".new"), _beside(history, ".new")), (aside, _beside(aside, ".new"))
 
 
-def forget(has_history: bool) -> None:
+def forget(has_history: bool) -> bool:
     """Remove every file that may still hold forgotten names and copy the history anew.
+
+    Returns True if the file set aside stays: after a restart without a copy nothing else holds the earlier values.
 
     The caller holds the usage lock. Raises if the copy cannot be written again; the old one is gone then.
     Raises `CopyKept` instead if the history was lost or damaged meanwhile: the old copy is all there is.
     """
     history, copy = paths.database_file().resolve(), paths.history_copy_file()
     readable, damaged = name_files()
+    kept = paths.history_damaged_file() if _is_only_source() else None
     for leftover in (*readable, *damaged, _beside(history, ".empty")):
-        if leftover != copy:
+        if leftover not in (copy, kept):
             _remove(leftover)
     try:
         if has_history:
@@ -135,34 +143,47 @@ def forget(has_history: bool) -> None:
             raise CopyKept(str(exc)) from exc
         _remove(copy)
         raise
+    return kept is not None
 
 
 def has_collected(path: Path, wait: Optional[float] = None) -> Optional[bool]:
     """Whether the history holds a finished collection; None if that cannot be told right now."""
     try:
-        if not path.exists() or path.stat().st_size == 0:
-            return False
-        with closing(open_read_only(path, wait)) as conn:
-            if not has_table(conn, "harvest"):
-                return False
-            return conn.execute("SELECT 1 FROM harvest WHERE last_success IS NOT NULL").fetchone() is not None
+        return _collected(path, wait)
     except (sqlite3.Error, OSError):
         return None
 
 
-def _behind_the_copy(history: Path, wait: Optional[float] = None) -> bool:
+def _collected(path: Path, wait: Optional[float]) -> bool:
+    """`has_collected` with the reason why it cannot be told."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with closing(open_read_only(path, wait)) as conn:
+        if not has_table(conn, "harvest"):
+            return False
+        return conn.execute("SELECT 1 FROM harvest WHERE last_success IS NOT NULL").fetchone() is not None
+
+
+def _behind_the_copy(history: Path) -> bool:
     """Whether `history` holds no finished collection while the copy may: then it must not take its place."""
-    return has_collected(history, wait) is not True and usable_copy() is not False
+    return has_collected(history) is not True and usable_copy() is not False
 
 
 def _heal(now: float) -> None:
     history = paths.database_file().resolve()  # a symlink has to stay one
     copy = paths.history_copy_file()
     damaged = _is_broken(history)
-    if not damaged and not (has_collected(history) is False and usable_copy()):
-        return
     if damaged:
         _set_aside(history)
+    else:
+        if has_collected(history) is not False:
+            return
+        if is_damaged(copy):
+            _note(now, from_copy=False)  # first: a file set aside without the note counts as of no use
+            _set_copy_aside(copy)
+            return
+        if not usable_copy():
+            return
     from_copy = bool(usable_copy())
     new, empty = _beside(history, ".new"), _beside(history, ".empty")
     try:
@@ -189,10 +210,33 @@ def _heal(now: float) -> None:
     finally:
         _remove(new)
         _remove(empty)
+    _note(now, from_copy)
+
+
+def _note(now: float, from_copy: bool) -> None:
     state = read_json(paths.collector_state_file(), default={})
     state = state if isinstance(state, dict) else {}
     state[NOTE] = {"at": int(now), "from_copy": from_copy}
     write_json_atomic(paths.collector_state_file(), state)
+
+
+def _is_only_source() -> bool:
+    """Whether the history started anew without a copy and the file of before is still there."""
+    state = read_json(paths.collector_state_file(), default={})
+    note = state.get(NOTE) if isinstance(state, dict) else None
+    return isinstance(note, dict) and note.get("from_copy") is False and paths.history_damaged_file().exists()
+
+
+def _set_copy_aside(copy: Path) -> None:
+    """Move a damaged copy out of the way of the next one, unless a file is set aside already."""
+    aside = paths.history_damaged_file()
+    if aside.exists():
+        return
+    _remove_journal(aside)
+    journal = _beside(copy, "-journal")
+    if journal.exists():
+        os.replace(journal, _beside(aside, "-journal"))
+    os.replace(copy, aside)
 
 
 def _is_broken(history: Path) -> bool:

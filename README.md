@@ -150,7 +150,7 @@ Tight week
 - **[MCP server](GLOSSARY.md#mcp-server) (`tokentempo mcp`),** read only: `budget_status`, `costs`, `baseline_compare`, `reserve`, `rhythm` and `guard_stats`.
 - **Guard (`tokentempo guard`),** a PreToolUse hook for the `Agent` tool. It adds a hint or asks, and it asks only for expensive model families (every one except haiku and sonnet, [ADR 0009](docs/adr/0009-expensive-means-every-family-except-haiku-and-sonnet.md)). `tokentempo guard-stats` shows what it did.
 - **Stronger model only with proof.** `upgrade_allowed` stays false until the benchmark has shown the forecast hits on your own weeks ([ADR 0008](docs/adr/0008-upgrading-to-a-stronger-model-needs-proven-accuracy.md)).
-- **`tokentempo doctor`** checks the setup (hook, permission, MCP server, statusline, skill link, budget file, guard log, the folder of Claude Code, log retention, the hourly values from the logs, your own entries, the settings file), read only, exit 1 on an error.
+- **`tokentempo doctor`** checks the setup (the installation, hook, guard switch, permission, MCP server, statusline, skill link, budget file, guard log, the folder of Claude Code, log retention, the hourly values from the logs, your own entries, the settings file), read only, exit 1 on an error.
 
 The skill in [`skills/tokentempo/`](skills/tokentempo/SKILL.md) tells agents how to read these numbers and ends with an example policy: keep the planned model while the week has room, go one model step down and run agents one after another when it gets tight, and check `reserve` before a large piece of work. Rules of your own, for example in `CLAUDE.md`, take precedence.
 

@@ -30,6 +30,11 @@ class FormatTests(unittest.TestCase):
         self.assertEqual((t.number(1.5, 2, trim=True), t.number(7.0, 4, trim=True), t.number(0.25, 4, trim=True)),
                          ("1,5", "7", "0,25"))
 
+    def test_the_app_can_show_the_whole_text_of_a_kept_file(self) -> None:
+        # The window cuts an answer at 300 characters, and what to do stands at the end of this one.
+        for lang in ("de", "en"):
+            self.assertLessEqual(len(Translator(lang)("forget.damaged_kept")), 300)
+
     def test_integer_groups_thousands(self) -> None:
         self.assertEqual((Translator("de").integer(1234567.4), Translator("en").integer(1234567.4)),
                          ("1.234.567", "1,234,567"))

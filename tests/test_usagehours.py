@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -18,7 +19,7 @@ from helpers import DAY, SECRET, TempHomeTestCase, remember_claude_dir, response
 from test_changes import SEEDS, SONNET, OPUS, T0, token_hours, trajectory, week_samples
 from tokentempo import app, changes, forecasts, historycopy, locking, metering, ownentries, paths, sessionlogs, usagehours
 from tokentempo.config import Config
-from tokentempo.jsonio import write_json_atomic
+from tokentempo.jsonio import read_json, write_json_atomic
 from tokentempo.model import Snapshot, Window
 from tokentempo.store import Store
 
@@ -628,6 +629,32 @@ class ForgetNamesTests(NameTestCase):
         self.assertEqual([n for n in names if (paths.data_dir() / n).exists()], [])
         self.assertTrue(paths.history_copy_file().exists())
 
+    def test_old_temporary_files_go_and_a_fresh_one_stays(self) -> None:
+        save_config(Config(collect_names=False))
+        folder = paths.data_dir()
+        old, fresh = folder / ".tmp-old", folder / ".tmp-fresh"
+        for path in (old, fresh):
+            path.write_bytes(b"geheim")
+        os.utime(old, (time.time() - 120,) * 2)
+        self.assertEqual(app.forget_names()[0], 0)
+        self.assertEqual((old.exists(), fresh.exists()), (False, True))
+
+    def failing_insert(self) -> None:
+        """An error after which SQLite has ended the transaction itself, as on a full disk."""
+        with closing(sqlite3.connect(str(paths.database_file()))) as conn, conn:
+            conn.execute("CREATE TRIGGER t BEFORE INSERT ON usage_hours BEGIN "
+                         "SELECT RAISE(ROLLBACK, 'database or disk is full'); END")
+
+    def test_a_rolled_back_transaction_keeps_its_cause(self) -> None:
+        self.log("p/s.jsonl", named(H, "a"))
+        self.harvest()
+        self.failing_insert()
+        with self.assertRaisesRegex(sqlite3.Error, "disk is full"):
+            usagehours.forget_names()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.harvest(full=True), "failed")
+        self.assertIn("disk is full", read_json(paths.collector_state_file())["bootstrap_error"])
+
     def test_a_copy_that_cannot_be_renewed_is_deleted_and_said(self) -> None:
         self.stored_with_leftovers()
         with mock.patch.object(historycopy, "write_copy", side_effect=OSError("disk full")):
@@ -653,7 +680,11 @@ class ForgetNamesTests(NameTestCase):
     def test_without_a_history_no_file_stays(self) -> None:
         names = self.stored_with_leftovers()
         paths.database_file().unlink()
-        paths.history_copy_file().write_bytes(b"geheim " * 100)
+        # Whole but never collected: a damaged copy here would be set aside and kept.
+        paths.history_copy_file().unlink()
+        with closing(sqlite3.connect(str(paths.history_copy_file()))) as conn, conn:
+            conn.execute("CREATE TABLE other (text)")
+            conn.execute("INSERT INTO other VALUES ('geheim')")
         self.assertEqual(app.forget_names()[0], 0)
         self.assertEqual([n for n in names if (paths.data_dir() / n).exists()], [])
         self.assertFalse(paths.history_copy_file().exists())
@@ -742,6 +773,10 @@ class FailedForgettingTests(NameTestCase):
                 paths.history_damaged_file().unlink()
         save_config(Config(collect_names=False))
         paths.history_damaged_file().write_bytes(b"geheim " * 100)
+        # The unreadable history starts anew without a copy here, so what is set aside is the only source and stays.
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(app.forget_names()[0], 1)
+        paths.history_damaged_file().unlink()
         self.assertEqual(app.forget_names()[0], 0)
         self.assertIs(self.names_stored(), False)
 

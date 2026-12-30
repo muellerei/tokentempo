@@ -1,6 +1,6 @@
 # The history heals from an hourly copy
 
-After each run that read the session logs, `history.sqlite3` is copied to `history-copy.sqlite3`. `collect` and `bootstrap` restore it from there when it is damaged, missing, empty or has never finished a collection; a damaged file is set aside as `history-damaged.sqlite3` first.
+After each run that read the session logs, `history.sqlite3` is copied to `history-copy.sqlite3`. `collect` and `bootstrap` restore it from there when it is damaged, missing, empty or has never finished a collection; a damaged file is set aside as `history-damaged.sqlite3` first, also a damaged copy beside a history that is gone.
 
 The measured percentages stand nowhere else. The session logs give back the usage per hour as far as they are still there, never the percentages.
 
@@ -22,4 +22,4 @@ Files damaged by random bytes, by cutting them in half, by broken pages and by a
 
 ## Consequences
 
-The data folder holds the history about twice, three times after a damage, names included: `collect --forget-names` has to clean the copy and delete the file set aside. Whoever deletes the history by hand also deletes the copy. As long as a restore is due, nothing is collected, or the empty collection would replace the copy.
+The data folder holds the history about twice, three times after a damage, names included: `collect --forget-names` has to clean the copy and delete the file set aside, except after a restart without a usable copy: that file is then the only source of the earlier percentages, and the command says so. Whoever deletes the history by hand also deletes the copy. As long as a restore is due, nothing is collected, or the empty collection would replace the copy.

@@ -753,8 +753,13 @@ class HistoryTests(DoctorTestCase):
                 text = app.doctor(home=self.home, now=self.now)[1]
                 self.assertNotIn("doctor.history", text)
                 self.assertNotIn("{", text.split("history-damaged")[0][-80:])
-                if note and not note["from_copy"]:
-                    self.assertIn(".recover", text)
+                self.assertNotIn("history-damaged", text)
+                if note:
+                    paths.history_damaged_file().write_bytes(b"x")
+                    named = app.doctor(home=self.home, now=self.now)[1]
+                    paths.history_damaged_file().unlink()
+                    self.assertIn("history-damaged.sqlite3", named)
+                    self.assertEqual(".recover" in named, not note["from_copy"])
 
     def test_without_an_error_it_is_ok(self) -> None:
         self.series({"generated_at": self.now})

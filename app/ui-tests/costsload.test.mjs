@@ -500,3 +500,91 @@ test("a window hidden before the fast read ends reads no costs and leaves no loa
   assert.equal(p.full(), 0);
   assert.equal(hint(p), "");
 });
+
+// ---------------------------------------------------------------- removing the stored names
+
+// Costs on and shown, the settings open. `answer` is what the core says to the removal.
+async function removal({ answer = { code: 0, stdout: "ok\n", stderr: "" }, stored: settings = COSTS } = {}) {
+  const s = shell({ collect_names: false, names_stored: true });
+  const p = await start(s, { stored: settings });
+  const inner = p.desktop.core;
+  p.desktop.core = async args => (args[1] === "--forget-names" ? answer : inner(args));
+  await openSettings(p);
+  p.remove = async () => {
+    p.el("forgetBtn").onclick();
+    p.el("forgetConfirmBtn").onclick();
+    await p.settle();
+  };
+  return { s, p };
+}
+
+const REMOVALS = [
+  ["a removal", undefined],
+  ["a failed removal", { code: 1, stdout: "the database is locked", stderr: "" }],
+];
+
+for (const [name, answer] of REMOVALS) {
+  test(`${name} drops the held costs: they may carry the names`, async () => {
+    const { s, p } = await removal({ answer });
+    assert.match(p.view(), /feature-2/);
+    s.hold.fast = true;
+    s.hold.full = true;
+    await p.remove();
+    for (const step of ["before the numbers", "before the costs"]) {
+      assert.doesNotMatch(p.view(), /feature-/, step);
+      assert.match(section(p.view()), new RegExp(LOADING), step);
+      assert.match(hint(p), new RegExp(LOADING), step);
+      if (step === "before the numbers") await p.release("fast");
+    }
+    await p.release("full");
+    assert.match(p.view(), /feature-4/);
+    assert.equal(hint(p), "");
+  });
+}
+
+test("a costs read that was already running does not bring the names back after the removal", async () => {
+  const { s, p } = await removal();
+  s.hold.full = true;
+  await p.nextTick();
+  await p.remove();
+  assert.doesNotMatch(p.view(), /feature-/);
+  await p.release("full");
+  assert.doesNotMatch(p.view(), /feature-/, "the answer from before the removal is dropped");
+  assert.match(section(p.view()), new RegExp(LOADING));
+  assert.match(hint(p), new RegExp(LOADING));
+  assert.equal(p.full(), 3, "and read again");
+  await p.release("full");
+  assert.match(p.view(), /feature-6/);
+});
+
+test("a failed costs read after the removal does not fall back to the old names", async () => {
+  const { s, p } = await removal();
+  s.hold.full = true;
+  await p.remove();
+  await p.fail("full", new Error("broken"));
+  assert.doesNotMatch(p.view(), /feature-/);
+  assert.match(section(p.view()), /The costs could not be read: broken/);
+  assert.match(hint(p), /The costs could not be read: broken/);
+});
+
+test("a failed fast read after the removal leaves neither old names nor a loading hint", async () => {
+  const { s, p } = await removal();
+  s.hold.fast = true;
+  await p.remove();
+  await p.fail("fast", new Error("no numbers"));
+  assert.match(p.view(), /current values could not be read/);
+  assert.doesNotMatch(p.view(), /feature-/);
+  assert.doesNotMatch(p.view(), new RegExp(LOADING));
+  assert.equal(hint(p), "");
+});
+
+test("with the costs off the removal shows nothing of them", async () => {
+  const { s, p } = await removal({ stored: {} });
+  s.hold.fast = true;
+  await p.remove();
+  assert.doesNotMatch(p.view(), /<h2>Costs<\/h2>/);
+  assert.equal(hint(p), "");
+  await p.release("fast");
+  assert.doesNotMatch(p.view(), /<h2>Costs<\/h2>/);
+  assert.equal(p.full(), 0);
+});

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -21,7 +22,7 @@ from .forecast import WEEK_HOURS, STATUS_EARLY, Forecast
 from .forecasts import (DISPLAY_WAIT_SECONDS, build_forecasts, current_rhythm, effective_periods, rhythm_inputs,
                         store)
 from .i18n import STATUS_SYMBOLS, Translator, detect_language
-from .jsonio import encodable, read_json, safe_text, write_json_atomic
+from .jsonio import TEMP_PREFIX, encodable, read_json, safe_text, write_json_atomic
 from .model import FIVE_HOUR, SEVEN_DAY, Snapshot, Window
 from .sources import (RateLimitedError, SourceError, fetch_usage, parse_statusline, plan_label, read_credentials,
                       read_shared_cache)
@@ -386,17 +387,38 @@ def forget_names(config: Optional[Config] = None) -> "tuple[int, str]":
             if not held:
                 return 1, t("forget.busy")
             outcome = usagehours.forget_names()
-            # It holds names too, and with the costs off nothing would ever write it again.
-            paths.costs_cache_file().unlink(missing_ok=True)
+            _drop_costs_cache(time.time())
+            _drop_stale_temp_files(time.time())
             try:
-                historycopy.forget(outcome == "ok")
+                kept = historycopy.forget(outcome == "ok")
             except historycopy.CopyKept:
                 raise
             except (OSError, sqlite3.Error) as exc:
                 return 1, t("forget.copy_failed", error=safe_text(exc))
     except (OSError, sqlite3.Error) as exc:
         return 1, t("forget.failed", error=safe_text(exc))
+    if kept:
+        return 1, t("forget.damaged_kept")
     return 0, t(f"forget.{outcome}")
+
+
+def _drop_costs_cache(now: float) -> None:
+    """It holds names too, and with the costs off nothing would ever write it again.
+
+    What takes its place tells a report that is still being read not to save its names (`costs_detail`).
+    """
+    cache = paths.costs_cache_file()
+    cache.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # the names are gone either way
+        write_json_atomic(cache, {"cleared_at": now})
+
+
+def _drop_stale_temp_files(now: float) -> None:
+    """What a killed write left behind may hold names; a younger file may belong to a writer at work."""
+    for path in paths.data_dir().glob(TEMP_PREFIX + "*"):
+        with contextlib.suppress(FileNotFoundError):
+            if now - path.lstat().st_mtime > TEMP_STALE_SECONDS:
+                path.unlink()
 
 
 # ---------------------------------------------------------------- forecasts
@@ -464,6 +486,7 @@ def menu_title(t: Translator, snapshot: Snapshot, config: Config, now: float) ->
 # ---------------------------------------------------------------- costs
 
 COSTS_CACHE_SECONDS = 15 * 60
+TEMP_STALE_SECONDS = 60  # a write takes milliseconds
 COSTS_DETAIL_LIMIT = 50
 BASIS_WEEK = "week"
 BASIS_LAST_7_DAYS = "last_7_days"
@@ -512,6 +535,15 @@ def _cached_costs(saved: object, slot: str, key: Optional[float], folders: List[
     return None
 
 
+def _data_folder() -> "Optional[tuple[int, int]]":
+    """Which folder holds the data right now, without creating it; another one after a removal."""
+    try:
+        info = paths.data_path().stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
 def _detail_report(data: Dict[str, Any]) -> Dict[str, Any]:
     """The compact form of the app: ``COSTS_DETAIL_LIMIT`` rows per list, plus the weighted sum of the rows left out
     (summed from the full list before the cut, only here: `costs --json` and the MCP tool do not carry it)."""
@@ -536,11 +568,13 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
     those only; nothing is saved if they changed while the logs were read, the report is only shown then. What is
     missing is read in one pass over the logs, from the earliest start of the missing reports; if only the current one
     is, that is the current week alone. A missing, damaged, future-dated or old-form cache (no `current` entry) is
-    rebuilt; a failing rebuild gives no report.
+    rebuilt; a failing rebuild gives no report. Nothing is saved either if the cache or the data folder changed while
+    the logs were read: the names were forgotten or everything was removed meanwhile, or another run saved its report.
     """
     span, previous_span, basis = detail_spans(now, period)
     keys = {"current": None if period is None else period[0], "previous": previous_span[0] if previous_span else None}
     saved = read_json(paths.costs_cache_file(), default=None)
+    folder = _data_folder()
     roots = sessionlogs.log_roots()
     folders = _resolved_folders(roots)
     entries = {"current": _cached_costs(saved, "current", keys["current"], folders, now, COSTS_CACHE_SECONDS),
@@ -562,7 +596,9 @@ def costs_detail(now: float, period: Optional["tuple[float, float]"] = None
                 data = _detail_report(data)
                 data.update({"until": int(wanted[1]), "basis": basis})
                 entries[slot] = {"saved_at": int(now), "since": keys[slot], "roots": folders, "data": data}
-            if _resolved_folders(sessionlogs.log_roots()) == folders:
+            # The folder first: naming the cache file would create a removed one again.
+            if (_resolved_folders(sessionlogs.log_roots()) == folders and _data_folder() == folder
+                    and read_json(paths.costs_cache_file(), default=None) == saved):
                 write_json_atomic(paths.costs_cache_file(), entries)
         except (OSError, ValueError):
             return None, None

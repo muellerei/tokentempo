@@ -66,6 +66,11 @@ class CopyTestCase(HarvestTestCase):
             historycopy.heal(now)
         return err.getvalue()
 
+    def forget(self) -> tuple:
+        write_json_atomic(paths.config_file(), {"collect_names": False})
+        with contextlib.redirect_stderr(io.StringIO()):
+            return app.forget_names()
+
     def samples(self, path: Path = None) -> int:
         with closing(sqlite3.connect(str(path or self.db))) as conn:
             self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
@@ -308,12 +313,7 @@ class PendingHealTests(CopyTestCase):
     def error(self) -> object:
         return (read_json(paths.collector_state_file(), default={}) or {}).get("bootstrap_error")
 
-    def forget(self) -> tuple:
-        write_json_atomic(paths.config_file(), {"collect_names": False})
-        with contextlib.redirect_stderr(io.StringIO()):
-            return app.forget_names()
-
-    def assert_refused(self, before: bytes, cache_kept: bool = True) -> str:
+    def assert_refused(self, before: bytes) -> str:
         cache = paths.costs_cache_file()
         cache.write_text("{}")
         code, text = self.forget()
@@ -321,7 +321,7 @@ class PendingHealTests(CopyTestCase):
         self.assertEqual(code, 1)
         self.assertIn(start.split(":")[0], text)
         self.assertEqual(self.copy.read_bytes(), before)
-        self.assertEqual(cache.exists(), cache_kept)
+        self.assertTrue(cache.exists())
         return text
 
     def test_a_failed_healing_collects_nothing_over_the_copy(self) -> None:
@@ -437,9 +437,20 @@ class PendingHealTests(CopyTestCase):
                 return outcome
 
             with self.subTest(how), mock.patch.object(usagehours, "forget_names", forget_then_lose):
-                # The cache is derived from the logs and holds names; it goes with the names of the history.
-                self.assert_refused(before, cache_kept=False)
+                self.assert_refused(before)
+                # The cache is derived from the logs and holds names; its reports go with the names of the history.
+                self.assertNotIn("current", read_json(paths.costs_cache_file()))
             self.heal()
+
+    def test_a_locked_history_is_named_as_the_cause(self) -> None:
+        self.collected()
+        before = self.copy.read_bytes()
+        with closing(sqlite3.connect(str(self.db), isolation_level=None)) as holder, \
+             mock.patch.object(historycopy, "WAIT_SECONDS", 0.1), mock.patch.object(store, "READ_WAIT_SECONDS", 0.1):
+            holder.execute("BEGIN EXCLUSIVE")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+                historycopy.restore(NOW)
+        self.assertEqual(self.copy.read_bytes(), before)
 
     def test_without_a_usable_copy_a_new_history_collects(self) -> None:
         self.collected()
@@ -510,6 +521,110 @@ class PendingHealTests(CopyTestCase):
                 self.assertIn("could not copy the history", err.getvalue())
                 self.assertEqual(self.copy.read_bytes(), before)
                 self.assertNotIn("history-copy.sqlite3.new", self.data_files())
+
+
+class RestartWithoutCopyTests(CopyTestCase):
+    """After a restart without a copy the file set aside is the only source of the earlier percentages."""
+
+    def broken(self) -> bytes:
+        self.collected(copy=False)
+        damage_file(self.db, "garbage")
+        return self.db.read_bytes()
+
+    def test_forgetting_keeps_the_only_source_of_the_earlier_percentages(self) -> None:
+        for when in ("healed before", "healed by this call"):
+            with self.subTest(when):
+                for path in (self.db, self.copy, self.aside, paths.collector_state_file()):
+                    path.unlink(missing_ok=True)
+                broken = self.broken()
+                if when == "healed before":
+                    self.heal()
+                journal = self.aside.with_name(self.aside.name + "-journal")
+                if when == "healed before":  # setting a file aside removes the journal of an earlier one
+                    journal.write_bytes(b"of the damage")
+                cache = paths.costs_cache_file()
+                cache.write_text('{"current": "geheimzweig"}')
+                code, text = self.forget()
+                self.assertEqual(code, 1)
+                self.assertIn("history-damaged.sqlite3 .recover", text)
+                self.assertEqual(self.aside.read_bytes(), broken)
+                self.assertEqual(journal.exists(), when == "healed before")
+                self.assertNotIn("geheimzweig", cache.read_text() if cache.exists() else "")
+                self.assertNotIn(b"geheimzweig", self.db.read_bytes())
+                self.assertIs(usagehours.names_stored(), True)
+
+                self.aside.unlink()
+                self.assertEqual(self.forget()[0], 0)
+                self.assertFalse(journal.exists())
+                self.assertIs(usagehours.names_stored(), False)
+
+    def test_forgetting_deletes_the_file_after_a_restore_from_the_copy(self) -> None:
+        self.collected()
+        damage_file(self.db, "garbage")
+        self.heal()
+        self.assertTrue(self.aside.exists())
+        self.assertEqual(self.forget()[0], 0)
+        self.assertFalse(self.aside.exists())
+
+
+class DamagedCopyTests(CopyTestCase):
+    """A damaged copy beside a history that is gone is all that is left of the earlier percentages."""
+
+    def lose(self, how: str) -> None:
+        self.aside.unlink(missing_ok=True)
+        paths.collector_state_file().unlink(missing_ok=True)
+        self.db.unlink(missing_ok=True)
+        if how == "empty":
+            self.db.write_bytes(b"")
+        elif how == "uncollected":
+            Store(self.db).connect().close()
+
+    def damaged_copy(self) -> bytes:
+        self.copy.write_bytes(b"not a database " * 100)
+        return self.copy.read_bytes()
+
+    def test_it_is_set_aside_and_the_restart_is_noted(self) -> None:
+        self.collected()
+        for how in PendingHealTests.GONE:
+            with self.subTest(how):
+                self.lose(how)
+                broken = self.damaged_copy()
+                self.heal()
+                self.assertEqual(self.aside.read_bytes(), broken)
+                self.assertFalse(self.copy.exists())
+                self.assertEqual(self.note(), {"at": int(NOW), "from_copy": False})
+
+    def test_the_next_collection_does_not_write_over_it(self) -> None:
+        self.collected()
+        self.lose("missing")
+        broken = self.damaged_copy()
+        with contextlib.redirect_stderr(io.StringIO()):
+            app.bootstrap(force=True, now=NOW)
+        self.assertEqual(self.aside.read_bytes(), broken)
+
+    def test_what_is_set_aside_already_stays(self) -> None:
+        self.collected()
+        self.lose("missing")
+        self.damaged_copy()
+        self.aside.write_bytes(b"older")
+        self.heal()
+        self.assertEqual(self.aside.read_bytes(), b"older")
+        self.assertEqual(self.note(), {"at": int(NOW), "from_copy": False})
+
+    def test_a_new_data_folder_and_an_unreadable_copy_say_nothing(self) -> None:
+        self.heal()
+        self.assertIsNone(self.note())
+        self.collected()
+        self.lose("missing")
+        before = self.copy.read_bytes()
+        self.copy.chmod(0)
+        try:
+            self.heal()
+        finally:
+            self.copy.chmod(0o600)
+        self.assertEqual(self.copy.read_bytes(), before)
+        self.assertFalse(self.aside.exists())
+        self.assertIsNone(self.note())
 
 
 if __name__ == "__main__":

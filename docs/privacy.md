@@ -8,10 +8,10 @@
   - From Claude Code: `hooks.PreToolUse`, `permissions.allow`, `statusLine` and `cleanupPeriodDays` in `settings.json`; in the `.claude.json` your sessions read (in the home or in Claude Code's folder) only whether `mcpServers.tokentempo` (user or project) exists, nothing else, the file contains foreign data; whether the [folder](cli.md#claude-codes-folder) that `setup` noted can be listed.
   - From the data folder: `install.json`; `ts` in `guard-log.jsonl`; `bootstrap_error` and `history_restored` in `collector.json`; `generated_at` in `session_history.json`; whether `history.sqlite3` is whole and has finished a collection, and the age of its copy; whether `budget.json`, `metering.json` and `config.json` are there and valid.
   - Besides: whether the skill link exists, and the version in the app's `Info.plist`.
-  - It prints its verdicts, times and the paths of the installation and of Claude Code's folder. Of `config.json` it names the line and column of an error and the names of settings that are dropped or look misspelled, never a value.
+  - It prints its verdicts, times and the paths of the installation and of Claude Code's folder. Of an error in `config.json` it names the line and column or the name of the setting that is dropped or looks misspelled, never what stands there. Of the settings in use it shows whether the guard is on and from which age the budget file counts as stale.
 - **One setting of macOS.** With `language` on `auto`, the list of preferred languages (`AppleLanguages`) is taken from `~/Library/Preferences/.GlobalPreferences.plist`, or from `defaults` if that file cannot be used. Nothing else in it is used, and nothing of it is stored.
 - **MCP tools pass on project paths.** `costs` and `reserve` give every connected agent the project paths and branch names of all projects in the window together with token sums (no message content). The window is 14 days unless the agent passes `days` (up to 3650). The server is registered only on request (`tokentempo setup --mcp`, or by hand); `setup` does not register it otherwise and says what it hands out when it does. If the server was registered with `--scope user`, this applies to every Claude Code session, also in projects that should not see each other.
-- **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `collect --force`, `collect --forget-names`, `config api_fallback`, `config language`, `config detected_periods`, `config collect_names`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
+- **The Mac app reads only what `tokentempo json` delivers** and has no network connection: the app's content security policy allows no network sources (the interface's `style=` attributes are allowed through `style-src-attr` so that its inline styles work). It starts only the fixed list of core calls (`json`, `json --no-costs`, `collect --force`, `collect --forget-names`, `config api_fallback`, `config language`, `config detected_periods`, `config collect_names`), without a shell. The app's own data: the marker of the first start, the display settings and the last state for the notification in the interface's storage, the login item (see below).
 - **No credentials stored.** The Claude Code token is read only if the usage endpoint is explicitly switched on, and is never refreshed or stored.
 - **No tokens used.** The main source triggers no model request.
 
@@ -28,7 +28,7 @@
 | `state.json` | last state of the limits |
 | `history.sqlite3` | history (time, window, percent, reset, source) and the [usage per hour](#usage-per-hour), project and branch names included, plus the kept [detected periods](forecast.md#detected-periods) (start, end, factor) and the lasting entries they were computed with, and the paths of the log folders the last successful collection read; readable by your user only (`0600`) |
 | `history-copy.sqlite3` | a copy of `history.sqlite3`, renewed after each collection that read the session logs, at most about once an hour, so with the same contents, names included; `0600` |
-| `history-damaged.sqlite3` | only after a damage: the last broken `history.sqlite3`, set aside, names included (with `history-damaged.sqlite3-journal` if there was a journal); at most one; `0600` |
+| `history-damaged.sqlite3` | only after a damage: the last broken `history.sqlite3`, or a damaged copy found beside a history that was gone, set aside, names included (with `history-damaged.sqlite3-journal` if there was a journal); at most one; `0600` |
 | `percent_value.json` | how many million tokens a percent of the week limit brought, per week (with points, tokens and the share of Opus) and over 48 hours at a time, derived from the [usage per hour](#usage-per-hour) and your measurements; no names ([fields](cli.md#tokens-per-point)) |
 | `usage.lock`, `changes.lock` | empty locks that keep two runs from reading or writing the usage per hour at once |
 | `metering.json` | your [own entries](forecast.md#own-entries) (start, end, factor or `ignore`), only there after `metering add`; readable by your user only (`0600`) |
@@ -40,7 +40,7 @@
 | `config.json` | settings of the core |
 | `budget.json` | budget state for agents |
 | `guard-log.jsonl` | subagent starts of the last 35 days: time (`ts`), session (`session_id`), identifier (`toolUseId`), type (`subagent_type`), model (`model`), family (`family`), level (`level`) and factor (`factor`) and the guard's decision (`decision`: `none`, `hint`, `ask`, `ask_unattended`); no task text |
-| `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), and the paths of the log folders they were read from; no message text |
+| `costs-cache.json` | costs of the fields `costs` and `costs_previous` of `json` for the current and the previous week (the last 7 days without a week), the current week valid for 15 minutes: the same sums as `costs --json` (project path, branch, role, model family, tokens), and the paths of the log folders they were read from; no message text. After `collect --forget-names` only the time of the removal, until the next report |
 | `baseline.json` | shares per model family (main session, subagents) over 14 days, once before the steering |
 | `logs/collector.log` | output of the collector |
 | `install.json` | the install record: origin (`clone` or `homebrew`) and its path, the Python, the time, the path of Claude Code's folder if `CLAUDE_CONFIG_DIR` was set, and what `setup` wrote (the exact statusline and hook commands, whether it registered the MCP server, the target of the skill link); no data from Claude Code |
@@ -91,7 +91,7 @@ If `config.json` is there but cannot be read, is not a JSON object, or has somet
 choice is not overwritten, and `tokentempo doctor` reports it by key name only, never with a value.
 
 `tokentempo collect --forget-names` removes the names already stored and keeps the numbers. It needs the setting to be
-off first. It also deletes `costs-cache.json`. The costs still show names, because they are read from the session logs
+off first. It also removes the reports in `costs-cache.json`. The costs still show names, because they are read from the session logs
 of Claude Code, and the next report writes them to `costs-cache.json` again. Names also remain in those logs, in
 `guard-log.jsonl` (agent roles) and in backups such as Time Machine.
 
@@ -104,7 +104,9 @@ A history that is damaged, gone or empty is [restored from the copy](cli.md#rest
 `history.sqlite3` by hand also has to delete `history-copy.sqlite3`, else the history comes back.
 
 `tokentempo collect --forget-names` also writes the copy anew from the history without names and deletes
-`history-damaged.sqlite3` and whatever an interrupted copy or restore left behind.
+`history-damaged.sqlite3`, whatever an interrupted copy or restore left behind, and temporary files older than a minute.
+After a restart without a usable copy it keeps `history-damaged.sqlite3`, the only source of the earlier percentages,
+and says so.
 
 `tokentempo teardown --purge` deletes all of it with the data folder.
 

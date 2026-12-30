@@ -963,6 +963,11 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       console.warn(e);
       forgetError = e.message.slice(0, 300);
     }
+    // The held costs may carry the names, also after a failed removal: show none until they are read again.
+    costsRead = null;
+    costsAwaited = settings.showCosts;
+    showSettingsCostsHint();
+    redraw();
     await rereadAfterChange();
     forgetRunning = false;
     if ($("settingsDlg").open) fillSettings();

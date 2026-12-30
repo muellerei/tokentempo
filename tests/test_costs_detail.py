@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shutil
 import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from helpers import DAY, WEEK, TempHomeTestCase, remember_claude_dir, response
+from helpers import DAY, WEEK, TempHomeTestCase, remember_claude_dir, response, save_config
 
 from test_changes import T0, week_samples
 from test_costs import write_lines, write_meta
@@ -133,6 +135,71 @@ class CostsDetailTests(LogsTestCase):
             data = json.loads(app.export_json(Config(), self.now))
         self.assertIn("costs", data)
         self.assertIsNone(data["costs"])
+
+
+class ForgottenWhileReadingTests(LogsTestCase):
+    """A report that was still reading must not bring back what was removed meanwhile."""
+
+    def during(self, action) -> "dict | None":
+        real = costs.report_periods
+
+        def report(*args, **kwargs):
+            data = real(*args, **kwargs)
+            action()
+            return data
+
+        with mock.patch.object(costs, "report_periods", report):
+            return detail(self.now)
+
+    def forget(self) -> None:
+        save_config(Config(collect_names=False))
+        self.assertEqual(app.forget_names()[0], 0)
+
+    def cached(self) -> str:
+        cache = paths.data_path() / "costs-cache.json"
+        return cache.read_text() if cache.exists() else ""
+
+    def test_forgetting_the_names_holds(self) -> None:
+        for start in ("no cache", "an old cache"):
+            with self.subTest(start):
+                (paths.data_dir() / "costs-cache.json").unlink(missing_ok=True)
+                if start == "an old cache":
+                    detail(self.now - 3600)
+                self.assertIsNotNone(self.during(self.forget), "the report is still shown")
+                self.assertNotIn("myapp", self.cached())
+
+    def test_forgetting_twice_holds(self) -> None:
+        self.forget()
+        self.during(self.forget)
+        self.assertNotIn("myapp", self.cached())
+
+    def test_the_next_report_is_cached_again(self) -> None:
+        self.forget()
+        detail(self.now)
+        self.assertIn("myapp", self.cached())
+
+    def test_a_marker_that_cannot_be_written_does_not_fail_the_command(self) -> None:
+        detail(self.now)
+        with mock.patch.object(app, "write_json_atomic", side_effect=OSError("disk full")):
+            self.forget()
+        self.assertEqual(self.cached(), "")
+
+    def test_a_removed_data_folder_gets_no_cache(self) -> None:
+        # Its own folder: the one of the other tests holds the logs too.
+        environ = mock.patch.dict(os.environ, {"TOKENTEMPO_HOME": str(Path(self._tmp.name) / "data")})
+        environ.start()
+        self.addCleanup(environ.stop)
+        for name, again in (("removed", False), ("removed and created again", True)):
+            def remove(again: bool = again) -> None:
+                shutil.rmtree(paths.data_path())
+                if again:
+                    paths.data_path().mkdir()
+
+            with self.subTest(name):
+                paths.data_dir()
+                self.assertIsNotNone(self.during(remove))
+                self.assertEqual(self.cached(), "")
+                self.assertEqual(paths.data_path().exists(), again)
 
 
 class ListLimitTests(LogsTestCase):

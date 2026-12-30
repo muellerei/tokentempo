@@ -372,8 +372,14 @@ def _write(conn: sqlite3.Connection, rows: Sums, plan: Optional[str], now: int, 
         conn.executemany("INSERT INTO harvest_roots (path) VALUES (?)", [(root,) for root in sorted(roots)])
         conn.execute("COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK")
+        _undo(conn)
         raise
+
+
+def _undo(conn: sqlite3.Connection) -> None:
+    """After some errors, a full disk among them, SQLite has rolled back already; its error must stay the cause."""
+    if conn.in_transaction:
+        conn.execute("ROLLBACK")
 
 
 def _replace_hours(conn: sqlite3.Connection, rows: Sums) -> None:
@@ -613,7 +619,7 @@ def _search(conn: sqlite3.Connection, now: float) -> List[Dict[str, object]]:
             conn.executemany("INSERT INTO finding_basis (start_at, factor) VALUES (?, ?)", lasting)
             conn.execute("COMMIT")
         except BaseException:
-            conn.execute("ROLLBACK")
+            _undo(conn)
             raise
     return changes.as_detected(listed)
 
@@ -680,7 +686,7 @@ def forget_names() -> str:
             conn.execute(f"PRAGMA user_version = {NAMES_PENDING}")
             conn.execute("COMMIT")
         except BaseException:
-            conn.execute("ROLLBACK")
+            _undo(conn)
             raise
         # Deleted values stay in free pages until the file is rebuilt. Also without any name left,
         # so that a run after a failed VACUUM finishes the job.

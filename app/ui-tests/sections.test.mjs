@@ -548,3 +548,14 @@ test("projects: the sample data shows both weeks in the preview", () => {
     assert.match(costsSection(c), /id="projectsMoreBtn"/);
   }
 });
+
+test("the model mix lists the families in a fixed order, whatever they weigh", async () => {
+  const d = liveData("en");
+  const fam = o => Object.fromEntries(Object.entries(o).map(([k, weighted]) => [k, { weighted }]));
+  d.costs.main = { weighted: 100, families: fam({ unknown: 40, haiku: 20, zeta: 15, other: 10, sonnet: 9, alpha: 1, opus: 5 }) };
+  d.costs.subagent = { weighted: 100, families: fam({ sonnet: 90, fable: 10 }) };
+  const p = await runPage(d, { stored: { "tokentempo.settings": JSON.stringify({ showCosts: true }) } });
+  const head = p.el("view").innerHTML.match(/Model mix[^<]*<\/p>[\s\S]*?<\/thead>/)?.[0] ?? "";
+  const names = [...head.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m => m[1]).slice(1, -1);
+  assert.deepEqual(names, ["fable", "opus", "sonnet", "haiku", "alpha", "zeta", "other", "unknown"]);
+});

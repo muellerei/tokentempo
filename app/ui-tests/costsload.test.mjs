@@ -381,3 +381,122 @@ test("a costs read that was already running does not stand in for the one after 
   await p.release("full");
   assert.match(p.view(), /feature-4/);
 });
+
+// ---------------------------------------------------------------- the hint in the settings dialog
+
+const HINT = "settingsCostsHint";
+const hint = p => p.el(HINT).innerHTML;
+const toggle = (p, checked) => p.form.onchange({ target: { name: "showCosts", checked, value: "" } });
+
+// Settings open, costs off; reads can be held from here on.
+async function dialog() {
+  const s = shell();
+  const p = await start(s, { stored: {} });
+  await openSettings(p);
+  return { s, p };
+}
+
+test("the settings dialog has a place for the hint right under the costs switch", async () => {
+  const { p } = await dialog();
+  assert.match(p.el("settingsDlg").innerHTML, new RegExp(`name="showCosts">[^<]*</label>\\s*<div id="${HINT}">`));
+  assert.equal(hint(p), "");
+});
+
+test("switching on says at once that the costs are read, in the dialog and in the window", async () => {
+  const { s, p } = await dialog();
+  s.hold.fast = true;
+  s.hold.full = true;
+  const built = p.el("settingsDlg").innerHTML;
+  const switched = toggle(p, true);
+  await p.settle();
+  assert.equal(p.full(), 0, "the fast read is still running");
+  assert.match(hint(p), new RegExp(`role="status">${LOADING}`));
+  assert.match(section(p.view()), new RegExp(LOADING));
+  await p.release("fast");
+  await switched;
+  assert.match(hint(p), new RegExp(LOADING));
+  await p.release("full");
+  assert.equal(hint(p), "");
+  assert.equal(p.el("settingsDlg").innerHTML, built, "the dialog is not built again");
+});
+
+test("a failed costs read shows its error in the dialog, the next read says it reads again", async () => {
+  const { s, p } = await dialog();
+  s.hold.full = true;
+  await toggle(p, true);
+  await p.fail("full", new Error("broken <pipe>"));
+  assert.match(hint(p), /role="alert">The costs could not be read: broken &lt;pipe&gt;/);
+  await p.nextTick();
+  assert.match(hint(p), new RegExp(LOADING));
+});
+
+test("switching off takes the hint of the dialog away", async () => {
+  const { s, p } = await dialog();
+  s.hold.full = true;
+  await toggle(p, true);
+  assert.match(hint(p), new RegExp(LOADING));
+  await toggle(p, false);
+  assert.equal(hint(p), "");
+  await p.release("full");
+  assert.equal(hint(p), "");
+});
+
+test("switching off before the fast read ends leaves no hint", async () => {
+  const { s, p } = await dialog();
+  s.hold.fast = true;
+  const on = toggle(p, true);
+  await p.settle();
+  const off = toggle(p, false);
+  await p.settle();
+  assert.equal(hint(p), "");
+  await p.release("fast");
+  await Promise.all([on, off]);
+  assert.equal(hint(p), "");
+  assert.equal(p.full(), 0);
+});
+
+test("the dialog opened while the costs are read says so", async () => {
+  const s = shell();
+  s.hold.full = true;
+  const p = await start(s);
+  // A rebuilt dialog starts with an empty element.
+  p.el(HINT).innerHTML = "";
+  await openSettings(p);
+  assert.match(hint(p), new RegExp(LOADING));
+});
+
+test("a failed fast read leaves no loading hint behind", async () => {
+  const { s, p } = await dialog();
+  s.hold.fast = true;
+  const switched = toggle(p, true);
+  await p.settle();
+  assert.match(hint(p), new RegExp(LOADING));
+  await p.fail("fast", new Error("no numbers"));
+  await switched;
+  assert.equal(hint(p), "");
+  assert.doesNotMatch(p.view(), new RegExp(LOADING));
+  assert.match(p.view(), /current values could not be read/);
+});
+
+test("a fast read with a newer schema leaves no loading hint behind", async () => {
+  const { s, p } = await dialog();
+  s.hold.fast = true;
+  const switched = toggle(p, true);
+  await p.settle();
+  assert.match(hint(p), new RegExp(LOADING));
+  await p.release("fast", { code: 0, stdout: JSON.stringify({ ...s.data(), version: 99 }), stderr: "" });
+  await switched;
+  assert.equal(hint(p), "");
+});
+
+test("a window hidden before the fast read ends reads no costs and leaves no loading hint", async () => {
+  const { s, p } = await dialog();
+  s.hold.fast = true;
+  const switched = toggle(p, true);
+  await p.settle();
+  p.ctx.document.visibilityState = "hidden";
+  await p.release("fast");
+  await switched;
+  assert.equal(p.full(), 0);
+  assert.equal(hint(p), "");
+});

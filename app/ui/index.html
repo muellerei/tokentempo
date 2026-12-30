@@ -92,6 +92,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
 .opts { display: grid; gap: 10px; font-size: 13px; }
 .opts fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
 .opts legend { font-size: 12px; color: var(--muted); padding: 0; margin-bottom: 4px; width: 100%; }
+#settingsCostsHint { width: 100%; }
+#settingsCostsHint:empty { display: none; }
 .opts label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .forget { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .forget > span, .forget > p { width: 100%; }
@@ -611,9 +613,12 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     if (!teile.length) return "";
     const famOf = t => (isObj(t.families) ? t.families : {});
     const famWeight = (t, f) => (isObj(famOf(t)[f]) ? finite(famOf(t)[f].weighted) || 0 : 0);
-    const totals = {};
-    teile.forEach(([, t]) => Object.keys(famOf(t)).forEach(f => { totals[f] = (totals[f] || 0) + famWeight(t, f); }));
-    const families = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+    // A fixed order, strongest first: the table shows no total per family that a sort by weight could follow.
+    // A family not named here comes after the models and before the two catch-all ones.
+    const ranks = { fable: 0, opus: 1, sonnet: 2, haiku: 3, other: 5, unknown: 6 };
+    const rank = f => ranks[f] ?? 4;
+    const families = [...new Set(teile.flatMap(([, t]) => Object.keys(famOf(t))))]
+      .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
     const head = [[txt("cd.part"), false], ...families.map(f => [f, true]), [txt("cd.sum"), true]];
     const rows = teile.map(([label, t]) => [esc(label), ...families.map(f => share(famWeight(t, f), t.weighted)), int(t.weighted)]);
     return `<p class="sub">${txt("cd.mix")}</p>${table(head, rows)}`;
@@ -751,7 +756,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     const sections = [];
     if (showGuard) sections.push(guardSection(previous ? data.guard_stats_previous : data.guard_stats, previous));
     if (showCosts) sections.push(costsSection(previous ? costs?.costs_previous : costs?.costs, previous, listOpen,
-      preview ? null : { held: costsRead != null, running: costsRunning, error: costsError, until: costsRead?.costs?.until }));
+      preview ? null : costsReadState()));
     if (canSwitch) {
       const pressed = on => ` aria-pressed="${on}"`;
       parts.push(`<div class="seg" role="group" aria-label="${txt("app.week.group")}"><button type="button" id="weekCurrentBtn"${pressed(!previous)}>${txt("app.week.current")}</button><button type="button" id="weekPreviousBtn"${pressed(previous)}>${txt("app.week.previous")}</button></div>`);
@@ -822,7 +827,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   const TRAY_PARTS = ["arrow", "used", "forecast", "five"];
   const LANGUAGE_CHOICES = ["auto", "de", "en"];
   const DEFAULTS = { badge: "arrow", trayIcon: true, trayParts: { arrow: true, used: true, forecast: true, five: true }, trayOnlyAlert: false, trayClick: "popover", hideOnBlur: true, showCosts: false, showGuard: false, showPercent: false };
-  const APP_VERSION = "59";
+  const APP_VERSION = "60";
   // The schema of `tokentempo json` this interface can read. A higher one shows the hint instead of values.
   const KNOWN_SCHEMA = 2;
   let settings = loadSettings();
@@ -848,6 +853,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   let costsRunning = false;
   let costsOutdated = false;
   let costsError = "";
+  // Switched on, and the read of the costs waits for the numbers it follows.
+  let costsAwaited = false;
   let showGear = false;
 
   function loadSettings() {
@@ -888,6 +895,17 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
     await updateTray(lastData);
     redraw();
     if ($("settingsDlg").open) fillSettings();
+  }
+
+  // What `costsHint` needs to know, for the section and for the dialog.
+  function costsReadState() {
+    return { held: costsRead != null, running: costsRunning || costsAwaited, error: costsError, until: costsRead?.costs?.until };
+  }
+
+  // Only this element: drawing the whole dialog again would lose the focus.
+  function showSettingsCostsHint() {
+    const el = $("settingsCostsHint");
+    if (el) el.innerHTML = settings.showCosts ? costsHint(costsReadState()) : "";
   }
 
   function radio(name, value, label, checked, disabled = false) {
@@ -997,6 +1015,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       <fieldset><legend>${txt("app.settings.sections")}</legend>
         ${check("showGuard", txt("app.settings.show_guard"), settings.showGuard)}
         ${check("showCosts", txt("app.settings.show_costs"), settings.showCosts)}
+        <div id="settingsCostsHint"></div>
       </fieldset>
       <fieldset><legend>${txt("app.settings.start")}</legend>
         ${autostartOn == null ? "" : check("autostart", txt("app.settings.autostart"), autostartOn)}
@@ -1023,6 +1042,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       box.replaceChildren(...(box.hidden ? [] : [paintTrayIcon(lastData.week || lastData.five)]));
     };
     preview();
+    showSettingsCostsHint();
     const change = async (t) => {
       if (t.name === "language") { await changeLanguage(t.value); return; }
       else if (t.name === "badge") settings.badge = t.value;
@@ -1037,8 +1057,12 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
         // Costs held from before the switch went off may be from before a reset: drop them, the next read
         // shows current sums. Switching on reads at once.
         if (t.name === "showCosts" && !t.checked) { costsRead = null; costsError = ""; }
-        if (t.name === "showCosts" && t.checked && lastData) await refresh(false);
-        else redraw();
+        const read = t.name === "showCosts" && t.checked && !!lastData;
+        if (read) costsAwaited = true;
+        // Both say at once what happens, not only when the numbers are there.
+        showSettingsCostsHint();
+        redraw();
+        if (read) await refresh(false);
         return;
       }
       else if (t.name === "autostart") {
@@ -1266,8 +1290,10 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
   // Runs beside the numbers and nothing waits for it. One at a time: on a loaded machine a read takes
   // longer than the beat, and a second one would only slow both down.
   async function readCosts() {
-    if (costsRunning || !settings.showCosts || !windowVisible()) return;
+    costsAwaited = false;
+    if (costsRunning || !settings.showCosts || !windowVisible()) { showSettingsCostsHint(); return; }
     costsRunning = true;
+    showSettingsCostsHint();
     let answer = null, error = "";
     try {
       const data = JSON.parse(await core(["json"]));
@@ -1287,6 +1313,7 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       if (answer) costsRead = answer;
       costsError = error;
     }
+    showSettingsCostsHint();
     redraw();
   }
 
@@ -1307,6 +1334,8 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       if (schemaNewer) {
         // Values of a schema the app does not know would show wrong numbers: only the hint.
         $("view").innerHTML = `<p class="banner" role="alert">${txt("app.schema_newer")}</p>`;
+        costsAwaited = false;
+        showSettingsCostsHint();
         return;
       }
       await updateTray(data);
@@ -1318,6 +1347,9 @@ pre { margin: 0; max-height: 180px; overflow: auto; font: 11px/1.4 var(--font-nu
       const error = esc(e.message).slice(0, 200);
       queriedAt = Date.now();
       schemaNewer = false;
+      // No costs read follows a failed read of the numbers.
+      costsAwaited = false;
+      showSettingsCostsHint();
       if (!lastData) {
         // Nothing was ever read: no numbers, only the error. The sample is for the setup case alone.
         $("view").innerHTML = `<p class="banner" role="alert">${txt("app.read_failed", { error })}</p>`;

@@ -2,7 +2,7 @@
 
 All notable changes to tokentempo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-30
 
 tokentempo now keeps, per hour, what your tokens were used for, and shows from it what one percent of the weekly limit brings. When a percent suddenly brings clearly more or fewer tokens, the app says so without guessing why. The costs section estimates how many points each project took, and `tokentempo metering add` lets you enter a change of plan yourself. The measured history now heals from a copy, and the app shows its numbers before the costs are ready.
 
